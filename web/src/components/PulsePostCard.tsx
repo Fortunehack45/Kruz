@@ -18,6 +18,7 @@ import {
 } from './Icons';
 import { KruzMoreMenu, type KruzMenuAction } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
+import { LinkPreviewCard } from './LinkPreviewCard';
 import { InlinePostTombstone, resolveTombstoneReason } from './PostTombstone';
 import { RichText } from './RichText';
 
@@ -540,6 +541,12 @@ export const PulsePostCard = memo(function PulsePostCard({
             />
           )}
 
+          {post.linkPreview && !post.quotedPost && (
+            <div onClick={(e) => e.stopPropagation()}>
+              <LinkPreviewCard preview={post.linkPreview} onOpen={onOpenUrl} compact />
+            </div>
+          )}
+
           {post.quotedPost && (
             <EmbeddedQuoteCard
               quoted={post.quotedPost}
@@ -784,6 +791,12 @@ export const PulsePostCard = memo(function PulsePostCard({
                       <img src={part.imageUrl} alt={part.imageAlt || ''} loading="lazy" />
                     </div>
                   ) : null}
+
+                  {part.linkPreview && !part.quotedPost && (
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <LinkPreviewCard preview={part.linkPreview} onOpen={onOpenUrl} compact />
+                    </div>
+                  )}
 
                   {part.quotedPost && (
                     <EmbeddedQuoteCard

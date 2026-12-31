@@ -515,7 +515,8 @@ export async function renderDefaultOgPng() {
 
 export async function renderPostOgPng(post) {
   if (!post || !post.id) return renderDefaultOgPng();
-  const cacheKey = `post:${post.id}`;
+  const ver = String(post.edited_at || post.created_at || '');
+  const cacheKey = `post:${post.id}:${ver}`;
   return renderCoalesced(cacheKey, async () => {
     const author = post.author || {};
     const displayName = cleanText(author.display_name || author.handle || 'Kruz User').slice(0, 28);
@@ -542,6 +543,10 @@ export async function renderPostOgPng(post) {
         const candidate = pickMediaThumb(mediaArr[i]);
         if (candidate) { firstMediaUrl = candidate; break; }
       }
+    }
+    if (!firstMediaUrl) {
+      const lpImg = String(post?.link_preview_json?.image || '').trim();
+      if (/^https?:\/\//i.test(lpImg)) firstMediaUrl = lpImg;
     }
     const [avatarUri, mediaUri, affUri] = await Promise.all([
       author.avatar_url ? fetchRemoteImageAsDataUri(author.avatar_url) : Promise.resolve(null),
@@ -682,7 +687,8 @@ export async function renderProfileOgPng(profile) {
 
 export async function renderCommunityOgPng(comm) {
   if (!comm || !comm.slug) return renderDefaultOgPng();
-  const cacheKey = `comm:${comm.slug}`;
+  const ver = String(comm.updated_at || comm.created_at || comm.icon_url || '');
+  const cacheKey = `comm:${comm.slug}:${ver}`;
   return renderCoalesced(cacheKey, async () => {
     const slug = cleanText(comm.slug);
     const name = cleanText(comm.name || slug.replace(/^k\//, '')).slice(0, 32);
@@ -737,7 +743,8 @@ export async function renderCommunityOgPng(comm) {
 
 export async function renderGroupOgPng(group) {
   if (!group || !group.id) return renderDefaultOgPng();
-  const cacheKey = `group:${group.id}`;
+  const ver = String(group.updated_at || group.created_at || group.avatar_url || '');
+  const cacheKey = `group:${group.id}:${ver}`;
   return renderCoalesced(cacheKey, async () => {
     const title = cleanText(group.title || 'Kruz Group').slice(0, 32);
     const code = cleanText(group.invite_code || '').toUpperCase();

@@ -206,31 +206,20 @@ struct KruzPulsePostCard: View, Equatable {
                             }
                         }
 
-                        if let linkStr = post.linkPreviewUrl, let url = URL(string: linkStr) {
-                            Button { onOpenLink(url) } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "link")
-                                        .font(.system(size: 14, weight: .bold))
-                                        .foregroundColor(palette.brand)
-                                        .frame(width: 32, height: 32)
-                                        .background(Circle().fill(palette.bgCard))
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(post.linkPreviewTitle ?? url.host ?? "External link")
-                                            .font(.system(size: 13, weight: .bold))
-                                            .foregroundColor(palette.inkPrimary)
-                                            .lineLimit(1)
-                                        Text(linkStr)
-                                            .font(.system(size: 11.5))
-                                            .foregroundColor(palette.inkMuted)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(10)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgSubtle))
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.borderHairline, lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
+                        if let linkStr = post.linkPreviewUrl, !linkStr.isEmpty {
+                            let lp = KruzLinkPreviewData(
+                                url: linkStr,
+                                siteName: nil,
+                                title: post.linkPreviewTitle,
+                                description: post.linkPreviewDescription,
+                                image: post.linkPreviewImage
+                            )
+                            KruzLinkPreviewCard(
+                                palette: palette,
+                                preview: lp,
+                                compact: true,
+                                onOpen: { url in onOpenLink(url) }
+                            )
                         }
 
                         if let ct = post.cashtag {

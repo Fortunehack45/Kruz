@@ -475,6 +475,8 @@ public struct PulsePostItem: Identifiable, Hashable {
     public var edited: Bool = false
     public var linkPreviewUrl: String? = nil
     public var linkPreviewTitle: String? = nil
+    public var linkPreviewDescription: String? = nil
+    public var linkPreviewImage: String? = nil
     public var views: Int
     public var likes: Int
     public var liked: Bool = false

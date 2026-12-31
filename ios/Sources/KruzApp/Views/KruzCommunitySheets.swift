@@ -29,6 +29,7 @@ struct CommunityDetailView: View {
     @State private var commIsMod = false
     @State private var selectedFlairFilter: String? = nil
     @State private var showManageFlairs = false
+    @State private var showShareSheet = false
 
     private var allCommunityThreads: [SquadThreadItem] {
         threads.filter { $0.community.caseInsensitiveCompare(community.slug) == .orderedSame }
@@ -55,6 +56,15 @@ struct CommunityDetailView: View {
                     .font(.system(size: 16.5, weight: .heavy))
                     .foregroundColor(palette.inkPrimary)
                 Spacer()
+                Button { showShareSheet = true } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(palette.inkPrimary)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(palette.bgCard))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Share community")
                 if community.isAdmin || commIsMod {
                     Button { showManageFlairs = true } label: {
                         Label("Tags", systemImage: "tag.fill")
@@ -296,6 +306,18 @@ struct CommunityDetailView: View {
                     community.requirePostFlair = nextReq
                 },
                 onToast: onToast
+            )
+        }
+        .sheet(isPresented: $showShareSheet) {
+            let shareUrl = KruzBackendClient.shared.communityShareURL(community.slug)
+            let desc = community.description.isEmpty ? "Join \(community.slug) on Kruz" : community.description
+            KruzShareSheet(
+                palette: palette,
+                title: "Share \(community.name)",
+                previewText: "\(community.name) (\(community.slug)) — \(desc)",
+                shareURL: shareUrl,
+                onToast: onToast,
+                onDismiss: { showShareSheet = false }
             )
         }
     }

@@ -1,5 +1,6 @@
 import { supabase, uploadKruzMedia } from './supabase';
 import { validateKruzHandle } from '../utils/handleValidation';
+import { normalizeLinkPreview, type LinkPreviewData } from '../utils/linkPreview';
 import {
   assemblePulseReplyTree,
   assembleReelCommentTree,
@@ -572,6 +573,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         body: r.body || '',
         imageUrl: mediaList[0]?.url,
         mediaItems: mediaList,
+        linkPreview: normalizeLinkPreview(r.link_preview_json),
         views: Number(r.views_count || 0),
         likes: Number(r.likes_count || 0),
         liked: likedPosts.has(pid),
@@ -662,6 +664,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         body: r.body || '',
         imageUrl: mediaList[0]?.url,
         mediaItems: mediaList,
+        linkPreview: normalizeLinkPreview(r.link_preview_json),
         affiliatedOrg: isAnonPost ? undefined : author.affiliatedOrg,
         affiliatedOrgAvatarUrl: isAnonPost ? undefined : author.affiliatedOrgAvatarUrl,
         score: Number(r.upvotes_count || 0),
@@ -2710,8 +2713,11 @@ export async function toggleSpaceReminder(spaceId: string): Promise<{ ok: boolea
 
 export async function getPostMarketActivity(postId: string): Promise<{
   hasMarket: boolean;
+  ticker?: string;
   sharesSupply: number;
   volumeKz: number;
+  creatorRoyaltiesKz: number;
+  protocolFeesKz: number;
   holdersCount: number;
   heatScore: number;
   priceFloorKz: number;
@@ -2750,8 +2756,11 @@ export async function getPostMarketActivity(postId: string): Promise<{
   const r = data as Record<string, any>;
   return {
     hasMarket: Boolean(r.has_market),
+    ticker: r.ticker ? String(r.ticker) : undefined,
     sharesSupply: Number(r.shares_supply || 0),
     volumeKz: Number(r.volume_kz || 0),
+    creatorRoyaltiesKz: Number(r.creator_royalties_kz || 0),
+    protocolFeesKz: Number(r.protocol_fees_kz || 0),
     holdersCount: Number(r.holders_count || 0),
     heatScore: Number(r.heat_score || 0),
     priceFloorKz: Number(r.price_floor_kz || 0.1),
@@ -3503,6 +3512,8 @@ export async function editOwnPost(
     flair?: string | null;
     flairId?: string | null;
     soundTitle?: string | null;
+    linkPreview?: LinkPreviewData | null;
+    clearLinkPreview?: boolean;
   },
   title?: string | null,
 ): Promise<{
@@ -3510,6 +3521,7 @@ export async function editOwnPost(
   body?: string;
   title?: string | null;
   mediaItems?: PostMediaItem[];
+  linkPreview?: LinkPreviewData | null;
   flair?: string | null;
   flairId?: string | null;
   flairColor?: string | null;
@@ -3554,6 +3566,11 @@ export async function editOwnPost(
     p_flair: opts.flair ?? null,
     p_flair_id: opts.flairId ?? null,
     p_sound_title: opts.soundTitle ?? null,
+    p_link_preview_json: opts.clearLinkPreview
+      ? {}
+      : opts.linkPreview !== undefined
+        ? (opts.linkPreview ?? {})
+        : null,
   });
   if (error) return { ok: false, error: error.message };
   if (data && typeof data === 'object' && (data as any).ok === false) {
@@ -3579,6 +3596,7 @@ export async function editOwnPost(
     flairColor: r.flair_color ?? null,
     flairTextColor: r.flair_text_color ?? null,
     soundTitle: r.sound_title ?? null,
+    linkPreview: normalizeLinkPreview(r.link_preview_json),
     editedAt: r.edited_at,
     editCount: Number(r.edit_count ?? 0),
     editsRemaining: Number(r.edits_remaining ?? 0),

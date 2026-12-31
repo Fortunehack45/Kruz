@@ -50,6 +50,7 @@ data class KruzEditTarget(
     val flair: String? = null,
     val soundTitle: String? = null,
     val mediaItems: List<PostMediaItem> = emptyList(),
+    val linkPreview: KruzLinkPreview? = null,
     val editCount: Int = 0,
 )
 
@@ -62,6 +63,7 @@ data class KruzEditSavedResult(
     val flair: String? = null,
     val soundTitle: String? = null,
     val mediaItems: List<PostMediaItem> = emptyList(),
+    val linkPreview: KruzLinkPreview? = null,
     val editedAt: String? = null,
     val editCount: Int = 0,
 )
@@ -88,6 +90,22 @@ fun KruzEditContentSheet(
 
     var body by remember(target.id) { mutableStateOf(target.body) }
     var title by remember(target.id) { mutableStateOf(target.title.orEmpty()) }
+    var linkPreview by remember(target.id) { mutableStateOf(target.linkPreview) }
+    var dismissedPreviewUrls by remember(target.id) { mutableStateOf(emptySet<String>()) }
+    var fetchingPreview by remember(target.id) { mutableStateOf(false) }
+
+    LaunchedEffect(body, dismissedPreviewUrls, isComment, isReel) {
+        if (isComment || isReel) return@LaunchedEffect
+        val detected = kruzExtractFirstUrl(body) ?: return@LaunchedEffect
+        if (!kruzShouldAutoFetchPreview(detected)) return@LaunchedEffect
+        if (detected in dismissedPreviewUrls) return@LaunchedEffect
+        if (linkPreview?.url == detected) return@LaunchedEffect
+        kotlinx.coroutines.delay(550)
+        fetchingPreview = true
+        val fetched = KruzSupabaseClient.fetchLinkPreview(detected)
+        fetchingPreview = false
+        if (fetched != null) linkPreview = fetched
+    }
     var flair by remember(target.id) { mutableStateOf(target.flair.orEmpty()) }
     var soundTitle by remember(target.id) { mutableStateOf(target.soundTitle ?: "Original audio") }
     var media by remember(target.id) { mutableStateOf(target.mediaItems) }
@@ -239,6 +257,8 @@ fun KruzEditContentSheet(
                                     mediaJson = mediaJson,
                                     flair = if (isSquad) flair.trim() else null,
                                     soundTitle = if (isReel) soundTitle else null,
+                                    linkPreviewJson = linkPreview?.toJsonObject(),
+                                    clearLinkPreview = linkPreview == null && target.linkPreview != null,
                                 )
                                 res.onSuccess { obj ->
                                     onSaved(
@@ -251,6 +271,7 @@ fun KruzEditContentSheet(
                                             flair = if (isSquad) KruzSupabaseClient.optClean(obj, "flair") else null,
                                             soundTitle = if (isReel) soundTitle else null,
                                             mediaItems = uploaded,
+                                            linkPreview = KruzLinkPreview.fromJson(obj.optJSONObject("link_preview_json")) ?: linkPreview,
                                             editedAt = KruzSupabaseClient.optClean(obj, "edited_at"),
                                             editCount = obj.optInt("edit_count", target.editCount + 1),
                                         ),
@@ -359,6 +380,22 @@ fun KruzEditContentSheet(
                     inner()
                 },
             )
+
+            if (!isComment && !isReel && fetchingPreview && linkPreview == null) {
+                Text("Loading link preview…", color = p.inkMuted, fontSize = 12.sp)
+            }
+            val currentLp = linkPreview
+            if (!isComment && !isReel && currentLp != null) {
+                KruzLinkPreviewCard(
+                    preview = currentLp,
+                    compact = true,
+                    onRemove = {
+                        val typed = kruzExtractFirstUrl(body)
+                        dismissedPreviewUrls = dismissedPreviewUrls + listOfNotNull(currentLp.url, typed)
+                        linkPreview = null
+                    },
+                )
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(

@@ -68,7 +68,11 @@ import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzLiveCameraView
 import com.kruz.app.ui.components.KruzMediaEditToolbar
+import com.kruz.app.ui.components.KruzLinkPreview
+import com.kruz.app.ui.components.KruzLinkPreviewCard
 import com.kruz.app.ui.components.KruzMediaGrid
+import com.kruz.app.ui.components.kruzExtractFirstUrl
+import com.kruz.app.ui.components.kruzShouldAutoFetchPreview
 import com.kruz.app.ui.components.KruzMediaImage
 import com.kruz.app.ui.components.KruzVideoPlayer
 import com.kruz.app.ui.components.kruzFilterScrimColor
@@ -266,9 +270,10 @@ fun ComposeScreen(
         extraThreadReplies: List<ComposeThreadEntry>,
         quotedSnapshot: QuotedPostSnapshot?,
         mediaItems: List<PostMediaItem>,
-    ) -> Unit = { _, _, _, _, _, _ -> },
+        linkPreview: KruzLinkPreview?,
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
     onCreateReel: (caption: String, sound: String, isLivePk: Boolean, videoUri: String?) -> Unit = { _, _, _, _ -> },
-    onCreateSquad: (title: String, body: String, mask: Boolean, media: List<PostMediaItem>, slug: String, flair: String?, flairId: String?) -> Unit = { _, _, _, _, _, _, _ -> },
+    onCreateSquad: (title: String, body: String, mask: Boolean, media: List<PostMediaItem>, slug: String, flair: String?, flairId: String?, linkPreview: KruzLinkPreview?) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onOpenCreateSpace: (() -> Unit)? = null,
     draftConfig: ComposeDraftScheduleConfig = ComposeDraftScheduleConfig(),
     onToast: (String) -> Unit = {},
@@ -354,6 +359,27 @@ fun ComposeScreen(
         )
     }
     val squadBody = squadBodyField.text
+    var linkPreview by remember(initialDraft?.id) { mutableStateOf<KruzLinkPreview?>(null) }
+    var dismissedPreviewUrls by remember(initialDraft?.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var fetchingLinkPreview by remember(initialDraft?.id) { mutableStateOf(false) }
+
+    val previewSourceText = when (mode) {
+        "Post" -> threadItems.firstOrNull()?.text.orEmpty()
+        "Squad" -> squadBody
+        else -> ""
+    }
+    LaunchedEffect(mode, previewSourceText, dismissedPreviewUrls, quotedPost != null) {
+        if (mode == "Reel" || (mode == "Post" && quotedPost != null)) return@LaunchedEffect
+        val detected = kruzExtractFirstUrl(previewSourceText) ?: return@LaunchedEffect
+        if (!kruzShouldAutoFetchPreview(detected)) return@LaunchedEffect
+        if (detected in dismissedPreviewUrls) return@LaunchedEffect
+        if (linkPreview?.url == detected) return@LaunchedEffect
+        kotlinx.coroutines.delay(550)
+        fetchingLinkPreview = true
+        val fetched = com.kruz.app.data.KruzSupabaseClient.fetchLinkPreview(detected)
+        fetchingLinkPreview = false
+        if (fetched != null) linkPreview = fetched
+    }
     var selectedCommunitySlug by remember(communities, initialDraft?.id) {
         mutableStateOf(
             initialDraft?.communitySlug?.takeIf { it.isNotBlank() }
@@ -731,6 +757,7 @@ fun ComposeScreen(
                     selectedCommunitySlug.ifBlank { "k/general" },
                     selectedFlair?.name ?: selectedFlairName,
                     selectedFlair?.id ?: selectedFlairId,
+                    linkPreview,
                 )
                 activeDraftId?.let { onDeleteDraft(it) }
                 onClose()
@@ -780,6 +807,7 @@ fun ComposeScreen(
                     extraReplies,
                     snap,
                     mainItem.mediaItems,
+                    if (quotedPost == null) linkPreview else null,
                 )
                 activeDraftId?.let { onDeleteDraft(it) }
                 onClose()
@@ -1107,8 +1135,31 @@ fun ComposeScreen(
                                         )
                                     }
 
-                                    // Item-0-only attachments (Quote, Poll, Location) stay anchored to post #1
+                                    // Item-0-only attachments (Link Preview, Quote, Poll, Location) stay anchored to post #1
                                     if (idx == 0) {
+                                        if (quotedPost == null) {
+                                            if (fetchingLinkPreview && linkPreview == null) {
+                                                Text(
+                                                    "Loading link preview…",
+                                                    color = p.inkMuted,
+                                                    fontSize = 12.sp,
+                                                    modifier = Modifier.padding(vertical = 4.dp),
+                                                )
+                                            }
+                                            val curLp = linkPreview
+                                            if (curLp != null) {
+                                                KruzLinkPreviewCard(
+                                                    preview = curLp,
+                                                    compact = true,
+                                                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                                                    onRemove = {
+                                                        val typed = kruzExtractFirstUrl(item.text)
+                                                        dismissedPreviewUrls = dismissedPreviewUrls + listOfNotNull(curLp.url, typed)
+                                                        linkPreview = null
+                                                    },
+                                                )
+                                            }
+                                        }
                                         if (quotedPost != null) {
                                             Column(
                                                 modifier = Modifier
@@ -1316,6 +1367,27 @@ fun ComposeScreen(
                             onOpenFlairPicker = { showFlairPicker = true },
                             onOpenManageFlairs = { showManageFlairsInCompose = true },
                         )
+                        if (fetchingLinkPreview && linkPreview == null) {
+                            Text(
+                                "Loading link preview…",
+                                color = p.inkMuted,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                        }
+                        val curSquadLp = linkPreview
+                        if (curSquadLp != null) {
+                            KruzLinkPreviewCard(
+                                preview = curSquadLp,
+                                compact = true,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                onRemove = {
+                                    val typed = kruzExtractFirstUrl(squadBody)
+                                    dismissedPreviewUrls = dismissedPreviewUrls + listOfNotNull(curSquadLp.url, typed)
+                                    linkPreview = null
+                                },
+                            )
+                        }
                     }
                 }
 

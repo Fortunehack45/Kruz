@@ -1,12 +1,57 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookmarkSimple, Flame, PaperPlaneRight, Play, X } from '@phosphor-icons/react';
-import {
-  formatKz,
-  kzBuyShares,
-  kzFee,
-  kzSellProceeds,
-  kzSpotPrice,
-} from '../engine/rustCore';
+import { formatKz } from '../engine/rustCore';
+
+// Exact linear bonding-curve math matching Postgres `execute_kz_trade_v2`:
+// spot(S) = 1.00 + 0.04 * S, cost(S, d) = d * (1 + 0.04 * S) + 0.02 * d^2, fee = 3% (1% creator, 2% protocol).
+const CURVE_BASE_KZ = 1.0;
+const CURVE_SLOPE_KZ = 0.04;
+const TOTAL_FEE_RATE = 0.03;
+const CREATOR_FEE_RATE = 0.01;
+const WATCHLIST_KEY = 'kruz_market_watchlist_v1';
+
+function curveSpotPrice(supply: number): number {
+  return CURVE_BASE_KZ + CURVE_SLOPE_KZ * Math.max(0, supply);
+}
+
+function curveBuyQuote(supply: number, grossKz: number): { shares: number; totalFee: number; creatorFee: number; protocolFee: number; net: number } {
+  const s = Math.max(0, supply);
+  const gross = Math.max(0, grossKz);
+  const totalFee = gross * TOTAL_FEE_RATE;
+  const creatorFee = gross * CREATOR_FEE_RATE;
+  const protocolFee = totalFee - creatorFee;
+  const net = Math.max(0, gross - totalFee);
+  const b = CURVE_BASE_KZ + CURVE_SLOPE_KZ * s;
+  const shares = net > 0 ? (-b + Math.sqrt(b * b + 0.08 * net)) / CURVE_SLOPE_KZ : 0;
+  return { shares: Math.max(0, shares), totalFee, creatorFee, protocolFee, net };
+}
+
+function curveSellQuote(supply: number, sharesToSell: number): { gross: number; totalFee: number; creatorFee: number; protocolFee: number; net: number } {
+  const s = Math.max(0, supply);
+  const d = Math.max(0, Math.min(s, sharesToSell));
+  const nextS = Math.max(0, s - d);
+  const gross = d > 0 ? d * (CURVE_BASE_KZ + CURVE_SLOPE_KZ * nextS) + 0.02 * d * d : 0;
+  const totalFee = gross * TOTAL_FEE_RATE;
+  const creatorFee = gross * CREATOR_FEE_RATE;
+  const protocolFee = totalFee - creatorFee;
+  return { gross, totalFee, creatorFee, protocolFee, net: Math.max(0, gross - totalFee) };
+}
+
+function readWatchlist(): Set<string> {
+  try {
+    const raw = localStorage.getItem(WATCHLIST_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeWatchlist(set: Set<string>) {
+  try {
+    localStorage.setItem(WATCHLIST_KEY, JSON.stringify(Array.from(set).slice(0, 200)));
+  } catch {}
+}
 import { getPostMarketActivity } from '../services/kruzApi';
 import type { PostMarketAsset } from '../types';
 import { Avatar } from './Avatar';
@@ -201,7 +246,9 @@ export function PostMarketSheet({
   const [customInput, setCustomInput] = useState('25');
   const [sellPct, setSellPct] = useState<number>(50);
   const [chatDraft, setChatDraft] = useState('');
-  const [watchlisted, setWatchlisted] = useState(false);
+  const [watchlisted, setWatchlisted] = useState(() => readWatchlist().has(asset.id));
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [cooldownSec, setCooldownSec] = useState(0);
   const [expandPreviewMedia, setExpandPreviewMedia] = useState(false);
   const [scrubIdx, setScrubIdx] = useState<number | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -210,8 +257,11 @@ export function PostMarketSheet({
   const isRealPost = UUID_RE.test(rawPostId);
 
   const [activityLoading, setActivityLoading] = useState(isRealPost);
+  const [liveTicker, setLiveTicker] = useState(asset.ticker);
   const [liveSupply, setLiveSupply] = useState(asset.sharesSupply);
   const [liveVolume, setLiveVolume] = useState(asset.volumeKz);
+  const [liveCreatorRoyalties, setLiveCreatorRoyalties] = useState(0);
+  const [liveProtocolFees, setLiveProtocolFees] = useState(0);
   const [liveHoldersCount, setLiveHoldersCount] = useState(asset.holders);
   const [liveHeat, setLiveHeat] = useState(asset.heatScore);
   const [liveFloor, setLiveFloor] = useState(asset.priceFloorKz || 0.1);
@@ -219,6 +269,20 @@ export function PostMarketSheet({
   const [holders, setHolders] = useState<NonNullable<Awaited<ReturnType<typeof getPostMarketActivity>>>['holders']>([]);
   const [recentTrades, setRecentTrades] = useState<NonNullable<Awaited<ReturnType<typeof getPostMarketActivity>>>['recentTrades']>([]);
   const [priceHistory, setPriceHistory] = useState<Array<{ t: string; p: number }>>([]);
+
+  useEffect(() => {
+    if (cooldownUntil <= Date.now()) {
+      setCooldownSec(0);
+      return;
+    }
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
+      setCooldownSec(rem);
+    };
+    tick();
+    const id = window.setInterval(tick, 250);
+    return () => window.clearInterval(id);
+  }, [cooldownUntil]);
 
   useEffect(() => {
     let active = true;
@@ -233,8 +297,11 @@ export function PostMarketSheet({
         return;
       }
       if (res.hasMarket) {
+        if (res.ticker) setLiveTicker(res.ticker);
         setLiveSupply(res.sharesSupply);
         setLiveVolume(res.volumeKz);
+        setLiveCreatorRoyalties(res.creatorRoyaltiesKz || 0);
+        setLiveProtocolFees(res.protocolFeesKz || 0);
         setLiveHoldersCount(res.holdersCount);
         setLiveHeat(res.heatScore);
         setLiveFloor(res.priceFloorKz);
@@ -255,7 +322,7 @@ export function PostMarketSheet({
     onDismiss: onClose,
   });
 
-  const spot = kzSpotPrice(liveSupply, liveHeat, asset.ageHours);
+  const spot = curveSpotPrice(liveSupply);
   const marketCapKz = spot * liveSupply;
 
   const chartPoints = useMemo(() => {
@@ -268,28 +335,33 @@ export function PostMarketSheet({
       return Number.isFinite(ms) && now - ms <= windowMs;
     });
     if (filtered.length >= 2) return filtered.map((pt) => pt.p);
-    if (filtered.length === 1) return [filtered[0].p, spot];
+    if (filtered.length === 1) return [CURVE_BASE_KZ, filtered[0].p];
     return [spot, spot];
   }, [priceHistory, timeframe, spot]);
 
   const displayPrice = scrubIdx !== null ? (chartPoints[scrubIdx] ?? spot) : spot;
   const lowPt = Math.min(...chartPoints);
   const highPt = Math.max(...chartPoints);
-  const firstPt = chartPoints[0] || 0;
-  const lastPt = chartPoints[chartPoints.length - 1] || 0;
+  const firstPt = timeframe === 'ALL' ? CURVE_BASE_KZ : (chartPoints[0] || CURVE_BASE_KZ);
+  const lastPt = chartPoints[chartPoints.length - 1] || spot;
   const deltaPct = firstPt > 0 && Math.abs(lastPt - firstPt) > 0.0001 ? ((lastPt - firstPt) / firstPt) * 100 : 0;
   const up = deltaPct >= 0;
   const accentColor = up ? 'var(--emerald)' : 'var(--crimson)';
 
-  const effectiveBuyKz = Math.max(0, buyAmountKz);
-  const buyShares = effectiveBuyKz > 0 ? kzBuyShares(liveSupply, effectiveBuyKz, liveHeat, asset.ageHours, 300) : 0;
+  const effectiveBuyKz = Math.max(0, Math.min(500, buyAmountKz));
+  const buyQuote = curveBuyQuote(liveSupply, effectiveBuyKz);
+  const buyShares = buyQuote.shares;
   const sellQty = Math.round(((asset.ownedShares * sellPct) / 100) * 100) / 100;
-  const sellOut = sellQty > 0 ? kzSellProceeds(liveSupply, sellQty, liveHeat, asset.ageHours, 300) : 0;
-  const fee = tradeMode === 'buy' ? kzFee(effectiveBuyKz, 300) : kzFee(sellOut / 0.97, 300);
+  const sellQuote = curveSellQuote(liveSupply, sellQty);
+  const sellOut = sellQuote.net;
+  const creatorFeeEst = tradeMode === 'buy' ? buyQuote.creatorFee : sellQuote.creatorFee;
+  const protocolFeeEst = tradeMode === 'buy' ? buyQuote.protocolFee : sellQuote.protocolFee;
   const newSupplyPreview = tradeMode === 'buy' ? liveSupply + buyShares : Math.max(0, liveSupply - sellQty);
-  const postTradeSpot = kzSpotPrice(newSupplyPreview, liveHeat, asset.ageHours);
+  const postTradeSpot = curveSpotPrice(newSupplyPreview);
   const impactPct = spot > 0 ? ((postTradeSpot - spot) / spot) * 100 : 0;
   const pnlKz = asset.ownedShares > 0 ? (spot - asset.avgEntryKz) * asset.ownedShares : 0;
+  const pnlPct = asset.ownedShares > 0 && asset.avgEntryKz > 0 ? ((spot - asset.avgEntryKz) / asset.avgEntryKz) * 100 : 0;
+  const breakEvenKz = asset.ownedShares > 0 && asset.avgEntryKz > 0 ? asset.avgEntryKz / (1 - TOTAL_FEE_RATE) : 0;
 
   return (
     <div className="sheet-backdrop" onClick={onClose} style={{ ...sheet.backdropStyle, zIndex: 96 }}>
@@ -340,7 +412,11 @@ export function PostMarketSheet({
                 onClick={() => {
                   setWatchlisted((v) => {
                     const next = !v;
-                    onToast(next ? 'Added post to watchlist' : 'Removed from watchlist');
+                    const wl = readWatchlist();
+                    if (next) wl.add(asset.id);
+                    else wl.delete(asset.id);
+                    writeWatchlist(wl);
+                    onToast(next ? `Watching $${liveTicker}` : `Removed $${liveTicker} from watchlist`);
                     return next;
                   });
                 }}
@@ -660,12 +736,20 @@ export function PostMarketSheet({
                 >
                   <div>
                     <div style={{ fontSize: 12.5, fontWeight: 700 }}>Your position · {asset.ownedShares.toFixed(2)} sh</div>
-                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Avg entry {formatKz(asset.avgEntryKz)} KZ</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                      Avg {formatKz(asset.avgEntryKz)} · Break-even {formatKz(breakEvenKz)} KZ
+                    </div>
                   </div>
-                  <span style={{ fontWeight: 800, fontSize: 13, color: pnlKz >= 0 ? 'var(--emerald)' : 'var(--crimson)', fontVariantNumeric: 'tabular-nums' }}>
-                    {pnlKz >= 0 ? '+' : ''}
-                    {formatKz(pnlKz)} KZ
-                  </span>
+                  <div style={{ textAlign: 'right' }}>
+                    <span style={{ fontWeight: 800, fontSize: 13, color: pnlKz >= 0 ? 'var(--emerald)' : 'var(--crimson)', fontVariantNumeric: 'tabular-nums' }}>
+                      {pnlKz >= 0 ? '+' : ''}
+                      {formatKz(pnlKz)} KZ
+                    </span>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: pnlPct >= 0 ? 'var(--emerald)' : 'var(--crimson)', fontVariantNumeric: 'tabular-nums' }}>
+                      {pnlPct >= 0 ? '+' : ''}
+                      {pnlPct.toFixed(1)}%
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -827,27 +911,38 @@ export function PostMarketSheet({
                   </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--ink-muted)', fontSize: 11.5 }}>
-                  <span>Fee 3% (1% creator · {formatKz(fee)} KZ)</span>
+                  <span>Fee 3% ({formatKz(creatorFeeEst)} creator · {formatKz(protocolFeeEst)} platform)</span>
                   <span>Bal: {formatKz(kzBalance)} KZ</span>
                 </div>
+                {liveCreatorRoyalties > 0 && (
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    Creator earned {formatKz(liveCreatorRoyalties)} KZ · Platform {formatKz(liveProtocolFees)} KZ
+                  </div>
+                )}
               </div>
 
               <button
                 className="btn-primary"
                 style={{ height: 46, borderRadius: 999, fontSize: 14.5 }}
-                disabled={tradeMode === 'buy' ? effectiveBuyKz <= 0 || kzBalance < effectiveBuyKz : sellQty <= 0}
+                disabled={cooldownSec > 0 || (tradeMode === 'buy' ? effectiveBuyKz < 0.5 || kzBalance < effectiveBuyKz : sellQty <= 0)}
                 onClick={() => {
+                  if (cooldownSec > 0) return;
                   if (tradeMode === 'buy') {
                     onTradeMarket(asset.id, 'buy', buyShares, -effectiveBuyKz, liveSupply + buyShares);
-                    onToast(`Bought ${buyShares.toFixed(2)} sh for ${formatKz(effectiveBuyKz)} KZ`);
+                    onToast(`Bought ${buyShares.toFixed(2)} sh of $${liveTicker} for ${formatKz(effectiveBuyKz)} KZ`);
                   } else {
                     onTradeMarket(asset.id, 'sell', sellQty, sellOut, Math.max(0, liveSupply - sellQty));
-                    onToast(`Sold ${sellQty.toFixed(2)} sh for ${formatKz(sellOut)} KZ`);
+                    onToast(`Sold ${sellQty.toFixed(2)} sh of $${liveTicker} for ${formatKz(sellOut)} KZ`);
                   }
+                  setCooldownUntil(Date.now() + 2000);
                   setRefreshNonce((n) => n + 1);
                 }}
               >
-                {tradeMode === 'buy' ? `Buy ${formatKz(effectiveBuyKz)} KZ` : `Sell ${sellPct}%`}
+                {cooldownSec > 0
+                  ? `Wait ${cooldownSec}s…`
+                  : tradeMode === 'buy'
+                    ? `Buy $${liveTicker} · ${formatKz(effectiveBuyKz)} KZ`
+                    : `Sell ${sellPct}%`}
               </button>
 
               <div style={{ fontSize: 11, color: 'var(--ink-muted)', textAlign: 'center' }}>

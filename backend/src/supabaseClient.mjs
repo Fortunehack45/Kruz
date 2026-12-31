@@ -441,15 +441,19 @@ export async function callSupabaseRpcService(fnName, params, { timeoutMs = FETCH
   return { ok: res.ok, status: res.status, data, ...(error ? { error } : {}) };
 }
 
-export async function fetchSupabaseTable(table, queryString = '', userBearerToken = '') {
+export async function fetchSupabaseTable(table, queryString = '', userBearerToken = '', { useServiceRole = false } = {}) {
   if (!isSupabaseConfigured()) return [];
-  const key = getAnonKey() || getServiceKey();
+  const serviceKey = useServiceRole ? getServiceKey() : '';
+  const key = serviceKey || getAnonKey() || getServiceKey();
+  const headers = { apikey: key };
+  if (userBearerToken) {
+    headers.Authorization = `Bearer ${userBearerToken}`;
+  } else if (!serviceKey || isJwtLike(serviceKey)) {
+    headers.Authorization = `Bearer ${key}`;
+  }
   const qs = queryString ? `?${queryString.replace(/^\?/, '')}` : '';
   const res = await fetch(`${getSupabaseUrl()}/rest/v1/${encodeURIComponent(table)}${qs}`, {
-    headers: {
-      apikey: key,
-      Authorization: `Bearer ${userBearerToken || key}`,
-    },
+    headers,
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) return [];
@@ -461,7 +465,7 @@ export async function fetchPostForOg(postId) {
   if (!isUuid(cleanId)) return null;
   const qs =
     `id=eq.${encodeURIComponent(cleanId)}` +
-    `&select=id,kind,title,body,campus,community_slug,media_json,quoted_post_id,quoted_comment_id,likes_count,replies_count,reposts_count,views_count,created_at,author:profiles!posts_author_id_fkey(handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)` +
+    `&select=id,kind,title,body,campus,community_slug,media_json,link_preview_json,quoted_post_id,quoted_comment_id,likes_count,replies_count,reposts_count,views_count,created_at,edited_at,author:profiles!posts_author_id_fkey(handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)` +
     `&limit=1`;
   const rows = await fetchSupabaseTable('posts', qs);
   return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
@@ -484,7 +488,7 @@ export async function fetchCommunityForOg(rawSlug) {
   const slug = `k/${stripped}`;
   const qs =
     `slug=eq.${encodeURIComponent(slug)}` +
-    `&select=slug,name,description,campus,accent_color,icon_url,banner_url,members_count` +
+    `&select=slug,name,description,campus,accent_color,icon_url,banner_url,members_count,created_at,updated_at` +
     `&limit=1`;
   const rows = await fetchSupabaseTable('communities', qs);
   return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
@@ -493,14 +497,16 @@ export async function fetchCommunityForOg(rawSlug) {
 export async function fetchGroupForOg(codeOrId) {
   const clean = String(codeOrId || '').trim();
   if (!clean) return null;
+  // conversations RLS blocks anon reads. Use service_role strictly for safe invite/public card metadata.
+  // Never expose private group metadata when looked up by raw UUID alone.
   const filter = isUuid(clean)
-    ? `id=eq.${encodeURIComponent(clean)}`
+    ? `id=eq.${encodeURIComponent(clean)}&is_public=eq.true`
     : `invite_code=ilike.${encodeURIComponent(clean)}`;
   const qs =
     `${filter}&kind=eq.group` +
-    `&select=id,title,description,avatar_url,banner_url,accent_color,invite_code,members_count,is_public` +
+    `&select=id,title,description,avatar_url,banner_url,accent_color,invite_code,members_count,is_public,created_at,updated_at` +
     `&limit=1`;
-  const rows = await fetchSupabaseTable('conversations', qs);
+  const rows = await fetchSupabaseTable('conversations', qs, '', { useServiceRole: true });
   return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
 }
 

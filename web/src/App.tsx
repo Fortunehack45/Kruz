@@ -598,6 +598,7 @@ export function App() {
               body: updated.body,
               mediaItems,
               imageUrl: mediaItems?.[0]?.type === 'image' ? mediaItems[0].url : undefined,
+              linkPreview: updated.linkPreview !== undefined ? updated.linkPreview : p.linkPreview,
               editedAt,
               editCount: updated.editCount ?? ((p.editCount ?? 0) + 1),
             };
@@ -633,6 +634,7 @@ export function App() {
                 flair: updated.flair !== undefined ? (updated.flair || '') : s.flair,
                 mediaItems: updated.mediaItems,
                 imageUrl: updated.mediaItems?.[0]?.type === 'image' ? updated.mediaItems[0].url : undefined,
+                linkPreview: updated.linkPreview !== undefined ? updated.linkPreview : s.linkPreview,
                 editedAt,
                 editCount: updated.editCount ?? ((s.editCount ?? 0) + 1),
               }
@@ -3214,6 +3216,7 @@ export function App() {
                   id: post.id,
                   body: post.body,
                   mediaItems: post.mediaItems ?? (post.imageUrl ? [{ url: post.imageUrl, type: 'image' }] : []),
+                  linkPreview: post.linkPreview ?? null,
                   editCount: post.editCount,
                   campus: post.author.campus,
                 })
@@ -3226,6 +3229,7 @@ export function App() {
                   body: sq.body,
                   flair: sq.flair ?? null,
                   mediaItems: sq.mediaItems ?? (sq.imageUrl ? [{ url: sq.imageUrl, type: 'image' }] : []),
+                  linkPreview: sq.linkPreview ?? null,
                   editCount: sq.editCount,
                 })
               }
@@ -6010,6 +6014,7 @@ export function App() {
                   scheduled_for: scheduledForIso,
                   status: 'scheduled',
                   media_json: opts?.mediaItems ?? (opts?.imageUrl ? [{ url: opts.imageUrl, type: 'image' }] : []),
+                  link_preview_json: opts?.linkPreview ?? null,
                   thread_position: 0,
                   poll_json: opts?.pollOptions
                     ? {
@@ -6062,6 +6067,7 @@ export function App() {
                 topic: opts?.topic || null,
                 reply_policy: opts?.replyPolicy || 'everyone',
                 media_json: opts?.mediaItems ?? (opts?.imageUrl ? [{ url: opts.imageUrl, type: 'image' }] : []),
+                link_preview_json: opts?.linkPreview ?? null,
                 thread_position: 0,
                 poll_json: opts?.pollOptions
                   ? {
@@ -6143,6 +6149,7 @@ export function App() {
                     body,
                     imageUrl: opts?.imageUrl,
                     mediaItems: opts?.mediaItems,
+                    linkPreview: opts?.linkPreview ?? null,
                     quotedPost: opts?.quotedPost,
                     views: 1,
                     likes: 0,
@@ -6229,7 +6236,7 @@ export function App() {
               setActiveTab('reels');
               showToast('Reel published');
             }}
-            onCreateSquad={(community, color, title, body, flair, maskMode, imageUrl, mediaItems?: PostMediaItem[], scheduledForIso?: string | null, flairId?: string | null) => {
+            onCreateSquad={(community, color, title, body, flair, maskMode, imageUrl, mediaItems?: PostMediaItem[], scheduledForIso?: string | null, flairId?: string | null, linkPreview?: import('./utils/linkPreview').LinkPreviewData | null) => {
               const tempId = `sq-${Date.now()}`;
               const activeDraftId = editingDraft?.id;
               if (scheduledForIso) {
@@ -6243,6 +6250,7 @@ export function App() {
                   scheduled_for: scheduledForIso,
                   status: 'scheduled',
                   media_json: mediaItems ?? (imageUrl ? [{ url: imageUrl, type: 'image' }] : []),
+                  link_preview_json: linkPreview ?? null,
                 }).then((realId) => {
                   if (realId && authUserId) void listMyScheduledPosts(authUserId).then(setScheduledPosts);
                 });
@@ -6260,6 +6268,7 @@ export function App() {
                 ...(flairId ? { flair_id: flairId } : {}),
                 anonymous_mask: maskMode,
                 media_json: mediaItems ?? (imageUrl ? [{ url: imageUrl, type: 'image' }] : []),
+                link_preview_json: linkPreview ?? null,
               }).then((realId) => {
                 if (activeDraftId && authUserId) void handleDeleteDraft(activeDraftId);
                 if (realId) setSquadPosts((prev) => prev.map((s) => (s.id === tempId ? { ...s, id: realId } : s)));
@@ -6288,6 +6297,7 @@ export function App() {
                   body,
                   imageUrl,
                   mediaItems,
+                  linkPreview: linkPreview ?? null,
                   score: 1,
                   replyCount: 0,
                   userVote: 1,

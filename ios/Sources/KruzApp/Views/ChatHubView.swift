@@ -29,6 +29,7 @@ struct ChatHubView: View {
     @State private var showDiscoverGroups = false
     @State private var showCreateGroup = false
     @State private var editingGroup: ChatThreadItem? = nil
+    @State private var shareGroupTarget: ChatThreadItem? = nil
     @State private var readersMsgId: String? = nil
     @State private var showNewDmSheet = false
     @State private var dmSearch = ""
@@ -120,6 +121,19 @@ struct ChatHubView: View {
                 mode: .editGroup(grp),
                 onSaved: { onRefreshChats?() },
                 onToast: { onToast?($0) }
+            )
+        }
+        .sheet(item: $shareGroupTarget) { grp in
+            let codeOrId = grp.inviteCode.flatMap { $0.isEmpty ? nil : $0 } ?? grp.id
+            let shareUrl = KruzBackendClient.shared.groupShareURL(codeOrId)
+            let desc = grp.description.isEmpty ? "Join \(grp.name) on Kruz" : grp.description
+            KruzShareSheet(
+                palette: palette,
+                title: "Share \(grp.name)",
+                previewText: "\(grp.name) — \(desc)",
+                shareURL: shareUrl,
+                onToast: { onToast?($0) },
+                onDismiss: { shareGroupTarget = nil }
             )
         }
         .sheet(isPresented: Binding(get: { readersMsgId != nil }, set: { if !$0 { readersMsgId = nil } })) {
@@ -299,6 +313,18 @@ struct ChatHubView: View {
                     }
 
                     if t.type == "group" {
+                        Button {
+                            shareGroupTarget = t
+                        } label: {
+                            Label("Share Group Link", systemImage: "square.and.arrow.up")
+                                .font(.system(size: 14.5, weight: .bold))
+                                .foregroundColor(palette.inkPrimary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 48)
+                                .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+                        }
+                        .buttonStyle(.plain)
+
                         Button(role: .destructive) {
                             Task {
                                 _ = await KruzBackendClient.shared.leaveGroupChat(conversationId: t.id)

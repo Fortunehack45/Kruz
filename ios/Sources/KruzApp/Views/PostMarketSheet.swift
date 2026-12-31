@@ -18,9 +18,27 @@ struct PostMarketSheet: View {
     @State private var trades: [(trader: String, side: String, shares: Double, kz: Double, time: String)] = []
     @State private var pricePoints: [CGFloat] = []
     @State private var liveSpotPriceKz: Double? = nil
+    @State private var liveAvgEntryKz: Double = 0
+    @State private var liveCreatorRoyaltiesKz: Double = 0
+    @State private var liveProtocolFeesKz: Double = 0
+    @State private var liveTicker: String? = nil
 
     private var rawPostId: String {
         asset.id.replacingOccurrences(of: "pm-", with: "")
+    }
+
+    private var displayTicker: String { liveTicker ?? asset.ticker }
+    private var currentSpot: Double { liveSpotPriceKz ?? (1.0 + 0.04 * max(0, asset.sharesSupply)) }
+    private var estBuyShares: Double {
+        let net = max(0, amountKz) * 0.97
+        let b = 1.0 + 0.04 * max(0, asset.sharesSupply)
+        return net > 0 ? max(0, (-b + sqrt(b * b + 0.08 * net)) / 0.04) : 0
+    }
+    private var estSellNet: Double {
+        let d = max(0, min(asset.sharesSupply, asset.ownedShares * sellPct / 100.0))
+        let nextS = max(0, asset.sharesSupply - d)
+        let gross = d > 0 ? d * (1.0 + 0.04 * nextS) + 0.02 * d * d : 0
+        return gross * 0.97
     }
 
     var body: some View {
@@ -32,7 +50,7 @@ struct PostMarketSheet: View {
                         KruzAvatar(initials: asset.authorInitials, colorHex: asset.authorColorHex, avatarUrl: asset.authorAvatarUrl, size: 44, isSquare: asset.authorIsSquare)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 4) {
-                                Text(asset.ticker).font(.system(size: 18, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                                Text(displayTicker).font(.system(size: 18, weight: .heavy)).foregroundColor(palette.inkPrimary)
                                 if asset.authorTier.isVerified {
                                     KruzVerifiedBadge(size: 13, isOrg: asset.authorTier.isOrg, isGov: asset.authorTier.isGov, palette: palette)
                                 }
@@ -83,6 +101,34 @@ struct PostMarketSheet: View {
                     .padding(.vertical, 12)
                     .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
 
+                    if asset.ownedShares > 0.0001 && liveAvgEntryKz > 0 {
+                        let pnlKz = (currentSpot - liveAvgEntryKz) * asset.ownedShares
+                        let pnlPct = ((currentSpot - liveAvgEntryKz) / liveAvgEntryKz) * 100.0
+                        let breakEven = liveAvgEntryKz / 0.97
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(String(format: "Your position · %.2f sh", asset.ownedShares))
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundColor(palette.inkPrimary)
+                                Text(String(format: "Avg %.2f · Break-even %.2f KZ", liveAvgEntryKz, breakEven))
+                                    .font(.system(size: 11))
+                                    .foregroundColor(palette.inkMuted)
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(String(format: "%+.2f KZ", pnlKz))
+                                    .font(.system(size: 13, weight: .heavy))
+                                    .foregroundColor(pnlKz >= 0 ? palette.emerald : palette.crimson)
+                                Text(String(format: "%+.1f%%", pnlPct))
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(pnlPct >= 0 ? palette.emerald : palette.crimson)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                    }
+
                     // Trade Controls
                     VStack(alignment: .leading, spacing: 12) {
                         Picker("Side", selection: $tradeMode) {
@@ -117,8 +163,8 @@ struct PostMarketSheet: View {
 
                         Button { executeTrade() } label: {
                             let label = tradeMode == "buy"
-                                ? String(format: "Buy %@ · %.0f KZ", asset.ticker, amountKz)
-                                : String(format: "Sell %.0f%% (%.2f shares)", sellPct, asset.ownedShares * sellPct / 100.0)
+                                ? String(format: "Buy %@ · %.0f KZ (~%.2f sh)", displayTicker, amountKz, estBuyShares)
+                                : String(format: "Sell %.0f%% (~%.2f KZ)", sellPct, estSellNet)
                             Text(trading ? "Executing..." : label)
                                 .font(.system(size: 14.5, weight: .heavy))
                                 .foregroundColor(.white)
@@ -127,6 +173,13 @@ struct PostMarketSheet: View {
                                 .background(Capsule().fill(tradeMode == "buy" ? palette.emerald : palette.coral))
                         }
                         .disabled(trading || (tradeMode == "sell" && asset.ownedShares <= 0.0001))
+                        Text(
+                            liveCreatorRoyaltiesKz > 0
+                                ? String(format: "Fee 3%% (1%% creator · 2%% platform) · Creator earned %.2f KZ", liveCreatorRoyaltiesKz)
+                                : "Fee 3% (1% creator royalty · 2% platform)"
+                        )
+                        .font(.system(size: 11))
+                        .foregroundColor(palette.inkMuted)
                     }
                     .padding(14)
                     .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
@@ -196,13 +249,24 @@ struct PostMarketSheet: View {
         let (m, a) = await (mRes, aRes)
         await MainActor.run {
             if case .success(let obj) = m {
+                if let tk = obj["ticker"] as? String, !tk.isEmpty { liveTicker = tk }
                 if let sup = obj["shares_supply"] as? Double { asset.sharesSupply = sup }
                 if let owned = obj["owned_shares"] as? Double { asset.ownedShares = owned }
+                if let avg = obj["avg_entry_kz"] as? Double { liveAvgEntryKz = avg }
                 if let vol = obj["volume_kz"] as? Double { asset.volumeKz = vol }
+                if let cr = obj["creator_royalties_kz"] as? Double { liveCreatorRoyaltiesKz = cr }
+                if let pf = obj["protocol_fees_kz"] as? Double { liveProtocolFeesKz = pf }
                 if let hc = obj["holders_count"] as? Int { asset.holders = hc }
-                if let sp = obj["spot_price_kz"] as? Double { liveSpotPriceKz = sp }
+                if let sp = (obj["spot_kz"] as? Double) ?? (obj["spot_price_kz"] as? Double) { liveSpotPriceKz = sp }
             }
             if case .success(let act) = a {
+                if let tk = act["ticker"] as? String, !tk.isEmpty { liveTicker = tk }
+                if let cr = act["creator_royalties_kz"] as? Double { liveCreatorRoyaltiesKz = cr }
+                if let pf = act["protocol_fees_kz"] as? Double { liveProtocolFeesKz = pf }
+                if let ph = act["price_history"] as? [[String: Any]] {
+                    let parsed = ph.compactMap { ($0["p"] as? Double).map { CGFloat($0) } }
+                    if parsed.count >= 2 { pricePoints = parsed }
+                }
                 if let hArr = act["holders"] as? [[String: Any]] {
                     holders = hArr.map {
                         (

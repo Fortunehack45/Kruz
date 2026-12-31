@@ -1048,6 +1048,8 @@ object KruzSupabaseClient {
         flair: String? = null,
         flairId: String? = null,
         soundTitle: String? = null,
+        linkPreviewJson: JSONObject? = null,
+        clearLinkPreview: Boolean = false,
     ): Result<JSONObject> =
         rpc(
             "edit_own_post",
@@ -1060,8 +1062,28 @@ object KruzSupabaseClient {
                     if (flair != null) put("p_flair", flair)
                     if (flairId != null) put("p_flair_id", flairId)
                     if (soundTitle != null) put("p_sound_title", soundTitle)
+                    when {
+                        clearLinkPreview -> put("p_link_preview_json", JSONObject())
+                        linkPreviewJson != null -> put("p_link_preview_json", linkPreviewJson)
+                    }
                 },
         ).mapCatching { JSONObject(it) }
+
+    suspend fun fetchLinkPreview(url: String): com.kruz.app.ui.components.KruzLinkPreview? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val enc = java.net.URLEncoder.encode(url.trim(), "UTF-8")
+                val endpoint = "$RAILWAY_API_URL/v1/link-preview?url=$enc"
+                val req = Request.Builder().url(endpoint).get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string().orEmpty()
+                    val obj = JSONObject(body)
+                    if (!obj.optBoolean("ok", false)) return@use null
+                    com.kruz.app.ui.components.KruzLinkPreview.fromJson(obj)
+                }
+            }.getOrNull()
+        }
 
     suspend fun editOwnComment(
         commentId: String,

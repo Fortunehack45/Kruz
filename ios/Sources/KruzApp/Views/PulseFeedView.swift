@@ -274,7 +274,7 @@ struct PulseFeedView: View {
         }
         #if canImport(UIKit)
         .sheet(isPresented: Binding(get: { browserURL != nil }, set: { if !$0 { browserURL = nil } })) {
-            if let u = browserURL { KruzInAppBrowser(url: u) }
+            if let u = browserURL { KruzInAppBrowser(url: u, palette: palette) }
         }
         #endif
         .onAppear { recomputeOrderedForYouIds() }

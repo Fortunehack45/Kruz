@@ -368,6 +368,13 @@ fun KruzPulsePostCard(
             )
         }
 
+        if (part.linkPreview != null && part.quotedPost == null) {
+            KruzLinkPreviewCard(
+                preview = part.linkPreview,
+                compact = true,
+            )
+        }
+
         if (part.quotedPost != null) {
             EmbeddedQuoteCard(part.quotedPost) { q -> onOpenQuotedPost(q) }
         }
@@ -839,7 +846,13 @@ fun KruzSquadPostCard(
                     onCommunityClick = onOpenCommunity,
                     onTextClick = { onOpenPost(item.id) },
                 )
-                if (isLongBody) {
+                if (item.linkPreview != null) {
+                KruzLinkPreviewCard(
+                    preview = item.linkPreview,
+                    compact = true,
+                )
+            }
+            if (isLongBody) {
                     Text(
                         text = if (expanded) "Show less" else "Read more",
                         color = p.brand,

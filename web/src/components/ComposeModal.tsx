@@ -26,6 +26,8 @@ import { FlairPickerModal, FlairPill, ManageCommunityFlairsModal } from './Commu
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { MediaGrid } from './MediaGrid';
+import { LinkPreviewCard } from './LinkPreviewCard';
+import { extractFirstUrl, fetchLinkPreviewClient, shouldAutoFetchPreview, type LinkPreviewData } from '../utils/linkPreview';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions } from './RichText';
 import { useDraggableSheet } from './useDraggableSheet';
 
@@ -68,10 +70,11 @@ interface ComposeModalProps {
       scheduledForIso?: string | null;
       extraThreadReplies?: { text: string; imageUrl?: string; mediaItems?: PostMediaItem[] }[];
       quotedPost?: PulsePost['quotedPost'];
+      linkPreview?: LinkPreviewData | null;
     },
   ) => void;
   onCreateReel: (caption: string, soundTitle: string, posterUrl: string, isLivePk: boolean, scheduledForIso?: string | null) => void;
-  onCreateSquad: (community: string, color: string, title: string, body: string, flair: string, maskMode: boolean, imageUrl?: string, mediaItems?: PostMediaItem[], scheduledForIso?: string | null, flairId?: string | null) => void;
+  onCreateSquad: (community: string, color: string, title: string, body: string, flair: string, maskMode: boolean, imageUrl?: string, mediaItems?: PostMediaItem[], scheduledForIso?: string | null, flairId?: string | null, linkPreview?: LinkPreviewData | null) => void;
   onSaveDraft?: (draft: Partial<PostDraftItem> & { id?: string }) => Promise<PostDraftItem | null> | void;
   onUpdateScheduled?: (
     postId: string,
@@ -179,6 +182,9 @@ export function ComposeModal({
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? null : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   });
+  const [linkPreview, setLinkPreview] = useState<LinkPreviewData | null>(null);
+  const [dismissedPreviewUrls, setDismissedPreviewUrls] = useState<Set<string>>(() => new Set());
+  const [fetchingPreview, setFetchingPreview] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
 
   // Reel state
@@ -356,6 +362,28 @@ export function ComposeModal({
   const activeItem = threadItems[safeActiveIdx];
   const mainText = mainItem.text;
   const currentText = activeItem.text;
+  const previewSourceText = mode === 'post' ? mainText : mode === 'squad' ? squadBody : '';
+
+  useEffect(() => {
+    if (mode === 'reel' || (mode === 'post' && quotedPost)) return;
+    const detected = extractFirstUrl(previewSourceText);
+    if (!detected || !shouldAutoFetchPreview(detected)) return;
+    if (dismissedPreviewUrls.has(detected)) return;
+    if (linkPreview?.url === detected) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setFetchingPreview(true);
+      void fetchLinkPreviewClient(detected, controller.signal)
+        .then((res) => {
+          if (res) setLinkPreview(res);
+        })
+        .finally(() => setFetchingPreview(false));
+    }, 550);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [dismissedPreviewUrls, linkPreview?.url, mode, previewSourceText, quotedPost]);
   const mentionQuery = mode === 'post' ? activeMentionQuery(currentText) : mode === 'squad' ? activeMentionQuery(squadBody) : null;
   const charCount = currentText.length;
   const maxChars = 280;
@@ -438,6 +466,7 @@ export function ComposeModal({
         scheduledForIso: schedIso,
         extraThreadReplies: extraReplies.length > 0 ? extraReplies : undefined,
         quotedPost: quoteSnapshot,
+        linkPreview: !quotedPost ? linkPreview : null,
       });
       onClose();
     } else if (mode === 'squad') {
@@ -461,6 +490,7 @@ export function ComposeModal({
         squadMedia.length ? squadMedia : undefined,
         schedIso,
         maskMode ? null : (selectedFlairObj?.id ?? selectedFlairId),
+        linkPreview,
       );
       onClose();
     } else {
@@ -1151,9 +1181,28 @@ export function ComposeModal({
                       </div>
                     )}
 
-                    {/* Item-0-only attachments (Quote, Poll, Location) stay anchored to post #1 */}
+                    {/* Item-0-only attachments (Link Preview, Quote, Poll, Location) stay anchored to post #1 */}
                     {idx === 0 && (
                       <>
+                        {!quotedPost && fetchingPreview && !linkPreview && (
+                          <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '6px 2px' }}>Loading link preview…</div>
+                        )}
+                        {!quotedPost && linkPreview && (
+                          <LinkPreviewCard
+                            preview={linkPreview}
+                            compact
+                            onRemove={() => {
+                              const typed = extractFirstUrl(item.text);
+                              setDismissedPreviewUrls((prev) => {
+                                const next = new Set(prev);
+                                next.add(linkPreview.url);
+                                if (typed) next.add(typed);
+                                return next;
+                              });
+                              setLinkPreview(null);
+                            }}
+                          />
+                        )}
                         {quotedPost && (
                           <div
                             style={{
@@ -1429,6 +1478,26 @@ export function ComposeModal({
                   onRemoveAt={(remIdx) => setSquadMedia((prev) => prev.filter((_, i) => i !== remIdx))}
                 />
               </div>
+            )}
+
+            {fetchingPreview && !linkPreview && (
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '4px 2px' }}>Loading link preview…</div>
+            )}
+            {linkPreview && (
+              <LinkPreviewCard
+                preview={linkPreview}
+                compact
+                onRemove={() => {
+                  const typed = extractFirstUrl(squadBody);
+                  setDismissedPreviewUrls((prev) => {
+                    const next = new Set(prev);
+                    next.add(linkPreview.url);
+                    if (typed) next.add(typed);
+                    return next;
+                  });
+                  setLinkPreview(null);
+                }}
+              />
             )}
 
             <div className="tonal-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>

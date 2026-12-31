@@ -46,6 +46,7 @@ import { fmtCompactCount } from '../utils/formatCount';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { SquadCommunityChipsSkeleton, SquadThreadSkeleton } from './KruzSkeleton';
 import { MediaGrid } from './MediaGrid';
+import { LinkPreviewCard } from './LinkPreviewCard';
 import { formatVoteScore, SquadPostCard } from './SquadPostCard';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
 
@@ -1097,6 +1098,9 @@ export function SquadsView({
                 onUrlClick={onOpenUrl}
               />
             </p>
+            {activePost.linkPreview && (
+              <LinkPreviewCard preview={activePost.linkPreview} onOpen={onOpenUrl} />
+            )}
             {activePost.mediaItems?.length ? (
               <div style={{ margin: '2px 0 0' }}>
                 <MediaGrid

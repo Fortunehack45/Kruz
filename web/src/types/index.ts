@@ -1,3 +1,5 @@
+import type { LinkPreviewData } from '../utils/linkPreview';
+
 export type AppTab = 'pulse' | 'squads' | 'vibe' | 'reels' | 'chat';
 export type ThemeMode = 'oled' | 'dark' | 'light';
 export type AvatarShape = 'circle' | 'square';
@@ -222,6 +224,7 @@ export interface PulsePost {
   imageUrl?: string;
   imageAlt?: string;
   mediaItems?: PostMediaItem[];
+  linkPreview?: LinkPreviewData | null;
   poll?: {
     totalVotes: number;
     endsIn: string;
@@ -326,6 +329,7 @@ export interface SquadPost {
   body: string;
   imageUrl?: string;
   mediaItems?: PostMediaItem[];
+  linkPreview?: LinkPreviewData | null;
   affiliatedOrg?: string;
   affiliatedOrgAvatarUrl?: string;
   score: number;

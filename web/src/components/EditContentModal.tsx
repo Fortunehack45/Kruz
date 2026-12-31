@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { At, Hash, Image as ImageIcon, MusicNotes, VideoCamera, X } from '@phosphor-icons/react';
 import type { PostMediaItem } from '../types';
 import { editOwnComment, editOwnPost } from '../services/kruzApi';
 import { friendlyError } from '../utils/friendlyError';
+import { extractFirstUrl, fetchLinkPreviewClient, shouldAutoFetchPreview, type LinkPreviewData } from '../utils/linkPreview';
+import { LinkPreviewCard } from './LinkPreviewCard';
 import { MediaGrid } from './MediaGrid';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions } from './RichText';
 
@@ -15,6 +17,7 @@ export interface EditContentTarget {
   flair?: string | null;
   soundTitle?: string | null;
   mediaItems?: PostMediaItem[];
+  linkPreview?: LinkPreviewData | null;
   editCount?: number;
   campus?: string;
 }
@@ -28,6 +31,7 @@ export interface EditContentSavedPayload {
   flair?: string | null;
   soundTitle?: string | null;
   mediaItems?: PostMediaItem[];
+  linkPreview?: LinkPreviewData | null;
   editedAt?: string;
   editCount?: number;
 }
@@ -47,6 +51,9 @@ export function EditContentModal({ target, onSaved, onClose, onToast }: EditCont
   const [flair, setFlair] = useState(target.flair || '');
   const [soundTitle, setSoundTitle] = useState(target.soundTitle || 'Original audio');
   const [media, setMedia] = useState<PostMediaItem[]>(target.mediaItems ? [...target.mediaItems] : []);
+  const [linkPreview, setLinkPreview] = useState<LinkPreviewData | null>(target.linkPreview ?? null);
+  const [dismissedUrls, setDismissedUrls] = useState<Set<string>>(() => new Set());
+  const [fetchingPreview, setFetchingPreview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const photoRef = useRef<HTMLInputElement | null>(null);
@@ -58,6 +65,27 @@ export function EditContentModal({ target, onSaved, onClose, onToast }: EditCont
   const maxChars = isComment ? 1200 : 2000;
   const editsRemaining = Math.max(0, 10 - (target.editCount ?? 0));
   const mentionQ = activeMentionQuery(body);
+
+  useEffect(() => {
+    if (isComment || isReel) return;
+    const detected = extractFirstUrl(body);
+    if (!detected || !shouldAutoFetchPreview(detected)) return;
+    if (dismissedUrls.has(detected)) return;
+    if (linkPreview?.url === detected) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setFetchingPreview(true);
+      void fetchLinkPreviewClient(detected, controller.signal)
+        .then((res) => {
+          if (res) setLinkPreview(res);
+        })
+        .finally(() => setFetchingPreview(false));
+    }, 550);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [body, dismissedUrls, isComment, isReel, linkPreview?.url]);
 
   const canSave = isReel
     ? media.length > 0 || body.trim().length > 0
@@ -100,6 +128,8 @@ export function EditContentModal({ target, onSaved, onClose, onToast }: EditCont
           mediaItems: media,
           flair: isSquad ? flair.trim() : null,
           soundTitle: isReel ? soundTitle : null,
+          linkPreview: linkPreview ?? null,
+          clearLinkPreview: !linkPreview && Boolean(target.linkPreview),
         });
         if (!res.ok) {
           setError(friendlyError(res.error, 'Could not update post.'));
@@ -113,6 +143,7 @@ export function EditContentModal({ target, onSaved, onClose, onToast }: EditCont
           flair: res.flair ?? (isSquad ? flair.trim() : null),
           soundTitle: res.soundTitle ?? (isReel ? soundTitle : null),
           mediaItems: res.mediaItems ?? media,
+          linkPreview: res.linkPreview !== undefined ? res.linkPreview : linkPreview,
           editedAt: res.editedAt,
           editCount: res.editCount,
         });
@@ -254,6 +285,28 @@ export function EditContentModal({ target, onSaved, onClose, onToast }: EditCont
               media={media}
               maxHeight={220}
               onRemoveAt={(idx) => setMedia((prev) => prev.filter((_, i) => i !== idx))}
+            />
+          )}
+
+          {!isComment && !isReel && fetchingPreview && !linkPreview && (
+            <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '6px 2px' }}>Loading link preview…</div>
+          )}
+
+          {!isComment && !isReel && linkPreview && (
+            <LinkPreviewCard
+              preview={linkPreview}
+              compact
+              onRemove={() => {
+                const url = linkPreview.url;
+                const typed = extractFirstUrl(body);
+                setDismissedUrls((prev) => {
+                  const next = new Set(prev);
+                  next.add(url);
+                  if (typed) next.add(typed);
+                  return next;
+                });
+                setLinkPreview(null);
+              }}
             />
           )}
 

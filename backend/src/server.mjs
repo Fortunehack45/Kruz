@@ -390,13 +390,80 @@ function escHtml(raw) {
     .replace(/'/g, '&#39;');
 }
 
-function sendShareHtml(res, { title, description, canonicalUrl, imageUrl, ogType = 'website' }) {
-  if (res.headersSent || res.writableEnded) return;
+const CRAWLER_UA_RE = /(bot|crawl|spider|facebookexternalhit|Facebot|Twitterbot|WhatsApp|TelegramBot|Slackbot|Discordbot|LinkedInBot|Applebot|iMessage|Pinterest|Bluesky|redditbot|Embedly|Quora|vkShare|SkypeUriPreview|Googlebot|bingbot|MetaInspector|curl)/i;
+
+const TRACKING_QUERY_PARAMS = new Set([
+  'fbclid', 'gclid', 'gclsrc', 'dclid', 'msclkid', 'twclid', 'yclid', 'igshid',
+  'mc_cid', 'mc_eid', '_hsenc', '_hsmi', 'mkt_tok', 'oly_anon_id', 'oly_enc_id',
+  'vero_id', 'vero_conv', 'wickedid', 'spm', 'si', 'feature',
+]);
+
+export function stripTrackingParams(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return String(rawUrl || '').trim();
+    const toDelete = [];
+    for (const key of parsed.searchParams.keys()) {
+      const k = key.toLowerCase();
+      if (k.startsWith('utm_') || k.startsWith('ref_') || TRACKING_QUERY_PARAMS.has(k)) {
+        toDelete.push(key);
+      }
+    }
+    for (const key of toDelete) parsed.searchParams.delete(key);
+    return parsed.toString();
+  } catch {
+    return String(rawUrl || '').trim();
+  }
+}
+
+export function buildAppDeepLinkPath(canonicalUrl) {
+  try {
+    const u = new URL(canonicalUrl);
+    return `${u.pathname}${u.search}${u.hash}`.replace(/^\/+/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function buildShareHtml({ title, description, canonicalUrl, imageUrl, ogType = 'website', cardType = 'summary_large_image', userAgent = '' }) {
   const t = escHtml(title);
   const d = escHtml(description);
   const u = escHtml(canonicalUrl);
   const img = escHtml(imageUrl);
-  const html = `<!doctype html>
+  const deepPath = buildAppDeepLinkPath(canonicalUrl);
+  const appSchemeUrl = deepPath ? `kruz://${deepPath}` : 'kruz://home';
+  const appSchemeEsc = escHtml(appSchemeUrl);
+  const parsedCanon = (() => { try { return new URL(canonicalUrl); } catch { return null; } })();
+  const androidIntentUrl = parsedCanon
+    ? `intent://${parsedCanon.host}${parsedCanon.pathname}${parsedCanon.search}#Intent;scheme=https;package=com.kruz.app;S.browser_fallback_url=${encodeURIComponent(canonicalUrl)};end`
+    : canonicalUrl;
+  const isCrawler = CRAWLER_UA_RE.test(String(userAgent || ''));
+  const isAndroid = /android/i.test(String(userAgent || ''));
+  const isIos = /iPhone|iPad|iPod/i.test(String(userAgent || ''));
+  const redirectScript = isCrawler ? '' : `<script>
+    (function () {
+      var fallback = ${JSON.stringify(canonicalUrl)};
+      var scheme = ${JSON.stringify(appSchemeUrl)};
+      var isAndroid = ${isAndroid ? 'true' : 'false'};
+      var isIos = ${isIos ? 'true' : 'false'};
+      if (isAndroid) {
+        window.location.replace(${JSON.stringify(androidIntentUrl)});
+        setTimeout(function () {
+          if (!document.hidden) window.location.replace(fallback);
+        }, 1200);
+      } else if (isIos) {
+        var timer = setTimeout(function () {
+          if (!document.hidden) window.location.replace(fallback);
+        }, 900);
+        window.addEventListener('pagehide', function () { clearTimeout(timer); }, { once: true });
+        window.location.href = scheme;
+      } else {
+        window.location.replace(fallback);
+      }
+    })();
+  </script>`;
+  const metaRefresh = isCrawler ? '' : `<meta http-equiv="refresh" content="2;url=${u}" />`;
+  return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -409,32 +476,41 @@ function sendShareHtml(res, { title, description, canonicalUrl, imageUrl, ogType
     <meta property="og:title" content="${t}" />
     <meta property="og:description" content="${d}" />
     <meta property="og:image" content="${img}" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
+    <meta property="og:image:secure_url" content="${img}" />
     <meta property="og:image:alt" content="${t}" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:card" content="${escHtml(cardType)}" />
     <meta name="twitter:title" content="${t}" />
     <meta name="twitter:description" content="${d}" />
     <meta name="twitter:image" content="${img}" />
     <link rel="canonical" href="${u}" />
-    <meta http-equiv="refresh" content="0;url=${u}" />
+    ${metaRefresh}
+    ${redirectScript}
   </head>
   <body style="background:#0c0c0e;color:#f4f4f6;font-family:Inter,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;">
-    <div>
+    <div style="max-width:360px;">
       <p style="font-size:18px;font-weight:700;margin:0 0 8px;">${t}</p>
-      <p style="font-size:14px;color:#9b9ba8;margin:0 0 18px;">Opening on Kruz...</p>
-      <a href="${u}" style="display:inline-block;padding:10px 20px;border-radius:999px;background:#ff4f04;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;">Open in Kruz</a>
+      <p style="font-size:14px;color:#9b9ba8;margin:0 0 20px;">Opening in Kruz...</p>
+      <div style="display:flex;flex-direction:column;gap:10px;align-items:center;">
+        <a href="${isAndroid ? escHtml(androidIntentUrl) : appSchemeEsc}" style="display:inline-block;padding:11px 22px;border-radius:999px;background:#ff4f04;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;">Open in Kruz App</a>
+        <a href="${u}" style="display:inline-block;padding:8px 18px;border-radius:999px;border:1px solid #2b2b34;color:#d4d4dc;text-decoration:none;font-weight:600;font-size:13px;">Continue on Web</a>
+      </div>
     </div>
   </body>
 </html>`;
+}
+
+function sendShareHtml(req, res, opts) {
+  if (res.headersSent || res.writableEnded) return;
+  const html = buildShareHtml({ ...opts, userAgent: String(req?.headers?.['user-agent'] || '') });
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'public, max-age=120, s-maxage=300',
+    'Vary': 'User-Agent',
   });
   res.end(html);
 }
 
-function resolvePostPreviewMediaUrl(post) {
+export function resolvePostPreviewMediaUrl(post) {
   const arr = Array.isArray(post?.media_json) ? post.media_json : [];
   const pick = (m) => {
     if (!m || typeof m !== 'object') return null;
@@ -453,6 +529,8 @@ function resolvePostPreviewMediaUrl(post) {
       if (candidate) return candidate;
     }
   }
+  const lpImg = String(post?.link_preview_json?.image || '').trim();
+  if (/^https?:\/\//i.test(lpImg)) return lpImg;
   return null;
 }
 
@@ -500,65 +578,129 @@ function extractMeta(html, pattern) {
   return m ? decodeHtml(m[1]) : '';
 }
 
-async function fetchLinkPreview(rawUrl) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
+function extractMetaTag(html, attrName, attrValue) {
+  const esc = attrValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const forward = new RegExp(`<meta[^>]+${attrName}=["']${esc}["'][^>]+content=["']([^"']+)["']`, 'i');
+  const reverse = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+${attrName}=["']${esc}["']`, 'i');
+  const m = html.match(forward) || html.match(reverse);
+  return m ? decodeHtml(m[1]) : '';
+}
+
+const LINK_PREVIEW_CACHE_MAX = 500;
+const LINK_PREVIEW_TTL_MS = 2 * 60 * 60_000;
+const linkPreviewCache = new Map();
+
+function getCachedLinkPreview(key) {
+  const entry = linkPreviewCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.exp) {
+    linkPreviewCache.delete(key);
+    return null;
+  }
+  linkPreviewCache.delete(key);
+  linkPreviewCache.set(key, entry);
+  return entry.data;
+}
+
+function setCachedLinkPreview(key, data) {
+  if (linkPreviewCache.size >= LINK_PREVIEW_CACHE_MAX) {
+    const oldest = linkPreviewCache.keys().next().value;
+    if (oldest !== undefined) linkPreviewCache.delete(oldest);
+  }
+  linkPreviewCache.set(key, { data, exp: Date.now() + LINK_PREVIEW_TTL_MS });
+  return data;
+}
+
+function resolvePreviewImageUrl(rawImg, baseUrl) {
+  const trimmed = String(rawImg || '').trim();
+  if (!trimmed) return '';
   try {
-    const fetched = await fetchWithSafeRedirects(rawUrl, {
+    const resolved = new URL(trimmed, baseUrl);
+    if (resolved.protocol === 'http:' || resolved.protocol === 'https:') {
+      return resolved.toString().slice(0, 1024);
+    }
+  } catch {}
+  return '';
+}
+
+export async function fetchLinkPreview(rawUrl) {
+  const cleanedInput = stripTrackingParams(rawUrl);
+  const cached = getCachedLinkPreview(cleanedInput);
+  if (cached) return cached;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const fetched = await fetchWithSafeRedirects(cleanedInput, {
       signal: controller.signal,
-      headers: { 'User-Agent': `KruzLinkPreview/1.0 (+${PUBLIC_APP_URL})` },
+      headers: {
+        'User-Agent': `KruzLinkPreview/1.0 (+${PUBLIC_APP_URL})`,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      },
     });
     if (!fetched.ok) {
       return { ok: false, error: fetched.error || 'Host not permitted' };
     }
     const { res, finalUrl } = fetched;
+    const cleanFinalUrl = stripTrackingParams(finalUrl.toString());
     const contentType = res.headers.get('content-type') || '';
-    if (!contentType.includes('text/html')) {
-      return {
+    if (!contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
+      const host = finalUrl.hostname.replace(/^www\./, '');
+      const result = {
         ok: true,
-        url: finalUrl.toString(),
-        siteName: finalUrl.hostname.replace(/^www\./, ''),
-        title: finalUrl.hostname.replace(/^www\./, ''),
+        url: cleanFinalUrl,
+        siteName: host.slice(0, 80),
+        title: host.slice(0, 140),
         description: '',
-        image: '',
+        image: contentType.startsWith('image/') ? cleanFinalUrl.slice(0, 1024) : '',
       };
+      return setCachedLinkPreview(cleanedInput, result);
     }
     const reader = res.body?.getReader();
     let html = '';
     if (reader) {
       let bytes = 0;
       const decoder = new TextDecoder();
-      while (bytes < 128 * 1024) {
+      while (bytes < 160 * 1024) {
         const { done, value } = await reader.read();
         if (done) break;
         bytes += value.byteLength;
         html += decoder.decode(value, { stream: true });
+        if (/<\/head>/i.test(html)) break;
       }
       reader.cancel().catch(() => {});
     } else {
-      html = (await res.text()).slice(0, 128 * 1024);
+      html = (await res.text()).slice(0, 160 * 1024);
     }
 
+    const host = finalUrl.hostname.replace(/^www\./, '');
     const ogTitle =
-      extractMeta(html, /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
+      extractMetaTag(html, 'property', 'og:title') ||
+      extractMetaTag(html, 'name', 'twitter:title') ||
       extractMeta(html, /<title[^>]*>([^<]+)<\/title>/i) ||
-      finalUrl.hostname.replace(/^www\./, '');
+      host;
     const ogDesc =
-      extractMeta(html, /<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i) ||
-      extractMeta(html, /<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i);
+      extractMetaTag(html, 'property', 'og:description') ||
+      extractMetaTag(html, 'name', 'twitter:description') ||
+      extractMetaTag(html, 'name', 'description');
     const ogSite =
-      extractMeta(html, /<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)["']/i) ||
-      finalUrl.hostname.replace(/^www\./, '');
-    const ogImage = extractMeta(html, /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
+      extractMetaTag(html, 'property', 'og:site_name') ||
+      host;
+    const rawOgImage =
+      extractMetaTag(html, 'property', 'og:image:secure_url') ||
+      extractMetaTag(html, 'property', 'og:image') ||
+      extractMetaTag(html, 'name', 'twitter:image:src') ||
+      extractMetaTag(html, 'name', 'twitter:image');
 
-    return {
+    const result = {
       ok: true,
-      url: finalUrl.toString(),
+      url: cleanFinalUrl,
       siteName: ogSite.slice(0, 80),
-      title: ogTitle.slice(0, 140),
-      description: ogDesc.slice(0, 260),
-      image: /^https?:\/\//i.test(ogImage) ? ogImage : '',
+      title: ogTitle.slice(0, 160),
+      description: ogDesc.slice(0, 300),
+      image: resolvePreviewImageUrl(rawOgImage, finalUrl.toString()),
     };
+    return setCachedLinkPreview(cleanedInput, result);
   } catch (err) {
     return { ok: false, error: sanitizeUserError(err instanceof Error ? err.message : '', 'Preview unavailable') };
   } finally {
@@ -891,7 +1033,7 @@ const server = http.createServer(async (req, res) => {
       const id = decodeURIComponent(url.pathname.slice(prefix.length)).replace(/\/+$/, '');
       const post = await fetchPostForOg(id);
       if (!post) {
-        return sendShareHtml(res, {
+        return sendShareHtml(req, res, {
           title: 'Kruz',
           description: 'Posts, Squads, Reels, live Messaging, and Post Market on Kruz.',
           canonicalUrl: `${PUBLIC_APP_URL}/post/${encodeURIComponent(id)}`,
@@ -903,11 +1045,15 @@ const server = http.createServer(async (req, res) => {
       const aHandle = author.handle || 'kruz_user';
       const desc = String(post.title ? `${post.title}: ${post.body || ''}` : post.body || 'Shared on Kruz').slice(0, 200);
       const previewMedia = resolvePostPreviewMediaUrl(post);
-      return sendShareHtml(res, {
+      const ver = encodeURIComponent(String(post.edited_at || post.created_at || '1'));
+      // Image posts -> post image, video posts -> video cover/thumbnail, link posts -> link preview image,
+      // otherwise unique generated post card (never author.avatar_url).
+      const imageUrl = previewMedia || `${PUBLIC_API_URL}/og/post/${encodeURIComponent(post.id)}.png?v=${ver}`;
+      return sendShareHtml(req, res, {
         title: `${aName} (@${aHandle}) on Kruz`,
         description: desc,
         canonicalUrl: `${PUBLIC_APP_URL}/post/${encodeURIComponent(post.id)}`,
-        imageUrl: previewMedia || author.avatar_url || `${PUBLIC_API_URL}/og/post/${encodeURIComponent(post.id)}.png`,
+        imageUrl,
         ogType: 'article',
       });
     }
@@ -916,7 +1062,7 @@ const server = http.createServer(async (req, res) => {
       const handle = decodeURIComponent(url.pathname.slice('/share/u/'.length)).replace(/^@+/, '').replace(/\/+$/, '');
       const profile = await fetchProfileForOg(handle);
       if (!profile) {
-        return sendShareHtml(res, {
+        return sendShareHtml(req, res, {
           title: `@${handle} on Kruz`,
           description: 'View profile on Kruz.',
           canonicalUrl: `${PUBLIC_APP_URL}/u/${encodeURIComponent(handle)}`,
@@ -925,12 +1071,13 @@ const server = http.createServer(async (req, res) => {
         });
       }
       const pName = profile.display_name || profile.handle;
-      return sendShareHtml(res, {
+      return sendShareHtml(req, res, {
         title: `${pName} (@${profile.handle}) on Kruz`,
         description: String(profile.bio || `${pName} on Kruz · ${profile.followers_count || 0} followers`).slice(0, 200),
         canonicalUrl: `${PUBLIC_APP_URL}/u/${encodeURIComponent(profile.handle)}`,
-        imageUrl: profile.avatar_url || profile.banner_url || `${PUBLIC_API_URL}/og/u/${encodeURIComponent(profile.handle)}.png`,
+        imageUrl: profile.avatar_url || `${PUBLIC_API_URL}/og/u/${encodeURIComponent(profile.handle)}.png`,
         ogType: 'profile',
+        cardType: profile.avatar_url ? 'summary' : 'summary_large_image',
       });
     }
 
@@ -938,7 +1085,7 @@ const server = http.createServer(async (req, res) => {
       const rawSlug = decodeURIComponent(url.pathname.slice('/share/k/'.length)).replace(/\/+$/, '');
       const comm = await fetchCommunityForOg(rawSlug);
       if (!comm) {
-        return sendShareHtml(res, {
+        return sendShareHtml(req, res, {
           title: `k/${rawSlug} on Kruz`,
           description: 'Join this community on Kruz Squads.',
           canonicalUrl: `${PUBLIC_APP_URL}/k/${encodeURIComponent(rawSlug)}`,
@@ -947,11 +1094,15 @@ const server = http.createServer(async (req, res) => {
       }
       const cleanSlug = String(comm.slug || '').replace(/^k\//i, '');
       const commMemberCount = Number(comm.members_count || 0);
-      return sendShareHtml(res, {
+      const ver = encodeURIComponent(String(comm.updated_at || comm.created_at || '1'));
+      // Community link preview always uses the community profile picture (icon_url), falling back to its unique OG card.
+      const commIconUrl = /^https?:\/\//i.test(String(comm.icon_url || '').trim()) ? String(comm.icon_url).trim() : '';
+      return sendShareHtml(req, res, {
         title: `${comm.name} (${comm.slug}) on Kruz`,
         description: String(comm.description || `Join ${comm.slug} · ${commMemberCount} ${commMemberCount === 1 ? 'member' : 'members'}`).slice(0, 200),
         canonicalUrl: `${PUBLIC_APP_URL}/k/${encodeURIComponent(cleanSlug)}`,
-        imageUrl: comm.banner_url || comm.icon_url || `${PUBLIC_API_URL}/og/k/${encodeURIComponent(cleanSlug)}.png`,
+        imageUrl: commIconUrl || `${PUBLIC_API_URL}/og/k/${encodeURIComponent(cleanSlug)}.png?v=${ver}`,
+        cardType: commIconUrl ? 'summary' : 'summary_large_image',
       });
     }
 
@@ -959,7 +1110,7 @@ const server = http.createServer(async (req, res) => {
       const code = decodeURIComponent(url.pathname.slice('/share/g/'.length)).replace(/\/+$/, '');
       const group = await fetchGroupForOg(code);
       if (!group) {
-        return sendShareHtml(res, {
+        return sendShareHtml(req, res, {
           title: 'Join group chat on Kruz',
           description: 'Accept this invite to join a group chat on Kruz.',
           canonicalUrl: `${PUBLIC_APP_URL}/g/${encodeURIComponent(code)}`,
@@ -968,11 +1119,15 @@ const server = http.createServer(async (req, res) => {
       }
       const ref = group.invite_code || group.id;
       const groupMemberCount = Number(group.members_count || 0);
-      return sendShareHtml(res, {
+      const ver = encodeURIComponent(String(group.updated_at || group.created_at || '1'));
+      // Group link preview always uses the group profile picture (avatar_url), falling back to its unique OG card.
+      const groupAvatarUrl = /^https?:\/\//i.test(String(group.avatar_url || '').trim()) ? String(group.avatar_url).trim() : '';
+      return sendShareHtml(req, res, {
         title: `${group.title} on Kruz`,
         description: String(group.description || `Join this group chat · ${groupMemberCount} ${groupMemberCount === 1 ? 'member' : 'members'}`).slice(0, 200),
         canonicalUrl: `${PUBLIC_APP_URL}/g/${encodeURIComponent(ref)}`,
-        imageUrl: group.banner_url || group.avatar_url || `${PUBLIC_API_URL}/og/g/${encodeURIComponent(ref)}.png`,
+        imageUrl: groupAvatarUrl || `${PUBLIC_API_URL}/og/g/${encodeURIComponent(ref)}.png?v=${ver}`,
+        cardType: groupAvatarUrl ? 'summary' : 'summary_large_image',
       });
     }
 
@@ -3905,35 +4060,39 @@ server.on('clientError', (err, socket) => {
   }
 });
 
-const pushOutboxHandle = startPushOutboxWorker();
-const storiesCleanupHandle = startExpiredStoriesCleanupWorker();
-const schedulerHandle = startSchedulerWorker();
-attachRtcSignaling(server, { verifyBearerUser });
+if (process.env.KRUZ_DISABLE_AUTO_LISTEN !== '1') {
+  const pushOutboxHandle = startPushOutboxWorker();
+  const storiesCleanupHandle = startExpiredStoriesCleanupWorker();
+  const schedulerHandle = startSchedulerWorker();
+  attachRtcSignaling(server, { verifyBearerUser });
 
-let shuttingDown = false;
-function gracefulShutdown(signal) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  clearInterval(ratePruneTimer);
-  pushOutboxHandle?.stop?.();
-  storiesCleanupHandle?.stop?.();
-  schedulerHandle?.stop?.();
-  void shutdownOgWorkers();
-  const forceExit = setTimeout(() => process.exit(0), 5000);
-  if (typeof forceExit.unref === 'function') forceExit.unref();
-  try {
-    server.close(() => {
-      clearTimeout(forceExit);
+  let shuttingDown = false;
+  function gracefulShutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    clearInterval(ratePruneTimer);
+    pushOutboxHandle?.stop?.();
+    storiesCleanupHandle?.stop?.();
+    schedulerHandle?.stop?.();
+    void shutdownOgWorkers();
+    const forceExit = setTimeout(() => process.exit(0), 5000);
+    if (typeof forceExit.unref === 'function') forceExit.unref();
+    try {
+      server.close(() => {
+        clearTimeout(forceExit);
+        process.exit(0);
+      });
+    } catch {
       process.exit(0);
-    });
-  } catch {
-    process.exit(0);
+    }
   }
+
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`kruz-backend listening on http://0.0.0.0:${PORT} (wasm v${getEngineVersion()}, app=${PUBLIC_APP_URL}, supabase=${isSupabaseConfigured()})`);
+  });
+} else {
+  clearInterval(ratePruneTimer);
 }
-
-process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
-process.once('SIGINT', () => gracefulShutdown('SIGINT'));
-
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`kruz-backend listening on http://0.0.0.0:${PORT} (wasm v${getEngineVersion()}, app=${PUBLIC_APP_URL}, supabase=${isSupabaseConfigured()})`);
-});

@@ -2665,6 +2665,7 @@ fun KruzAppRoot(
                             },
                             body = KruzSupabaseClient.optClean(r, "body") ?: "",
                             mediaItems = mediaList,
+                            linkPreview = com.kruz.app.ui.components.KruzLinkPreview.fromJson(r.optJSONObject("link_preview_json")),
                             poll = hydratedPoll,
                             quotedPost = hydratedQuote,
                             space = r.optJSONObject("space")?.let { parseSpaceItem(it, spaceReminderSet) },
@@ -2753,6 +2754,7 @@ fun KruzAppRoot(
                             title = KruzSupabaseClient.optClean(r, "title") ?: "",
                             body = KruzSupabaseClient.optClean(r, "body") ?: "",
                             mediaItems = mediaList,
+                            linkPreview = com.kruz.app.ui.components.KruzLinkPreview.fromJson(r.optJSONObject("link_preview_json")),
                             score = r.optInt("upvotes_count", 0),
                             downvotes = r.optInt("downvotes_count", 0),
                             userVote = mySquadVotes[postId] ?: 0,
@@ -7446,7 +7448,7 @@ fun KruzAppRoot(
                                 onDeleteScheduledPost = handleDeleteScheduledPost,
                             ),
                             onOpenCreateSpace = { showCompose = false; showCreateSpace = true },
-                            onCreatePulse = { body, mediaRes, pollOptions, extraEntries, quoteSnap, mediaItems ->
+                            onCreatePulse = { body, mediaRes, pollOptions, extraEntries, quoteSnap, mediaItems, linkPreview ->
                                 val selfInit = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).ifBlank { "K" }
                                 val ts = System.currentTimeMillis()
                                 val localId = "p-$ts"
@@ -7509,6 +7511,7 @@ fun KruzAppRoot(
                                         body = body,
                                         imageRes = mediaRes,
                                         mediaItems = mediaItems,
+                                        linkPreview = linkPreview,
                                         poll = builtPoll,
                                         quotedPost = quoteSnap,
                                         views = 1,
@@ -7557,6 +7560,9 @@ fun KruzAppRoot(
                                             .put("body", body)
                                             .put("media_json", uploadedMediaJson)
                                             .put("thread_position", 0)
+                                        if (linkPreview != null) {
+                                            row.put("link_preview_json", linkPreview.toJsonObject())
+                                        }
                                         if (builtPoll != null) {
                                             val optsArr = org.json.JSONArray()
                                             builtPoll.options.forEach { o ->
@@ -7723,7 +7729,7 @@ fun KruzAppRoot(
                                 activeTab = KruzTab.REELS
                                 showToast("Reel published")
                             },
-                            onCreateSquad = { title, body, mask, sqMedia, slug, flairName, flairId ->
+                            onCreateSquad = { title, body, mask, sqMedia, slug, flairName, flairId, linkPreview ->
                                 val cleanSlug = slug.ifBlank { "k/general" }
                                 val normSlug = if (cleanSlug.startsWith("k/", ignoreCase = true)) cleanSlug.lowercase() else "k/${cleanSlug.lowercase()}"
                                 val commIcon = communities.firstOrNull { it.slug.lowercase() == normSlug || it.slug.equals(cleanSlug, ignoreCase = true) }?.avatarUrl
@@ -7753,6 +7759,7 @@ fun KruzAppRoot(
                                         body = body,
                                         imageRes = sqMedia.firstOrNull()?.resId,
                                         mediaItems = sqMedia,
+                                        linkPreview = linkPreview,
                                         score = 1,
                                         userVote = 1,
                                         joined = true,
@@ -7792,6 +7799,7 @@ fun KruzAppRoot(
                                             .put("body", body)
                                             .put("anonymous_mask", mask)
                                             .put("media_json", uploadedArr)
+                                        if (linkPreview != null) row.put("link_preview_json", linkPreview.toJsonObject())
                                         if (effectiveFlair.isNotBlank()) row.put("flair", effectiveFlair)
                                         if (!flairId.isNullOrBlank()) row.put("flair_id", flairId)
                                         val inserted = KruzSupabaseClient.insertRow("posts", row)
@@ -8855,6 +8863,7 @@ fun KruzAppRoot(
                                             item.copy(
                                                 body = res.body,
                                                 mediaItems = res.mediaItems,
+                                                linkPreview = res.linkPreview,
                                                 editedAt = res.editedAt ?: "now",
                                                 editCount = res.editCount,
                                             )
@@ -8867,6 +8876,7 @@ fun KruzAppRoot(
                                                 body = res.body,
                                                 flair = res.flair ?: item.flair,
                                                 mediaItems = res.mediaItems,
+                                                linkPreview = res.linkPreview,
                                                 editedAt = res.editedAt ?: "now",
                                                 editCount = res.editCount,
                                             )

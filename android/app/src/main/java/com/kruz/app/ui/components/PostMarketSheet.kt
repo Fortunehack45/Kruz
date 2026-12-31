@@ -47,6 +47,30 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 
+private const val MARKET_BUY_BASE_KZ = 1.0
+private const val MARKET_CURVE_SLOPE = 0.04
+private const val MARKET_TOTAL_FEE = 0.03
+private const val MARKET_CREATOR_FEE = 0.01
+private const val MARKET_WATCHLIST_PREFS = "kruz_market_watchlist"
+
+private fun curveSpotPrice(supply: Double): Double =
+    MARKET_BUY_BASE_KZ + MARKET_CURVE_SLOPE * supply.coerceAtLeast(0.0)
+
+private fun curveBuyShares(supply: Double, grossKz: Double): Double {
+    val s = supply.coerceAtLeast(0.0)
+    val net = (grossKz.coerceAtLeast(0.0)) * (1.0 - MARKET_TOTAL_FEE)
+    if (net <= 0.0) return 0.0
+    val b = MARKET_BUY_BASE_KZ + MARKET_CURVE_SLOPE * s
+    return ((-b + kotlin.math.sqrt(b * b + 0.08 * net)) / MARKET_CURVE_SLOPE).coerceAtLeast(0.0)
+}
+
+private fun curveSellGross(supply: Double, shares: Double): Double {
+    val s = supply.coerceAtLeast(0.0)
+    val d = shares.coerceIn(0.0, s)
+    val nextS = (s - d).coerceAtLeast(0.0)
+    return if (d > 0.0) d * (MARKET_BUY_BASE_KZ + MARKET_CURVE_SLOPE * nextS) + 0.02 * d * d else 0.0
+}
+
 private val MARKET_BUY_PRESETS = listOf(10.0, 25.0, 50.0, 100.0)
 private val MARKET_SELL_PCT_PRESETS = listOf(25, 50, 75, 100)
 private val MARKET_TIMEFRAMES = listOf("1H", "24H", "7D", "ALL")
@@ -279,6 +303,8 @@ fun PostMarketSheet(
     onToast: (String) -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val watchlistPrefs = remember { ctx.getSharedPreferences(MARKET_WATCHLIST_PREFS, android.content.Context.MODE_PRIVATE) }
     var sheetTab by remember { mutableStateOf("overview") }
     var timeframe by remember { mutableStateOf("24H") }
     var tradeMode by remember { mutableStateOf("buy") }
@@ -286,17 +312,30 @@ fun PostMarketSheet(
     var customInput by remember { mutableStateOf("25") }
     var sellPct by remember { mutableStateOf(50) }
     var chatDraft by remember { mutableStateOf("") }
-    var watchlisted by remember(asset.id) { mutableStateOf(false) }
+    var watchlisted by remember(asset.id) { mutableStateOf(watchlistPrefs.getBoolean(asset.id, false)) }
+    var cooldownUntilMs by remember { mutableLongStateOf(0L) }
+    var cooldownSec by remember { mutableIntStateOf(0) }
     var expandPreviewMedia by remember(asset.id) { mutableStateOf(false) }
     var scrubIdx by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(cooldownUntilMs) {
+        while (cooldownUntilMs > System.currentTimeMillis()) {
+            cooldownSec = (((cooldownUntilMs - System.currentTimeMillis()) + 999L) / 1000L).toInt().coerceAtLeast(0)
+            kotlinx.coroutines.delay(250)
+        }
+        cooldownSec = 0
+    }
 
     val rawPostId = remember(asset.id) { asset.id.removePrefix("pm-") }
     val isRealPost = remember(rawPostId) { Regex("^[0-9a-fA-F-]{36}$").matches(rawPostId) }
 
     var activityLoading by remember(asset.id) { mutableStateOf(isRealPost && KruzSupabaseClient.isSignedIn) }
     var refreshNonce by remember(asset.id) { mutableIntStateOf(0) }
+    var liveTicker by remember(asset.id) { mutableStateOf(asset.ticker) }
     var liveSupply by remember(asset.id) { mutableDoubleStateOf(asset.sharesSupply) }
     var liveVolume by remember(asset.id) { mutableDoubleStateOf(asset.volumeKz) }
+    var liveCreatorRoyalties by remember(asset.id) { mutableDoubleStateOf(0.0) }
+    var liveProtocolFees by remember(asset.id) { mutableDoubleStateOf(0.0) }
     var liveHoldersCount by remember(asset.id) { mutableIntStateOf(asset.holders) }
     var liveHeat by remember(asset.id) { mutableIntStateOf(asset.heatScore) }
     var liveFloor by remember(asset.id) { mutableDoubleStateOf(asset.priceFloorKz) }
@@ -313,8 +352,11 @@ fun PostMarketSheet(
         activityLoading = liveHolders.isEmpty() && liveTrades.isEmpty()
         KruzSupabaseClient.getPostMarketActivity(rawPostId).onSuccess { res ->
             if (res.optBoolean("has_market", false)) {
+                KruzSupabaseClient.optClean(res, "ticker")?.let { liveTicker = it }
                 liveSupply = res.optDouble("shares_supply", liveSupply)
                 liveVolume = res.optDouble("volume_kz", liveVolume)
+                liveCreatorRoyalties = res.optDouble("creator_royalties_kz", 0.0)
+                liveProtocolFees = res.optDouble("protocol_fees_kz", 0.0)
                 liveHoldersCount = res.optInt("holders_count", liveHoldersCount)
                 liveHeat = res.optInt("heat_score", liveHeat)
                 liveFloor = res.optDouble("price_floor_kz", liveFloor)
@@ -387,11 +429,9 @@ fun PostMarketSheet(
         activityLoading = false
     }
 
-    val effectiveBuyKz = buyAmountKz.coerceAtLeast(0.0)
+    val effectiveBuyKz = buyAmountKz.coerceIn(0.0, 500.0)
     val sellQty = (asset.ownedShares * sellPct / 100.0)
-    val spot = remember(liveSupply, liveHeat, asset.ageHours) {
-        KruzRustEngine.kzSpotPrice(liveSupply, liveHeat, asset.ageHours)
-    }
+    val spot = remember(liveSupply) { curveSpotPrice(liveSupply) }
     val marketCapKz = spot * liveSupply
 
     // Strictly real price series filtered by timeframe — flat at spot when no trades exist
@@ -406,32 +446,33 @@ fun PostMarketSheet(
         val filtered = liveHistory.filter { windowMs == Long.MAX_VALUE || (it.timeMs > 0L && now - it.timeMs <= windowMs) }
         when {
             filtered.size >= 2 -> filtered.map { it.price }
-            filtered.size == 1 -> listOf(filtered.first().price, spot.toFloat())
+            filtered.size == 1 -> listOf(MARKET_BUY_BASE_KZ.toFloat(), filtered.first().price)
             else -> listOf(spot.toFloat(), spot.toFloat())
         }
     }
     val displayPrice = scrubIdx?.let { chartPoints.getOrNull(it)?.toDouble() } ?: spot
     val lowPt = chartPoints.minOrNull()?.toDouble() ?: spot
     val highPt = chartPoints.maxOrNull()?.toDouble() ?: spot
-    val deltaPct = remember(chartPoints) {
-        val first = chartPoints.firstOrNull()?.toDouble() ?: 0.0
-        val last = chartPoints.lastOrNull()?.toDouble() ?: 0.0
+    val deltaPct = remember(chartPoints, timeframe) {
+        val first = if (timeframe == "ALL") MARKET_BUY_BASE_KZ else (chartPoints.firstOrNull()?.toDouble() ?: MARKET_BUY_BASE_KZ)
+        val last = chartPoints.lastOrNull()?.toDouble() ?: spot
         if (first > 0.0 && kotlin.math.abs(last - first) > 0.0001) ((last - first) / first) * 100.0 else 0.0
     }
     val up = deltaPct >= 0.0
     val accentColor = if (up) p.emerald else p.crimson
 
-    val buyShares = remember(liveSupply, effectiveBuyKz, liveHeat, asset.ageHours) {
-        if (effectiveBuyKz > 0.0) KruzRustEngine.kzBuyShares(liveSupply, effectiveBuyKz, liveHeat, asset.ageHours, 300L) else 0.0
+    val buyShares = remember(liveSupply, effectiveBuyKz) {
+        if (effectiveBuyKz > 0.0) curveBuyShares(liveSupply, effectiveBuyKz) else 0.0
     }
-    val sellOut = remember(liveSupply, sellQty, liveHeat, asset.ageHours) {
-        if (sellQty > 0.0) KruzRustEngine.kzSellProceeds(liveSupply, sellQty, liveHeat, asset.ageHours, 300L) else 0.0
+    val sellGross = remember(liveSupply, sellQty) {
+        if (sellQty > 0.0) curveSellGross(liveSupply, sellQty) else 0.0
     }
-    val fee = if (tradeMode == "buy") KruzRustEngine.kzFee(effectiveBuyKz, 300L) else KruzRustEngine.kzFee(sellOut / 0.97, 300L)
+    val fee = if (tradeMode == "buy") effectiveBuyKz * MARKET_TOTAL_FEE else sellGross * MARKET_TOTAL_FEE
+    val creatorFeeEst = if (tradeMode == "buy") effectiveBuyKz * MARKET_CREATOR_FEE else sellGross * MARKET_CREATOR_FEE
+    val protocolFeeEst = (fee - creatorFeeEst).coerceAtLeast(0.0)
+    val sellOut = (sellGross - fee).coerceAtLeast(0.0)
     val newSupplyPreview = if (tradeMode == "buy") liveSupply + buyShares else (liveSupply - sellQty).coerceAtLeast(0.0)
-    val postTradeSpot = remember(newSupplyPreview, liveHeat, asset.ageHours) {
-        KruzRustEngine.kzSpotPrice(newSupplyPreview, liveHeat, asset.ageHours)
-    }
+    val postTradeSpot = remember(newSupplyPreview) { curveSpotPrice(newSupplyPreview) }
     val impactPct = if (spot > 0.0) ((postTradeSpot - spot) / spot) * 100.0 else 0.0
     val pnlKz = if (asset.ownedShares > 0.0) (spot - asset.avgEntryKz) * asset.ownedShares else 0.0
 
@@ -485,7 +526,8 @@ fun PostMarketSheet(
                             .background(if (watchlisted) p.brand.copy(alpha = 0.14f) else p.bgCard)
                             .clickable {
                                 watchlisted = !watchlisted
-                                onToast(if (watchlisted) "Added post to watchlist" else "Removed from watchlist")
+                                watchlistPrefs.edit().putBoolean(asset.id, watchlisted).apply()
+                                onToast(if (watchlisted) "Watching $$liveTicker" else "Removed $$liveTicker from watchlist")
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1070,12 +1112,19 @@ fun PostMarketSheet(
                                 )
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Fee 3% (1% creator · ${KruzRustEngine.formatKz(fee)} KZ)", color = p.inkMuted, fontSize = 11.5.sp)
+                                Text("Fee 3% (${KruzRustEngine.formatKz(creatorFeeEst)} creator · ${KruzRustEngine.formatKz(protocolFeeEst)} platform)", color = p.inkMuted, fontSize = 11.5.sp)
                                 Text("Bal: ${KruzRustEngine.formatKz(kzBalance)} KZ", color = p.inkMuted, fontSize = 11.5.sp)
+                            }
+                            if (liveCreatorRoyalties > 0.0) {
+                                Text(
+                                    "Creator earned ${KruzRustEngine.formatKz(liveCreatorRoyalties)} KZ · Platform ${KruzRustEngine.formatKz(liveProtocolFees)} KZ",
+                                    color = p.inkMuted,
+                                    fontSize = 11.sp,
+                                )
                             }
                         }
 
-                        val canDo = if (tradeMode == "buy") effectiveBuyKz > 0.0 && kzBalance >= effectiveBuyKz else sellQty > 0.0
+                        val canDo = cooldownSec == 0 && if (tradeMode == "buy") effectiveBuyKz >= 0.5 && kzBalance >= effectiveBuyKz else sellQty > 0.0
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1085,17 +1134,22 @@ fun PostMarketSheet(
                                 .clickable(enabled = canDo) {
                                     if (tradeMode == "buy") {
                                         onTradeMarket(asset.id, "buy", buyShares, -effectiveBuyKz, liveSupply + buyShares)
-                                        onToast("Bought ${String.format(Locale.US, "%.2f", buyShares)} sh for ${KruzRustEngine.formatKz(effectiveBuyKz)} KZ")
+                                        onToast("Bought ${String.format(Locale.US, "%.2f", buyShares)} sh of $$liveTicker for ${KruzRustEngine.formatKz(effectiveBuyKz)} KZ")
                                     } else {
                                         onTradeMarket(asset.id, "sell", sellQty, sellOut, (liveSupply - sellQty).coerceAtLeast(0.0))
-                                        onToast("Sold ${String.format(Locale.US, "%.2f", sellQty)} sh for ${KruzRustEngine.formatKz(sellOut)} KZ")
+                                        onToast("Sold ${String.format(Locale.US, "%.2f", sellQty)} sh of $$liveTicker for ${KruzRustEngine.formatKz(sellOut)} KZ")
                                     }
+                                    cooldownUntilMs = System.currentTimeMillis() + 2000L
                                     refreshNonce += 1
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                if (tradeMode == "buy") "Buy ${KruzRustEngine.formatKz(effectiveBuyKz)} KZ" else "Sell $sellPct%",
+                                when {
+                                    cooldownSec > 0 -> "Wait ${cooldownSec}s…"
+                                    tradeMode == "buy" -> "Buy $$liveTicker · ${KruzRustEngine.formatKz(effectiveBuyKz)} KZ"
+                                    else -> "Sell $sellPct%"
+                                },
                                 color = if (canDo) p.btnSolidInk else p.inkMuted,
                                 fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold,

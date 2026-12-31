@@ -36,6 +36,7 @@ import type { AudioSpace, PostMarketAsset, PostReply, PulsePost, StoryGroup, Use
 import { Avatar } from './Avatar';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
+import { LinkPreviewCard } from './LinkPreviewCard';
 import { EmbeddedQuoteCard, PulsePostCard, RepostedCommentCard } from './PulsePostCard';
 import { PulsePostSkeleton } from './KruzSkeleton';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
@@ -1280,6 +1281,10 @@ export function PulseFeedView({
               <RichText text={focalBody} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} />
             </p>
 
+            {!focalReply && activePost.linkPreview && !activePost.quotedPost && (
+              <LinkPreviewCard preview={activePost.linkPreview} onOpen={onOpenUrl} />
+            )}
+
             {!focalReply && activePost.mediaItems?.length ? (
               <div style={{ margin: '2px 0' }}>
                 <MediaGrid
@@ -1522,6 +1527,9 @@ export function PulseFeedView({
                         <p className="t-body" style={{ marginTop: 4 }}>
                           <RichText text={child.body} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} />
                         </p>
+                      )}
+                      {child.linkPreview && !child.quotedPost && (
+                        <LinkPreviewCard preview={child.linkPreview} onOpen={onOpenUrl} compact />
                       )}
                       {child.mediaItems?.length ? (
                         <div style={{ marginTop: 8 }}>
