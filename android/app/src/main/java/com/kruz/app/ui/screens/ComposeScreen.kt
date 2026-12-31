@@ -64,6 +64,7 @@ import com.kruz.app.model.ScheduledPostItem
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzCameraController
+import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzLiveCameraView
@@ -2102,40 +2103,76 @@ private fun ComposeDraftsManagerSheet(
     onDismiss: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    KruzDraggableSheet(
-        defaultHeightFraction = 0.72f,
-        allowExpand = true,
-        scrimMaxAlpha = 0.56f,
-        sheetBg = p.sheetBg,
-        topCornerRadius = 24.dp,
-        onDismiss = onDismiss,
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.bgCanvas)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(p.bgCard)
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
+                    }
+                    Text(
+                        "Drafts & Scheduled",
+                        color = p.inkPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     listOf("Drafts (${drafts.size})", "Scheduled (${scheduledPosts.size})").forEachIndexed { idx, label ->
                         val active = draftsTab == idx
-                        Text(
-                            label,
-                            color = if (active) p.inkPrimary else p.inkMuted,
-                            fontSize = 15.sp,
-                            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        Column(
                             modifier = Modifier.clickable { onSelectTab(idx) },
-                        )
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                label,
+                                color = if (active) p.inkPrimary else p.inkMuted,
+                                fontSize = 14.5.sp,
+                                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                modifier = Modifier.padding(vertical = 10.dp),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(48.dp)
+                                    .height(2.dp)
+                                    .background(if (active) p.brand else Color.Transparent),
+                            )
+                        }
                     }
                 }
-                Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkMuted, modifier = Modifier.size(18.dp).clickable(onClick = onDismiss))
-            }
-            HorizontalDivider(color = p.borderHairline)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-            ) {
+                HorizontalDivider(color = p.borderHairline)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                ) {
                 if (draftsTab == 0) {
                     if (drafts.isEmpty()) {
                         Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
@@ -2286,6 +2323,7 @@ private fun ComposeDraftsManagerSheet(
             }
         }
     }
+}
 }
 
 @Composable

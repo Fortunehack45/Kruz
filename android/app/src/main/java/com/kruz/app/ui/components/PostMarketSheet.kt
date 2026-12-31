@@ -527,7 +527,7 @@ fun PostMarketSheet(
                             .clickable {
                                 watchlisted = !watchlisted
                                 watchlistPrefs.edit().putBoolean(asset.id, watchlisted).apply()
-                                onToast(if (watchlisted) "Watching $$liveTicker" else "Removed $$liveTicker from watchlist")
+                                onToast(if (watchlisted) "Watching ${asset.authorName.ifBlank { "@${asset.authorHandle}" }}" else "Removed ${asset.authorName.ifBlank { "@${asset.authorHandle}" }} from watchlist")
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1134,10 +1134,10 @@ fun PostMarketSheet(
                                 .clickable(enabled = canDo) {
                                     if (tradeMode == "buy") {
                                         onTradeMarket(asset.id, "buy", buyShares, -effectiveBuyKz, liveSupply + buyShares)
-                                        onToast("Bought ${String.format(Locale.US, "%.2f", buyShares)} sh of $$liveTicker for ${KruzRustEngine.formatKz(effectiveBuyKz)} KZ")
+                                        onToast("Bought ${String.format(Locale.US, "%.2f", buyShares)} sh of ${asset.authorName.ifBlank { "@${asset.authorHandle}" }} for ${KruzRustEngine.formatKz(effectiveBuyKz)} KZ")
                                     } else {
                                         onTradeMarket(asset.id, "sell", sellQty, sellOut, (liveSupply - sellQty).coerceAtLeast(0.0))
-                                        onToast("Sold ${String.format(Locale.US, "%.2f", sellQty)} sh of $$liveTicker for ${KruzRustEngine.formatKz(sellOut)} KZ")
+                                        onToast("Sold ${String.format(Locale.US, "%.2f", sellQty)} sh of ${asset.authorName.ifBlank { "@${asset.authorHandle}" }} for ${KruzRustEngine.formatKz(sellOut)} KZ")
                                     }
                                     cooldownUntilMs = System.currentTimeMillis() + 2000L
                                     refreshNonce += 1
@@ -1147,7 +1147,7 @@ fun PostMarketSheet(
                             Text(
                                 when {
                                     cooldownSec > 0 -> "Wait ${cooldownSec}s…"
-                                    tradeMode == "buy" -> "Buy $$liveTicker · ${KruzRustEngine.formatKz(effectiveBuyKz)} KZ"
+                                    tradeMode == "buy" -> "Buy ${asset.authorName.ifBlank { "@${asset.authorHandle}" }} · ${KruzRustEngine.formatKz(effectiveBuyKz)} KZ"
                                     else -> "Sell $sellPct%"
                                 },
                                 color = if (canDo) p.btnSolidInk else p.inkMuted,

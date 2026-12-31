@@ -27,7 +27,9 @@ struct PostMarketSheet: View {
         asset.id.replacingOccurrences(of: "pm-", with: "")
     }
 
-    private var displayTicker: String { liveTicker ?? asset.ticker }
+    private var displayMarketName: String {
+        asset.authorName.isEmpty ? "@\(asset.authorHandle)" : asset.authorName
+    }
     private var currentSpot: Double { liveSpotPriceKz ?? (1.0 + 0.04 * max(0, asset.sharesSupply)) }
     private var estBuyShares: Double {
         let net = max(0, amountKz) * 0.97
@@ -50,7 +52,7 @@ struct PostMarketSheet: View {
                         KruzAvatar(initials: asset.authorInitials, colorHex: asset.authorColorHex, avatarUrl: asset.authorAvatarUrl, size: 44, isSquare: asset.authorIsSquare)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 4) {
-                                Text(displayTicker).font(.system(size: 18, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                                Text(displayMarketName).font(.system(size: 18, weight: .heavy)).foregroundColor(palette.inkPrimary)
                                 if asset.authorTier.isVerified {
                                     KruzVerifiedBadge(size: 13, isOrg: asset.authorTier.isOrg, isGov: asset.authorTier.isGov, palette: palette)
                                 }
@@ -163,7 +165,7 @@ struct PostMarketSheet: View {
 
                         Button { executeTrade() } label: {
                             let label = tradeMode == "buy"
-                                ? String(format: "Buy %@ · %.0f KZ (~%.2f sh)", displayTicker, amountKz, estBuyShares)
+                                ? String(format: "Buy %@ · %.0f KZ (~%.2f sh)", displayMarketName, amountKz, estBuyShares)
                                 : String(format: "Sell %.0f%% (~%.2f KZ)", sellPct, estSellNet)
                             Text(trading ? "Executing..." : label)
                                 .font(.system(size: 14.5, weight: .heavy))
@@ -318,7 +320,7 @@ struct PostMarketSheet: View {
                     asset.sharesSupply = newSup
                     asset.ownedShares = newOwned
                     onTradeSuccess(newSup, newOwned, newBal)
-                    onToast(tradeMode == "buy" ? "Backed \(asset.ticker)!" : "Sold \(asset.ticker) shares!")
+                    onToast(tradeMode == "buy" ? "Backed \(displayMarketName)!" : "Sold \(displayMarketName) shares!")
                     Task { await loadMarketData() }
                 case .failure(let err):
                     onToast(KruzErrorFormatter.friendly(error: err))

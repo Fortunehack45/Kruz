@@ -772,10 +772,8 @@ export function WalletPage({
                           <Avatar initials={p.authorInitials} color={p.authorColor} src={p.authorAvatarUrl} shape={p.authorIsSquare ? 'square' : 'circle'} size={30} />
                           <span>
                             <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <span style={{ fontSize: 11, fontWeight: 800, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', borderRadius: 5, padding: '1px 6px' }}>
-                                {p.ticker.replace(/^\$/, '')}
-                              </span>
-                              <strong style={{ fontSize: 13 }}>@{p.authorHandle}</strong>
+                              <strong style={{ fontSize: 13 }}>{p.authorName || `@${p.authorHandle}`}</strong>
+                              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>@{p.authorHandle}</span>
                             </span>
                             <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{p.ownedShares.toFixed(2)} sh held</span>
                           </span>

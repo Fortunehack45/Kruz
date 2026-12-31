@@ -458,7 +458,7 @@ struct WalletView: View {
                     Button { onOpenAsset(asset.id) } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(asset.ticker).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                Text(asset.authorName.isEmpty ? "@\(asset.authorHandle)" : asset.authorName).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
                                 Text(String(format: "%.2f shares · @%@", asset.ownedShares, asset.authorHandle))
                                     .font(.system(size: 12)).foregroundColor(palette.inkMuted)
                             }

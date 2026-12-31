@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  ArrowLeft,
   Bell,
   BellSlash,
   CalendarBlank,
@@ -7,7 +8,6 @@ import {
   NotePencil,
   PaperPlaneRight,
   Trash,
-  X,
 } from '@phosphor-icons/react';
 import type { PostDraftItem, ScheduledPostItem } from '../types';
 
@@ -79,57 +79,108 @@ export function DraftsScheduledModal({
   const [busyId, setBusyId] = useState<string | null>(null);
 
   return (
-    <div className="sheet-backdrop" style={{ zIndex: 140 }} onClick={onClose}>
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 140,
+        background: 'var(--bg-canvas)',
+        display: 'flex',
+        flexDirection: 'column',
+        width: '100%',
+        height: '100dvh',
+        overflow: 'hidden',
+      }}
+    >
       <div
-        className="sheet-panel"
-        style={{ maxWidth: 560, width: '100%', maxHeight: '86dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
-        onClick={(e) => e.stopPropagation()}
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 10,
+          flexShrink: 0,
+          background: 'var(--bg-canvas)',
+          borderBottom: '1px solid var(--border-hairline)',
+          paddingTop: 'var(--safe-top, 0px)',
+        }}
       >
-        <div className="sheet-handle" />
         <div
           style={{
-            padding: '12px 18px',
-            borderBottom: '1px solid var(--border-hairline)',
+            maxWidth: 720,
+            width: '100%',
+            margin: '0 auto',
+            height: 56,
+            padding: '0 16px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            flexShrink: 0,
+            gap: 12,
           }}
         >
-          <div style={{ display: 'flex', gap: 18 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
             <button
               type="button"
-              onClick={() => setTab('drafts')}
-              style={{
-                fontSize: 15,
-                fontWeight: tab === 'drafts' ? 800 : 600,
-                color: tab === 'drafts' ? 'var(--ink-primary)' : 'var(--ink-muted)',
-                borderBottom: tab === 'drafts' ? '2px solid var(--brand)' : '2px solid transparent',
-                paddingBottom: 6,
-              }}
+              className="top-circle-btn"
+              onClick={onClose}
+              aria-label="Back"
             >
-              Drafts ({drafts.length})
+              <ArrowLeft size={18} weight="bold" />
             </button>
-            <button
-              type="button"
-              onClick={() => setTab('scheduled')}
-              style={{
-                fontSize: 15,
-                fontWeight: tab === 'scheduled' ? 800 : 600,
-                color: tab === 'scheduled' ? 'var(--ink-primary)' : 'var(--ink-muted)',
-                borderBottom: tab === 'scheduled' ? '2px solid var(--brand)' : '2px solid transparent',
-                paddingBottom: 6,
-              }}
-            >
-              Scheduled ({scheduledPosts.length})
-            </button>
+            <strong style={{ fontSize: 18, fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--ink-primary)' }}>
+              Drafts &amp; Scheduled
+            </strong>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close Drafts and Scheduled">
-            <X size={18} weight="bold" />
+        </div>
+        <div
+          style={{
+            maxWidth: 720,
+            width: '100%',
+            margin: '0 auto',
+            padding: '0 16px',
+            display: 'flex',
+            gap: 20,
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setTab('drafts')}
+            style={{
+              fontSize: 14.5,
+              fontWeight: tab === 'drafts' ? 800 : 600,
+              color: tab === 'drafts' ? 'var(--ink-primary)' : 'var(--ink-muted)',
+              borderBottom: tab === 'drafts' ? '2px solid var(--brand)' : '2px solid transparent',
+              padding: '8px 0 10px',
+            }}
+          >
+            Drafts ({drafts.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('scheduled')}
+            style={{
+              fontSize: 14.5,
+              fontWeight: tab === 'scheduled' ? 800 : 600,
+              color: tab === 'scheduled' ? 'var(--ink-primary)' : 'var(--ink-muted)',
+              borderBottom: tab === 'scheduled' ? '2px solid var(--brand)' : '2px solid transparent',
+              padding: '8px 0 10px',
+            }}
+          >
+            Scheduled ({scheduledPosts.length})
           </button>
         </div>
+      </div>
 
-        <div className="sheet-body" style={{ padding: 16, gap: 10, overflowY: 'auto', flex: 1 }}>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+        <div
+          style={{
+            maxWidth: 720,
+            width: '100%',
+            margin: '0 auto',
+            padding: '16px 16px calc(32px + var(--safe-bottom, 0px))',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
           {tab === 'drafts' ? (
             drafts.length === 0 ? (
               <div style={{ padding: '44px 16px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>

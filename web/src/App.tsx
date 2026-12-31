@@ -6962,22 +6962,24 @@ export function App() {
 
       {!isWideStage && !authStage && (
         <aside className="desktop-rail-right" aria-label="Discover and market">
-          <form
-            className="desktop-search-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              submitDesktopSearch(desktopSearchDraft);
-            }}
-          >
-            <MagnifyingGlass size={16} weight="bold" style={{ flexShrink: 0 }} />
-            <input
-              type="search"
-              value={desktopSearchDraft}
-              onChange={(e) => setDesktopSearchDraft(e.target.value)}
-              placeholder="Search Kruz"
-              aria-label="Search Kruz"
-            />
-          </form>
+          <div className="desktop-search-sticky">
+            <form
+              className="desktop-search-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitDesktopSearch(desktopSearchDraft);
+              }}
+            >
+              <MagnifyingGlass size={16} weight="bold" style={{ flexShrink: 0 }} />
+              <input
+                type="search"
+                value={desktopSearchDraft}
+                onChange={(e) => setDesktopSearchDraft(e.target.value)}
+                placeholder="Search Kruz"
+                aria-label="Search Kruz"
+              />
+            </form>
+          </div>
 
           {activeLiveSpace && (
             <button
@@ -7039,7 +7041,7 @@ export function App() {
                   >
                     <span style={{ minWidth: 0, textAlign: 'left', flex: 1 }}>
                       <strong style={{ display: 'block', fontSize: 13.5, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        ${asset.ticker}
+                        {asset.authorName || asset.authorHandle}
                       </strong>
                       <span style={{ display: 'block', fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         @{asset.authorHandle}

@@ -461,7 +461,7 @@ struct ComposeView: View {
             }
             .presentationDetents([.medium])
         }
-        .sheet(isPresented: $showDraftsSheet) {
+        .fullScreenCover(isPresented: $showDraftsSheet) {
             NavigationStack {
                 DraftsScheduledView(
                     palette: palette,
@@ -483,7 +483,6 @@ struct ComposeView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showDraftsSheet = false } } }
             }
-            .presentationDetents([.large])
         }
         .onAppear {
             if let d = editingDraft, activeDraftId == nil {

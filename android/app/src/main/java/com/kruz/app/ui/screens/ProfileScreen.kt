@@ -2305,10 +2305,10 @@ fun ProfileScreen(
                                             }
                                         }
                                         Text(
-                                            asset.ticker.removePrefix("$"),
-                                            color = p.brand,
+                                            "${asset.holders} holders",
+                                            color = p.inkSecondary,
                                             fontSize = 11.sp,
-                                            fontWeight = FontWeight.ExtraBold,
+                                            fontWeight = FontWeight.Bold,
                                             modifier = Modifier
                                                 .clip(CircleShape)
                                                 .background(p.bgCard)

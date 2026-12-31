@@ -484,6 +484,7 @@ export function PulseFeedView({
         savedDesktopScrollYRef.current = window.scrollY;
       }
       wasPostOpenRef.current = true;
+      window.scrollTo({ top: 0, behavior: 'auto' });
     } else if (!openPostId && wasPostOpenRef.current) {
       wasPostOpenRef.current = false;
       const y = savedDesktopScrollYRef.current;

@@ -1361,7 +1361,7 @@ struct ProfileView: View {
                     Button { onOpenMarketAsset(asset) } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(asset.ticker).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                Text(asset.authorName.isEmpty ? "@\(asset.authorHandle)" : asset.authorName).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
                                 Text(asset.postSnippet).font(.system(size: 12.5)).foregroundColor(palette.inkSecondary).lineLimit(1)
                             }
                             Spacer()

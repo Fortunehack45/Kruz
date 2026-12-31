@@ -2358,8 +2358,8 @@ export function ProfilePage({
                             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>@{asset.authorHandle}</div>
                           </div>
                         </div>
-                        <span style={{ fontSize: 11, fontWeight: 800, color: 'var(--brand)', background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', borderRadius: 99, padding: '3px 9px' }}>
-                          {asset.ticker}
+                        <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-secondary)', background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', borderRadius: 99, padding: '3px 9px' }}>
+                          {asset.holders} holders
                         </span>
                       </div>
 

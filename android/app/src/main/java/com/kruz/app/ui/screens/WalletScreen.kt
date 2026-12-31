@@ -710,8 +710,8 @@ fun WalletScreen(
                                 KruzAvatar(pos.authorInitials, pos.authorColorHex, pos.authorAvatarRes, avatarUrl = pos.authorAvatarUrl, isSquare = pos.authorIsSquare || pos.authorTier.isOrg, size = 30.dp)
                                 Column {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(pos.ticker.removePrefix("$"), color = p.brand, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(p.brand.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 1.dp))
-                                        Text("@${pos.authorHandle}", color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(pos.authorName.ifBlank { "@${pos.authorHandle}" }, color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("@${pos.authorHandle}", color = p.inkMuted, fontSize = 11.5.sp)
                                     }
                                     Text("${String.format("%.2f", pos.ownedShares)} sh held", color = p.inkMuted, fontSize = 11.sp)
                                 }

@@ -612,7 +612,7 @@ struct CreatorStudioView: View {
                         HStack(spacing: 12) {
                             KruzAvatar(initials: asset.authorInitials, colorHex: asset.authorColorHex, avatarUrl: asset.authorAvatarUrl, size: 40, isSquare: asset.authorIsSquare)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(asset.ticker) · @\(asset.authorHandle)")
+                                Text("\(asset.authorName.isEmpty ? asset.authorHandle : asset.authorName) · @\(asset.authorHandle)")
                                     .font(.system(size: 14, weight: .bold))
                                     .foregroundColor(palette.inkPrimary)
                                 Text(asset.postSnippet)

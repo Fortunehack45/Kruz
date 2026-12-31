@@ -4025,7 +4025,7 @@ fun KruzAppRoot(
                     walletTxs = listOf(
                         WalletTransactionItem(
                             id = "wt-${System.currentTimeMillis()}",
-                            title = "${if (side == "buy") "Bought" else "Sold"} ${asset?.ticker ?: "Post"} (${String.format("%.2f", res.optDouble("shares", shares))} sh)",
+                            title = "${if (side == "buy") "Bought" else "Sold"} ${asset?.authorName?.ifBlank { "@${asset.authorHandle}" } ?: "Post"} (${String.format("%.2f", res.optDouble("shares", shares))} sh)",
                             subtitle = "Verified ledger #${res.optLong("seq_no", 1)}",
                             amountKz = kzDelta,
                             category = "market",
@@ -4052,7 +4052,7 @@ fun KruzAppRoot(
         walletTxs = listOf(
             WalletTransactionItem(
                 id = "wt-${System.currentTimeMillis()}",
-                title = "${if (side == "buy") "Bought" else "Sold"} ${asset?.ticker ?: "Post"} (${String.format("%.2f", shares)} sh)",
+                title = "${if (side == "buy") "Bought" else "Sold"} ${asset?.authorName?.ifBlank { "@${asset.authorHandle}" } ?: "Post"} (${String.format("%.2f", shares)} sh)",
                 subtitle = "Post Market · Non-cash KZ",
                 amountKz = kzDelta,
                 category = "market",

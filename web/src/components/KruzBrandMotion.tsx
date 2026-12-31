@@ -212,7 +212,8 @@ export function KruzPullToRefresh({
 
   return (
     <div
-      style={{ position: 'relative' }}
+      className="kruz-ptr-root"
+      style={{ position: 'relative', minHeight: '100%' }}
       onPointerDown={(e) => handleStart(e.clientY, e.currentTarget)}
       onPointerMove={(e) => handleMove(e.clientY)}
       onPointerUp={handleEnd}

@@ -257,7 +257,6 @@ export function PostMarketSheet({
   const isRealPost = UUID_RE.test(rawPostId);
 
   const [activityLoading, setActivityLoading] = useState(isRealPost);
-  const [liveTicker, setLiveTicker] = useState(asset.ticker);
   const [liveSupply, setLiveSupply] = useState(asset.sharesSupply);
   const [liveVolume, setLiveVolume] = useState(asset.volumeKz);
   const [liveCreatorRoyalties, setLiveCreatorRoyalties] = useState(0);
@@ -297,7 +296,6 @@ export function PostMarketSheet({
         return;
       }
       if (res.hasMarket) {
-        if (res.ticker) setLiveTicker(res.ticker);
         setLiveSupply(res.sharesSupply);
         setLiveVolume(res.volumeKz);
         setLiveCreatorRoyalties(res.creatorRoyaltiesKz || 0);
@@ -416,7 +414,7 @@ export function PostMarketSheet({
                     if (next) wl.add(asset.id);
                     else wl.delete(asset.id);
                     writeWatchlist(wl);
-                    onToast(next ? `Watching $${liveTicker}` : `Removed $${liveTicker} from watchlist`);
+                    onToast(next ? `Watching ${asset.authorName || `@${asset.authorHandle}`}` : `Removed ${asset.authorName || `@${asset.authorHandle}`} from watchlist`);
                     return next;
                   });
                 }}
@@ -929,10 +927,10 @@ export function PostMarketSheet({
                   if (cooldownSec > 0) return;
                   if (tradeMode === 'buy') {
                     onTradeMarket(asset.id, 'buy', buyShares, -effectiveBuyKz, liveSupply + buyShares);
-                    onToast(`Bought ${buyShares.toFixed(2)} sh of $${liveTicker} for ${formatKz(effectiveBuyKz)} KZ`);
+                    onToast(`Bought ${buyShares.toFixed(2)} sh of ${asset.authorName || `@${asset.authorHandle}`} for ${formatKz(effectiveBuyKz)} KZ`);
                   } else {
                     onTradeMarket(asset.id, 'sell', sellQty, sellOut, Math.max(0, liveSupply - sellQty));
-                    onToast(`Sold ${sellQty.toFixed(2)} sh of $${liveTicker} for ${formatKz(sellOut)} KZ`);
+                    onToast(`Sold ${sellQty.toFixed(2)} sh of ${asset.authorName || `@${asset.authorHandle}`} for ${formatKz(sellOut)} KZ`);
                   }
                   setCooldownUntil(Date.now() + 2000);
                   setRefreshNonce((n) => n + 1);
@@ -941,7 +939,7 @@ export function PostMarketSheet({
                 {cooldownSec > 0
                   ? `Wait ${cooldownSec}s…`
                   : tradeMode === 'buy'
-                    ? `Buy $${liveTicker} · ${formatKz(effectiveBuyKz)} KZ`
+                    ? `Buy ${asset.authorName || `@${asset.authorHandle}`} · ${formatKz(effectiveBuyKz)} KZ`
                     : `Sell ${sellPct}%`}
               </button>
 

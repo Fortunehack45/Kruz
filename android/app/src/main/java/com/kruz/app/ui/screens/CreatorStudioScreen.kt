@@ -1449,7 +1449,7 @@ fun CreatorStudioScreen(
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(
-                                            asset.ticker.removePrefix("$"),
+                                            asset.authorName.ifBlank { "@${asset.authorHandle}" },
                                             color = p.brand,
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.ExtraBold,

@@ -1379,7 +1379,7 @@ export function CreatorStudioPage({
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={{ fontSize: 10.5, fontWeight: 800, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', borderRadius: 6, padding: '2px 7px' }}>
-                        {asset.ticker.replace(/^\$/, '')}
+                        {asset.authorName || asset.authorHandle}
                       </span>
                       <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{asset.holders} holders</span>
                       {asset.ownedShares > 0 && (

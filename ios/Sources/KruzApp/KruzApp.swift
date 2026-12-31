@@ -674,7 +674,7 @@ public struct KruzRootView: View {
                         onToast: showToast
                     )
                 }
-                .sheet(isPresented: $showDraftsManager) {
+                .fullScreenCover(isPresented: $showDraftsManager) {
                     NavigationStack {
                         DraftsScheduledView(
                             palette: palette,
@@ -700,7 +700,6 @@ public struct KruzRootView: View {
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showDraftsManager = false } } }
                     }
-                    .presentationDetents([.large])
                 }
                 .sheet(item: $activeMarketAsset) { asset in
                     PostMarketSheet(
