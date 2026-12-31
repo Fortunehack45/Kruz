@@ -88,6 +88,8 @@ interface ComposeModalProps {
       communitySlug?: string | null;
       flair?: string | null;
       flairId?: string | null;
+      linkPreviewJson?: LinkPreviewData | null;
+      clearLinkPreview?: boolean;
     },
   ) => Promise<void> | void;
   onOpenDraftsManager?: () => void;
@@ -182,14 +184,16 @@ export function ComposeModal({
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? null : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   });
-  const [linkPreview, setLinkPreview] = useState<LinkPreviewData | null>(null);
+  const [linkPreview, setLinkPreview] = useState<LinkPreviewData | null>(
+    () => editingScheduled?.link_preview_json ?? null,
+  );
   const [dismissedPreviewUrls, setDismissedPreviewUrls] = useState<Set<string>>(() => new Set());
   const [fetchingPreview, setFetchingPreview] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
 
   // Reel state
   const [soundIdx, setSoundIdx] = useState(() => {
-    const st = initialDraft?.sound_title;
+    const st = editingScheduled?.sound_title || initialDraft?.sound_title;
     const idx = st ? SOUNDS.indexOf(st) : -1;
     return idx >= 0 ? idx : 0;
   });
@@ -424,6 +428,8 @@ export function ComposeModal({
         communitySlug: mode === 'squad' ? selectedComm?.slug : null,
         flair: mode === 'squad' ? (maskMode ? 'Anonymous' : flair) : null,
         flairId: mode === 'squad' ? (maskMode ? null : (selectedFlairObj?.id ?? selectedFlairId)) : null,
+        linkPreviewJson: mode !== 'reel' ? linkPreview : null,
+        clearLinkPreview: mode !== 'reel' && !linkPreview && Boolean(editingScheduled.link_preview_json),
       });
       onClose();
       return;
@@ -906,7 +912,7 @@ export function ComposeModal({
                     </button>
                   )}
                   <button className="btn-primary" style={{ flex: 1, minWidth: 120, background: '#FFFFFF', color: '#000000' }} onClick={() => void submit()}>
-                    {editingScheduled ? 'Save Schedule' : scheduled ? 'Schedule Reel' : 'Publish Reel'}
+                    {editingScheduled ? 'Save changes' : scheduled ? 'Schedule Reel' : 'Publish Reel'}
                   </button>
                 </div>
               </div>
@@ -1030,7 +1036,7 @@ export function ComposeModal({
             disabled={!canSubmit}
             onClick={() => void submit()}
           >
-            {editingScheduled ? 'Save' : quotedPost ? 'Quote' : scheduled ? 'Schedule' : 'Post'}
+            {editingScheduled ? 'Save changes' : quotedPost ? 'Quote' : scheduled ? 'Schedule' : 'Post'}
           </button>
         </div>
       </header>
@@ -1360,6 +1366,28 @@ export function ComposeModal({
 
         {mode === 'squad' && (
           <>
+            {scheduled && (
+              <button
+                type="button"
+                onClick={() => setShowScheduleSheet(true)}
+                style={{
+                  alignSelf: 'flex-start',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  color: 'var(--brand)',
+                  background: 'rgba(255,90,54,0.12)',
+                  padding: '5px 11px',
+                  borderRadius: 99,
+                  marginBottom: 10,
+                }}
+              >
+                <CalendarBlank size={13.5} weight="bold" />
+                Scheduled for {scheduled}
+              </button>
+            )}
             <button
               className="tonal-card"
               style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left', padding: '11px 14px' }}

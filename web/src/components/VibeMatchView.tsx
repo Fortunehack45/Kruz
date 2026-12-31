@@ -15,6 +15,7 @@ import {
   VideoCamera,
   VideoCameraSlash,
   Waveform,
+  X,
 } from '@phosphor-icons/react';
 import type { AvatarShape, VibePeer } from '../types';
 import { Avatar } from './Avatar';
@@ -47,22 +48,41 @@ interface VibeMatchViewProps {
   dataSaver: boolean;
   currentUserId?: string | null;
   currentUserName?: string;
+  currentUserHandle?: string;
   currentUserAvatarUrl?: string;
   currentUserAvatarShape?: AvatarShape;
+  currentUserVerified?: boolean;
+  currentUserIsOrg?: boolean;
+  currentUserIsGov?: boolean;
+  currentUserAffiliatedOrg?: string;
+  currentUserAffiliatedOrgAvatarUrl?: string;
   onAddFriend: (peer: VibePeer) => void;
   onToast: (msg: string) => void;
 }
 
+function resolveBadgeVariant(isGov?: boolean, isOrg?: boolean, shape?: AvatarShape): 'gov' | 'org' | 'premium' {
+  if (isGov) return 'gov';
+  if (isOrg || shape === 'square') return 'org';
+  return 'premium';
+}
+
 /**
- * Full-bleed editorial VibeMatch with real Supabase queue/session pairing,
- * Realtime match/teardown, KruzRtcSession WebRTC audio/video, and ephemeral whispers.
+ * VibeMatch with TikTok LIVE style two-sides split stage (mobile & desktop),
+ * real Supabase queue/session pairing, WebRTC audio/video, verified & affiliate
+ * badges on both sides, and docked desktop match chat rail.
  */
 export function VibeMatchView({
   campus,
   currentUserId = null,
   currentUserName = 'Kruz User',
+  currentUserHandle = '',
   currentUserAvatarUrl,
   currentUserAvatarShape = 'circle',
+  currentUserVerified = false,
+  currentUserIsOrg = false,
+  currentUserIsGov = false,
+  currentUserAffiliatedOrg,
+  currentUserAffiliatedOrgAvatarUrl,
   onAddFriend,
   onToast,
 }: VibeMatchViewProps) {
@@ -70,10 +90,10 @@ export function VibeMatchView({
   const [voiceOnly, setVoiceOnly] = useState(false);
   const [privacyVeil, setPrivacyVeil] = useState(false);
   const [frontCamera, setFrontCamera] = useState(true);
-  const [splitScreen, setSplitScreen] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [unreadChat, setUnreadChat] = useState(0);
   const [activeSession, setActiveSession] = useState<ActiveVibeSession | null>(null);
   const [addedIds, setAddedIds] = useState<string[]>([]);
   const [whispers, setWhispers] = useState<{ id?: string; mine: boolean; text: string }[]>([]);
@@ -102,6 +122,7 @@ export function VibeMatchView({
   const rtcRef = useRef<KruzRtcSession | null>(null);
   const phaseRef = useRef(phase);
   const sessionRef = useRef(activeSession);
+  const chatOpenRef = useRef(chatOpen);
   const endingSelfRef = useRef(false);
   const mountedRef = useRef(true);
   const queueAttemptRef = useRef(0);
@@ -122,6 +143,11 @@ export function VibeMatchView({
     sessionRef.current = activeSession;
   }, [activeSession]);
 
+  useEffect(() => {
+    chatOpenRef.current = chatOpen;
+    if (chatOpen) setUnreadChat(0);
+  }, [chatOpen]);
+
   const stopLobbyCamera = useCallback(() => {
     if (lobbyStreamRef.current) {
       lobbyStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -132,7 +158,6 @@ export function VibeMatchView({
     }
   }, []);
 
-  // Acquire lobby getUserMedia preview cleanly with permission-denied fallback
   useEffect(() => {
     if (phase !== 'lobby' || voiceOnly || privacyVeil) {
       stopLobbyCamera();
@@ -174,14 +199,12 @@ export function VibeMatchView({
     };
   }, [phase, voiceOnly, privacyVeil, frontCamera, stopLobbyCamera]);
 
-  // Call elapsed timer
   useEffect(() => {
     if (phase !== 'connected') return;
     const t = window.setInterval(() => setCallSeconds((s) => s + 1), 1000);
     return () => window.clearInterval(t);
   }, [phase, activeSession?.id]);
 
-  // 20s queue heartbeat while waiting for a live match
   useEffect(() => {
     if (phase !== 'matching') return;
     const id = window.setInterval(() => {
@@ -190,7 +213,6 @@ export function VibeMatchView({
     return () => window.clearInterval(id);
   }, [phase]);
 
-  // Unmount & beforeunload cleanup so stale queue/sessions never linger
   useEffect(() => {
     const onUnload = () => {
       if (phaseRef.current === 'matching') {
@@ -206,7 +228,6 @@ export function VibeMatchView({
     };
   }, []);
 
-  // Mount real KruzRtcSession when connected
   useEffect(() => {
     if (phase !== 'connected' || !activeSession?.roomKey) {
       if (rtcRef.current) {
@@ -239,19 +260,22 @@ export function VibeMatchView({
     void rtcRef.current?.setCamera(!voiceOnly && !camOff);
   }, [voiceOnly, camOff]);
 
+  const remoteStream = Array.from(rtcState.remoteStreams.values())[0] || null;
+  const hasRemoteVideo = Boolean(
+    !voiceOnly && remoteStream && remoteStream.getVideoTracks().some((t) => t.enabled && t.readyState === 'live'),
+  );
+  const hasLocalVideo = Boolean(
+    !voiceOnly && !camOff && rtcState.localStream && rtcState.localStream.getVideoTracks().some((t) => t.enabled && t.readyState === 'live'),
+  );
+
   useEffect(() => {
-    if (localRtcVideoRef.current && rtcState.localStream && !voiceOnly && !camOff) {
+    if (localRtcVideoRef.current && rtcState.localStream && hasLocalVideo) {
       if (localRtcVideoRef.current.srcObject !== rtcState.localStream) {
         localRtcVideoRef.current.srcObject = rtcState.localStream;
       }
       void localRtcVideoRef.current.play().catch(() => {});
     }
-  }, [rtcState.localStream, voiceOnly, camOff, splitScreen]);
-
-  const remoteStream = Array.from(rtcState.remoteStreams.values())[0] || null;
-  const hasRemoteVideo = Boolean(
-    remoteStream && remoteStream.getVideoTracks().some((t) => t.enabled && t.readyState === 'live'),
-  );
+  }, [rtcState.localStream, hasLocalVideo, frontCamera]);
 
   useEffect(() => {
     if (remoteRtcVideoRef.current && remoteStream && hasRemoteVideo) {
@@ -260,7 +284,15 @@ export function VibeMatchView({
       }
       void remoteRtcVideoRef.current.play().catch(() => {});
     }
-  }, [remoteStream, hasRemoteVideo, splitScreen]);
+  }, [remoteStream, hasRemoteVideo]);
+
+  const handleFlipCamera = useCallback(() => {
+    const nextFront = !frontCamera;
+    setFrontCamera(nextFront);
+    if (phase === 'connected' && !voiceOnly && !camOff) {
+      void rtcRef.current?.setFacingMode(nextFront ? 'user' : 'environment');
+    }
+  }, [camOff, frontCamera, phase, voiceOnly]);
 
   const startMatch = useCallback(
     async (nextPeer = false) => {
@@ -276,6 +308,7 @@ export function VibeMatchView({
         void supabase.rpc('end_vibe_session', { p_session_id: prevId, p_reason: 'skipped' });
       }
       setWhispers([]);
+      setUnreadChat(0);
       setChatOpen(false);
       setCallSeconds(0);
       setPhase('matching');
@@ -318,7 +351,6 @@ export function VibeMatchView({
     [campus, currentUserId, filterRegion, onToast, selectedTopic, stopLobbyCamera, verifiedOnly, voiceOnly],
   );
 
-  // Subscribe to Realtime vibe_sessions (INSERT & UPDATE) + vibe_messages
   useEffect(() => {
     if (!currentUserId) return;
     const channel = supabase
@@ -342,6 +374,7 @@ export function VibeMatchView({
           endingSelfRef.current = false;
           setCallSeconds(0);
           setWhispers([]);
+          setUnreadChat(0);
           setActiveSession({
             id: String(row.id),
             roomKey: String(row.room_key || `vibe:${String(row.id).replace(/-/g, '')}`),
@@ -364,9 +397,10 @@ export function VibeMatchView({
             }
             setActiveSession(null);
             setWhispers([]);
+            setUnreadChat(0);
             setChatOpen(false);
             if (st === 'skipped') {
-              onToast('Partner moved to next — finding a new match...');
+              onToast('Partner moved to next. Finding a new match...');
               void startMatch(false);
             } else {
               onToast('Match ended');
@@ -382,7 +416,6 @@ export function VibeMatchView({
     };
   }, [currentUserId, onToast, startMatch]);
 
-  // Subscribe to ephemeral whispers in active session
   useEffect(() => {
     if (phase !== 'connected' || !activeSession?.id) return;
     const sid = activeSession.id;
@@ -400,6 +433,9 @@ export function VibeMatchView({
             if (row.id && prev.some((w) => w.id === row.id)) return prev;
             return [...prev, { id: String(row.id || ''), mine: false, text }];
           });
+          if (!chatOpenRef.current) {
+            setUnreadChat((c) => c + 1);
+          }
         },
       )
       .subscribe();
@@ -433,6 +469,7 @@ export function VibeMatchView({
     endingSelfRef.current = true;
     setActiveSession(null);
     setWhispers([]);
+    setUnreadChat(0);
     setChatOpen(false);
     setPhase('lobby');
     if (sid) {
@@ -445,6 +482,7 @@ export function VibeMatchView({
     endingSelfRef.current = true;
     setActiveSession(null);
     setWhispers([]);
+    setUnreadChat(0);
     setChatOpen(false);
     setPhase('lobby');
     if (sid) {
@@ -458,188 +496,200 @@ export function VibeMatchView({
   const fmt = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   const hasFilter = filterRegion !== 'All Regions' || !verifiedOnly;
   const regions = Array.from(new Set([...REGION_OPTIONS, campus]));
+  const selfBadgeVariant = resolveBadgeVariant(currentUserIsGov, currentUserIsOrg, currentUserAvatarShape);
+  const selfInitials = (currentUserName || 'Y').slice(0, 2).toUpperCase();
+  const cleanSelfHandle = currentUserHandle.replace(/^@+/, '');
 
   if (phase === 'lobby') {
     return (
       <div className="vibe-desktop-stage" style={{ position: 'relative', flex: 1, height: '100%', background: '#0B0C0F', color: '#F7F8FA', overflow: 'hidden' }}>
-        {!voiceOnly ? (
-          <>
-            <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 50% 35%, #1F2430 0%, #0B0C0F 72%)' }} />
-            {!privacyVeil && !lobbyCameraError && (
-              <video
-                ref={lobbyVideoRef}
-                autoPlay
-                playsInline
-                muted
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'cover',
-                  transform: frontCamera ? 'scaleX(-1)' : 'none',
-                }}
-              />
-            )}
-            {!privacyVeil && lobbyCameraError && (
-              <div
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 10,
-                  padding: '0 32px 90px',
-                  textAlign: 'center',
-                }}
-              >
-                <VideoCameraSlash size={30} color="#9CA3AF" />
-                <div style={{ fontSize: 14.5, fontWeight: 700, color: '#E5E7EB' }}>Camera preview unavailable</div>
-                <div style={{ fontSize: 12.5, color: '#9CA3AF', maxWidth: 280 }}>
-                  Allow camera access in your browser settings or switch to Voice mode below.
+        <div className="vibe-lobby-frame">
+          {!voiceOnly ? (
+            <>
+              <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 50% 35%, #1F2430 0%, #0B0C0F 72%)' }} />
+              {!privacyVeil && !lobbyCameraError && (
+                <video
+                  ref={lobbyVideoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    transform: frontCamera ? 'scaleX(-1)' : 'none',
+                  }}
+                />
+              )}
+              {!privacyVeil && lobbyCameraError && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 10,
+                    padding: '0 32px 90px',
+                    textAlign: 'center',
+                  }}
+                >
+                  <VideoCameraSlash size={30} color="#9CA3AF" />
+                  <div style={{ fontSize: 14.5, fontWeight: 700, color: '#E5E7EB' }}>Camera preview unavailable</div>
+                  <div style={{ fontSize: 12.5, color: '#9CA3AF', maxWidth: 280 }}>
+                    Allow camera access in your browser settings or switch to Voice mode below.
+                  </div>
                 </div>
-              </div>
-            )}
-            {privacyVeil && (
-              <div
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  background: 'rgba(12,14,19,0.88)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 10,
-                }}
-              >
-                <EyeSlash size={28} weight="fill" color="#D1D5DB" />
-                <span style={{ fontSize: 14, fontWeight: 600, color: '#E5E7EB' }}>Camera hidden until match</span>
-              </div>
-            )}
-            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 124, background: 'linear-gradient(180deg, rgba(0,0,0,0.65), transparent)', pointerEvents: 'none' }} />
-            <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 290, background: 'linear-gradient(0deg, rgba(8,9,12,0.94), transparent)', pointerEvents: 'none' }} />
-          </>
-        ) : (
-          <div style={{ position: 'absolute', inset: 0, background: '#0B0C0F', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', paddingBottom: 140, gap: 16 }}>
-            <div style={{ padding: 4, borderRadius: currentUserAvatarShape === 'square' ? '26%' : '50%', border: '1.5px solid rgba(255,255,255,0.14)' }}>
-              <Avatar initials={currentUserName.slice(0, 2).toUpperCase() || 'K'} color="#2E323B" src={currentUserAvatarUrl} shape={currentUserAvatarShape} size={96} />
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4, height: 18 }}>
-              {[7, 13, 18, 11, 8].map((h, i) => (
-                <span key={i} style={{ width: 3, height: h, borderRadius: 99, background: '#FF4F04' }} />
-              ))}
-            </div>
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.025em' }}>Voice Match</div>
-              <div style={{ fontSize: 13, color: '#9CA3AF', marginTop: 4 }}>Audio only · Camera stays off</div>
-            </div>
-          </div>
-        )}
-
-        {/* Top bar */}
-        <div style={{ position: 'absolute', top: 0, left: 0, right: 0, padding: 'calc(12px + var(--safe-top)) 16px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', zIndex: 2 }}>
-          <button
-            type="button"
-            onClick={() => setShowFilterSheet(true)}
-            style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 2 }}
-          >
-            <span style={{ fontSize: 19, fontWeight: 800, letterSpacing: '-0.03em', color: '#FFFFFF' }}>VibeMatch</span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 500, color: 'rgba(255,255,255,0.82)' }}>
-              <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#22C55E' }} />
-              Live · {filterRegion} <CaretDown size={10} weight="bold" />
-            </span>
-          </button>
-
-          <div style={{ display: 'flex', gap: 8 }}>
-            {!voiceOnly && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setFrontCamera((v) => !v)}
-                  aria-label="Flip camera"
-                  style={{ width: 38, height: 38, borderRadius: '50%', background: 'rgba(18,20,26,0.62)', border: '1px solid rgba(255,255,255,0.12)', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              )}
+              {privacyVeil && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    background: 'rgba(12,14,19,0.88)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 10,
+                  }}
                 >
-                  <CameraRotate size={17} weight="fill" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrivacyVeil((v) => !v)}
-                  aria-label="Hide camera until match"
-                  style={{ width: 38, height: 38, borderRadius: '50%', background: privacyVeil ? '#FFFFFF' : 'rgba(18,20,26,0.62)', border: '1px solid rgba(255,255,255,0.12)', color: privacyVeil ? '#0A0B0E' : '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                >
-                  {privacyVeil ? <EyeSlash size={17} weight="fill" /> : <ShieldCheck size={17} weight="fill" />}
-                </button>
-              </>
-            )}
+                  <EyeSlash size={28} weight="fill" color="#D1D5DB" />
+                  <span style={{ fontSize: 14, fontWeight: 600, color: '#E5E7EB' }}>Camera hidden until match</span>
+                </div>
+              )}
+              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 124, background: 'linear-gradient(180deg, rgba(0,0,0,0.65), transparent)', pointerEvents: 'none' }} />
+              <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 290, background: 'linear-gradient(0deg, rgba(8,9,12,0.94), transparent)', pointerEvents: 'none' }} />
+            </>
+          ) : (
+            <div style={{ position: 'absolute', inset: 0, background: '#0B0C0F', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', paddingBottom: 140, gap: 14 }}>
+              <div style={{ padding: 4, borderRadius: currentUserAvatarShape === 'square' ? '26%' : '50%', border: '1.5px solid rgba(255,255,255,0.14)' }}>
+                <Avatar initials={selfInitials} color="#2E323B" src={currentUserAvatarUrl} shape={currentUserAvatarShape} size={96} />
+              </div>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <strong style={{ fontSize: 15, color: '#FFFFFF' }}>{currentUserName}</strong>
+                {currentUserVerified && <VerifiedSeal size={13.5} variant={selfBadgeVariant} />}
+                {currentUserAffiliatedOrg && (
+                  <AffiliateBadge orgName={currentUserAffiliatedOrg} avatarUrl={currentUserAffiliatedOrgAvatarUrl} size={14} />
+                )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, height: 18 }}>
+                {[7, 13, 18, 11, 8].map((h, i) => (
+                  <span key={i} style={{ width: 3, height: h, borderRadius: 99, background: '#FF4F04' }} />
+                ))}
+              </div>
+              <div style={{ textAlign: 'center' }}>
+                <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.025em' }}>Voice Match</div>
+                <div style={{ fontSize: 13, color: '#9CA3AF', marginTop: 4 }}>Audio only · Camera stays off</div>
+              </div>
+            </div>
+          )}
+
+          {/* Top bar */}
+          <div style={{ position: 'absolute', top: 0, left: 0, right: 0, padding: 'calc(12px + var(--safe-top)) 16px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', zIndex: 2 }}>
             <button
               type="button"
               onClick={() => setShowFilterSheet(true)}
-              aria-label="Match filters"
-              style={{ position: 'relative', width: 38, height: 38, borderRadius: '50%', background: 'rgba(18,20,26,0.62)', border: '1px solid rgba(255,255,255,0.12)', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 2 }}
             >
-              <SlidersHorizontal size={17} />
-              {hasFilter && <span style={{ position: 'absolute', top: 7, right: 7, width: 7, height: 7, borderRadius: '50%', background: '#FF4F04' }} />}
+              <span style={{ fontSize: 19, fontWeight: 800, letterSpacing: '-0.03em', color: '#FFFFFF' }}>VibeMatch</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 500, color: 'rgba(255,255,255,0.82)' }}>
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#22C55E' }} />
+                Live · {filterRegion} <CaretDown size={10} weight="bold" />
+              </span>
             </button>
-          </div>
-        </div>
 
-        {/* Bottom controls */}
-        <div style={{ position: 'absolute', left: 0, right: 0, bottom: 18, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, zIndex: 2 }}>
-          <div style={{ width: 184, height: 38, borderRadius: 99, background: 'rgba(20,22,28,0.78)', border: '1px solid rgba(255,255,255,0.12)', padding: 3, display: 'flex' }}>
-            {([false, true] as const).map((isVoice) => {
-              const active = voiceOnly === isVoice;
-              return (
-                <button
-                  key={String(isVoice)}
-                  type="button"
-                  onClick={() => setVoiceOnly(isVoice)}
-                  style={{ flex: 1, borderRadius: 99, background: active ? '#FFFFFF' : 'transparent', color: active ? '#0A0B0E' : '#C7CCD6', fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
-                >
-                  {isVoice ? <Waveform size={13.5} weight="bold" /> : <VideoCamera size={13.5} weight="fill" />}
-                  {isVoice ? 'Voice' : 'Video'}
-                </button>
-              );
-            })}
-          </div>
-
-          <div style={{ width: '100%', display: 'flex', justifyContent: 'center', gap: 7, overflowX: 'auto', padding: '0 18px', scrollbarWidth: 'none' }}>
-            {VIBE_TOPICS.map((t) => {
-              const active = selectedTopic === t;
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setSelectedTopic(t)}
-                  style={{
-                    flexShrink: 0,
-                    borderRadius: 99,
-                    padding: '7px 14px',
-                    fontSize: 12.5,
-                    fontWeight: active ? 700 : 500,
-                    background: active ? '#FFFFFF' : 'rgba(22,24,32,0.72)',
-                    color: active ? '#0A0B0E' : '#D1D5DB',
-                    border: active ? '1px solid #FFFFFF' : '1px solid rgba(255,255,255,0.10)',
-                  }}
-                >
-                  {t}
-                </button>
-              );
-            })}
+            <div style={{ display: 'flex', gap: 8 }}>
+              {!voiceOnly && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleFlipCamera}
+                    aria-label="Flip camera"
+                    style={{ width: 38, height: 38, borderRadius: '50%', background: 'rgba(18,20,26,0.62)', border: '1px solid rgba(255,255,255,0.12)', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <CameraRotate size={17} weight="fill" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrivacyVeil((v) => !v)}
+                    aria-label="Hide camera until match"
+                    style={{ width: 38, height: 38, borderRadius: '50%', background: privacyVeil ? '#FFFFFF' : 'rgba(18,20,26,0.62)', border: '1px solid rgba(255,255,255,0.12)', color: privacyVeil ? '#0A0B0E' : '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    {privacyVeil ? <EyeSlash size={17} weight="fill" /> : <ShieldCheck size={17} weight="fill" />}
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowFilterSheet(true)}
+                aria-label="Match filters"
+                style={{ position: 'relative', width: 38, height: 38, borderRadius: '50%', background: 'rgba(18,20,26,0.62)', border: '1px solid rgba(255,255,255,0.12)', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                <SlidersHorizontal size={17} />
+                {hasFilter && <span style={{ position: 'absolute', top: 7, right: 7, width: 7, height: 7, borderRadius: '50%', background: '#FF4F04' }} />}
+              </button>
+            </div>
           </div>
 
-          <div style={{ width: '100%', maxWidth: 420, padding: '0 18px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 7 }}>
-            <button
-              type="button"
-              onClick={() => void startMatch(false)}
-              style={{ width: '100%', height: 52, borderRadius: 26, background: '#FFFFFF', color: '#0A0B0E', fontSize: 15, fontWeight: 800, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-            >
-              {voiceOnly ? 'Start voice match' : 'Start video match'}
-              <ArrowRight size={16} weight="bold" />
-            </button>
-            <span style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.58)' }}>Verified accounts · Instant skip anytime</span>
+          {/* Bottom controls */}
+          <div style={{ position: 'absolute', left: 0, right: 0, bottom: 18, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, zIndex: 2 }}>
+            <div style={{ width: 184, height: 38, borderRadius: 99, background: 'rgba(20,22,28,0.78)', border: '1px solid rgba(255,255,255,0.12)', padding: 3, display: 'flex' }}>
+              {([false, true] as const).map((isVoice) => {
+                const active = voiceOnly === isVoice;
+                return (
+                  <button
+                    key={String(isVoice)}
+                    type="button"
+                    onClick={() => setVoiceOnly(isVoice)}
+                    style={{ flex: 1, borderRadius: 99, background: active ? '#FFFFFF' : 'transparent', color: active ? '#0A0B0E' : '#C7CCD6', fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
+                  >
+                    {isVoice ? <Waveform size={13.5} weight="bold" /> : <VideoCamera size={13.5} weight="fill" />}
+                    {isVoice ? 'Voice' : 'Video'}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ width: '100%', display: 'flex', justifyContent: 'center', gap: 7, overflowX: 'auto', padding: '0 18px', scrollbarWidth: 'none' }}>
+              {VIBE_TOPICS.map((t) => {
+                const active = selectedTopic === t;
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setSelectedTopic(t)}
+                    style={{
+                      flexShrink: 0,
+                      borderRadius: 99,
+                      padding: '7px 14px',
+                      fontSize: 12.5,
+                      fontWeight: active ? 700 : 500,
+                      background: active ? '#FFFFFF' : 'rgba(22,24,32,0.72)',
+                      color: active ? '#0A0B0E' : '#D1D5DB',
+                      border: active ? '1px solid #FFFFFF' : '1px solid rgba(255,255,255,0.10)',
+                    }}
+                  >
+                    {t}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ width: '100%', maxWidth: 420, padding: '0 18px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 7 }}>
+              <button
+                type="button"
+                onClick={() => void startMatch(false)}
+                style={{ width: '100%', height: 52, borderRadius: 26, background: '#FFFFFF', color: '#0A0B0E', fontSize: 15, fontWeight: 800, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+              >
+                {voiceOnly ? 'Start voice match' : 'Start video match'}
+                <ArrowRight size={16} weight="bold" />
+              </button>
+              <span style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.58)' }}>Verified accounts · Instant skip anytime</span>
+            </div>
           </div>
         </div>
 
@@ -685,15 +735,22 @@ export function VibeMatchView({
 
   if (phase === 'matching' || !peer) {
     return (
-      <div className="vibe-desktop-stage" style={{ flex: 1, height: '100%', background: '#0B0C0F', color: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18, padding: '0 28px', textAlign: 'center' }}>
+      <div className="vibe-desktop-stage" style={{ flex: 1, height: '100%', background: '#0B0C0F', color: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: '0 28px', textAlign: 'center' }}>
         <div style={{ position: 'relative', width: 96, height: 96, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <span style={{ position: 'absolute', inset: 0, borderRadius: currentUserAvatarShape === 'square' ? '26%' : '50%', border: '2px solid rgba(255,255,255,0.09)', borderTopColor: '#FF4F04', animation: 'spinDisc 0.9s linear infinite' }} />
-          <Avatar initials={currentUserName.slice(0, 2).toUpperCase() || 'K'} color="#2E323B" src={currentUserAvatarUrl} shape={currentUserAvatarShape} size={80} />
+          <Avatar initials={selfInitials} color="#2E323B" src={currentUserAvatarUrl} shape={currentUserAvatarShape} size={80} />
+        </div>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <strong style={{ fontSize: 15, color: '#FFFFFF' }}>{currentUserName}</strong>
+          {currentUserVerified && <VerifiedSeal size={13.5} variant={selfBadgeVariant} />}
+          {currentUserAffiliatedOrg && (
+            <AffiliateBadge orgName={currentUserAffiliatedOrg} avatarUrl={currentUserAffiliatedOrgAvatarUrl} size={14} />
+          )}
         </div>
         <div>
           <div style={{ fontSize: 17, fontWeight: 800 }}>Finding someone live...</div>
           <div style={{ fontSize: 13, color: '#9CA3AF', marginTop: 4 }}>
-            {voiceOnly ? 'Voice' : 'Video'} · {filterRegion} · {selectedTopic}. You&apos;ll pair automatically as soon as someone compatible joins.
+            {voiceOnly ? 'Voice' : 'Video'} · {filterRegion} · {selectedTopic}. You will pair automatically as soon as someone compatible joins.
           </div>
         </div>
         <button type="button" onClick={cancelQueue} style={{ borderRadius: 99, border: '1px solid rgba(255,255,255,0.22)', color: '#fff', padding: '10px 24px', fontSize: 13.5, fontWeight: 600 }}>
@@ -704,80 +761,38 @@ export function VibeMatchView({
   }
 
   const alreadyAdded = addedIds.includes(peer.id);
+  const peerBadgeVariant = resolveBadgeVariant(peer.isGov, peer.isOrg, peer.avatarShape);
+  const selfSpeaking = !micMuted && rtcState.speakingIds.includes(currentUserId || '__self__');
+  const peerSpeaking = rtcState.speakingIds.some((id) => id !== '__self__' && id !== currentUserId);
 
   return (
-    <div className="vibe-desktop-stage" style={{ position: 'relative', flex: 1, height: '100%', background: '#0B0C0F', color: '#fff', overflow: 'hidden' }}>
-      {voiceOnly ? (
-        <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 20 }}>
-          <div style={{ display: 'flex', gap: 24, alignItems: 'center' }}>
-            <Avatar initials={currentUserName.slice(0, 2).toUpperCase() || 'ME'} color="#2E323B" src={currentUserAvatarUrl} shape={currentUserAvatarShape} size={88} />
-            <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} shape={peer.avatarShape} size={88} />
-          </div>
-          <div style={{ fontSize: 13, color: '#9CA3AF' }}>{peer.campus}{peer.course ? ` · ${peer.course}` : ''} · {rtcState.statusText}</div>
-          <div style={{ fontSize: 20, fontWeight: 800 }}>{fmt(callSeconds)}</div>
-        </div>
-      ) : splitScreen ? (
-        <div className="vibe-split-stage" style={{ display: 'grid', gridTemplateRows: '1fr 1fr', width: '100%', height: '100%' }}>
-          <div style={{ position: 'relative', background: '#111319', overflow: 'hidden' }}>
-            {hasRemoteVideo ? (
-              <video ref={remoteRtcVideoRef} autoPlay playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-            ) : (
-              <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} shape={peer.avatarShape} size={76} />
-                <span style={{ fontSize: 12.5, color: '#9CA3AF' }}>{rtcState.statusText}</span>
-              </div>
-            )}
-          </div>
-          <div style={{ position: 'relative', background: '#151821', borderTop: '2px solid #000', overflow: 'hidden' }}>
-            {!camOff && rtcState.localStream ? (
-              <video ref={localRtcVideoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }} />
-            ) : (
-              <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Avatar initials={(currentUserName || 'ME').slice(0, 2).toUpperCase()} color="#2E323B" src={currentUserAvatarUrl} shape={currentUserAvatarShape} size={64} />
-              </div>
-            )}
-          </div>
-        </div>
-      ) : (
-        <>
-          {hasRemoteVideo ? (
-            <video ref={remoteRtcVideoRef} autoPlay playsInline style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
-          ) : (
-            <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 50% 40%, #1C202C 0%, #0B0C0F 74%)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-              <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} shape={peer.avatarShape} size={96} />
-              <span style={{ fontSize: 13, color: '#9CA3AF' }}>{rtcState.statusText}</span>
-            </div>
-          )}
-          <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 130, background: 'linear-gradient(180deg, rgba(0,0,0,0.72), transparent)', pointerEvents: 'none' }} />
-          <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 220, background: 'linear-gradient(0deg, rgba(0,0,0,0.85), transparent)', pointerEvents: 'none' }} />
-          {!camOff && (
-            <button type="button" onClick={() => setSplitScreen(true)} style={{ position: 'absolute', top: 'calc(68px + var(--safe-top))', right: 14, width: 92, height: 124, borderRadius: 16, overflow: 'hidden', border: '1.5px solid rgba(255,255,255,0.82)', padding: 0, background: '#151821' }}>
-              {rtcState.localStream ? (
-                <video ref={localRtcVideoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }} />
-              ) : (
-                <div style={{ width: '100%', height: '100%', background: '#151821' }} />
+    <div className="vibe-desktop-stage vibe-duet-shell">
+      {/* Dedicated non-overlapping top header */}
+      <header className="vibe-duet-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+          <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} shape={peer.avatarShape} size={34} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+              <strong style={{ fontSize: 14, color: '#FFFFFF', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {peer.name}
+              </strong>
+              {peer.verifiedEdu && <VerifiedSeal size={13} variant={peerBadgeVariant} />}
+              {peer.affiliatedOrg && (
+                <AffiliateBadge orgName={peer.affiliatedOrg} avatarUrl={peer.affiliatedOrgAvatarUrl} size={13.5} />
               )}
-            </button>
-          )}
-        </>
-      )}
-
-      {/* Top identity bar */}
-      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, padding: 'calc(12px + var(--safe-top)) 14px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', zIndex: 3 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} shape={peer.avatarShape} size={36} />
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <strong style={{ fontSize: 14.5 }}>{peer.name}</strong>
-              {peer.verifiedEdu && <VerifiedSeal size={13} />}
-              {peer.affiliatedOrg && <AffiliateBadge orgName={peer.affiliatedOrg} avatarUrl={peer.affiliatedOrgAvatarUrl} size={14} />}
             </div>
-            <div style={{ fontSize: 11.5, opacity: 0.82 }}>
-              {peer.campus}{peer.course ? ` · ${peer.course}` : ''} · {fmt(callSeconds)} · {rtcState.connected ? 'Live' : rtcState.statusText}
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'rgba(255,255,255,0.74)' }}>
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: rtcState.connected ? '#22C55E' : '#F59E0B' }} />
+              <span>{peer.campus}</span>
+              <span>·</span>
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmt(callSeconds)}</span>
+              <span>·</span>
+              <span>{rtcState.connected ? 'Live' : rtcState.statusText}</span>
             </div>
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 7, alignItems: 'center' }}>
+
+        <div style={{ display: 'flex', gap: 7, alignItems: 'center', flexShrink: 0 }}>
           <button
             type="button"
             onClick={() => {
@@ -786,32 +801,228 @@ export function VibeMatchView({
                 onAddFriend(peer);
               }
             }}
-            style={{ borderRadius: 99, background: alreadyAdded ? 'rgba(21,24,33,0.82)' : '#FFFFFF', color: alreadyAdded ? '#fff' : '#0A0B0E', padding: '7px 13px', fontSize: 12, fontWeight: 700 }}
+            style={{ borderRadius: 99, background: alreadyAdded ? 'rgba(255,255,255,0.12)' : '#FFFFFF', color: alreadyAdded ? '#fff' : '#0A0B0E', padding: '7px 13px', fontSize: 12, fontWeight: 700 }}
           >
             {alreadyAdded ? 'Added' : '+ Add'}
           </button>
-          <button type="button" onClick={() => void reportCurrentSession()} style={{ width: 34, height: 34, borderRadius: '50%', background: 'rgba(18,20,26,0.6)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }} aria-label="Report">
+          <button
+            type="button"
+            onClick={() => void reportCurrentSession()}
+            aria-label="Report"
+            style={{ width: 34, height: 34, borderRadius: '50%', background: 'rgba(255,255,255,0.08)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          >
             <Flag size={15} weight="fill" />
           </button>
         </div>
+      </header>
+
+      {/* Main area: TikTok LIVE Two-Sides Split + optional docked desktop chat rail */}
+      <div className="vibe-duet-body">
+        <div className="vibe-duet-stage">
+          {/* Left Side: Matched Peer */}
+          <div className={`vibe-duet-pane ${peerSpeaking ? 'is-speaking' : ''}`} style={{ background: '#11131A' }}>
+            {hasRemoteVideo ? (
+              <video
+                ref={remoteRtcVideoRef}
+                autoPlay
+                playsInline
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            ) : (
+              <div className="vibe-duet-fallback">
+                <div className={`vibe-avatar-ring ${peerSpeaking ? 'is-speaking' : ''} ${peer.avatarShape === 'square' ? 'is-square' : ''}`}>
+                  <Avatar
+                    initials={peer.initials}
+                    color={peer.accentColor}
+                    src={peer.avatarUrl}
+                    shape={peer.avatarShape}
+                    size={92}
+                  />
+                </div>
+                <span className="vibe-duet-status">
+                  {voiceOnly ? 'Voice live' : rtcState.connected ? 'Camera off' : rtcState.statusText}
+                </span>
+              </div>
+            )}
+            <div className="vibe-duet-scrim" />
+            <div className="vibe-duet-id-pill">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                <strong style={{ fontSize: 13, color: '#FFFFFF', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {peer.name}
+                </strong>
+                {peer.verifiedEdu && <VerifiedSeal size={12.5} variant={peerBadgeVariant} />}
+                {peer.affiliatedOrg && (
+                  <AffiliateBadge orgName={peer.affiliatedOrg} avatarUrl={peer.affiliatedOrgAvatarUrl} size={13} />
+                )}
+              </div>
+              <div className="vibe-duet-subline">
+                @{peer.handle || 'member'} · {peer.campus}
+              </div>
+            </div>
+          </div>
+
+          {/* Right Side: You */}
+          <div className={`vibe-duet-pane ${selfSpeaking ? 'is-speaking-self' : ''}`} style={{ background: '#151822' }}>
+            {hasLocalVideo ? (
+              <video
+                ref={localRtcVideoRef}
+                autoPlay
+                playsInline
+                muted
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  transform: frontCamera ? 'scaleX(-1)' : 'none',
+                }}
+              />
+            ) : (
+              <div className="vibe-duet-fallback">
+                <div className={`vibe-avatar-ring ${selfSpeaking ? 'is-speaking-self' : ''} ${currentUserAvatarShape === 'square' ? 'is-square' : ''}`}>
+                  <Avatar
+                    initials={selfInitials}
+                    color="#2E323B"
+                    src={currentUserAvatarUrl}
+                    shape={currentUserAvatarShape}
+                    size={92}
+                  />
+                </div>
+                <span className="vibe-duet-status">
+                  {micMuted ? 'Muted' : voiceOnly ? 'Voice live' : 'Camera off'}
+                </span>
+              </div>
+            )}
+            {micMuted && (
+              <div className="vibe-duet-muted-chip" aria-label="Muted">
+                <MicrophoneSlash size={13} weight="fill" />
+              </div>
+            )}
+            <div className="vibe-duet-scrim" />
+            <div className="vibe-duet-id-pill">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                <strong style={{ fontSize: 13, color: '#FFFFFF', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {currentUserName || 'You'}
+                </strong>
+                {currentUserVerified && <VerifiedSeal size={12.5} variant={selfBadgeVariant} />}
+                {currentUserAffiliatedOrg && (
+                  <AffiliateBadge orgName={currentUserAffiliatedOrg} avatarUrl={currentUserAffiliatedOrgAvatarUrl} size={13} />
+                )}
+                <span className="vibe-duet-you-tag">You</span>
+              </div>
+              {cleanSelfHandle && (
+                <div className="vibe-duet-subline">
+                  @{cleanSelfHandle} · {campus}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Docked Desktop Match Chat Rail (>= 1024px) */}
+        {chatOpen && (
+          <aside className="vibe-desktop-chat-rail" aria-label="Match chat">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+              <strong style={{ fontSize: 14, color: '#FFFFFF' }}>Match chat</strong>
+              <button
+                type="button"
+                aria-label="Close chat"
+                onClick={() => setChatOpen(false)}
+                style={{ width: 28, height: 28, borderRadius: '50%', background: 'rgba(255,255,255,0.08)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                <X size={14} weight="bold" />
+              </button>
+            </div>
+            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {whispers.length === 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+                  <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.58)' }}>Quick icebreakers</div>
+                  {(peer.icebreakers.length ? peer.icebreakers : DEFAULT_ICEBREAKERS).map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => void sendWhisper(prompt)}
+                      style={{
+                        textAlign: 'left',
+                        padding: '8px 11px',
+                        borderRadius: 12,
+                        background: 'rgba(255,255,255,0.06)',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        color: '#E5E7EB',
+                        fontSize: 12.5,
+                      }}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                whispers.map((w, i) => (
+                  <div
+                    key={w.id || i}
+                    style={{
+                      alignSelf: w.mine ? 'flex-end' : 'flex-start',
+                      maxWidth: '86%',
+                      borderRadius: 14,
+                      background: w.mine ? '#FF4F04' : 'rgba(255,255,255,0.10)',
+                      padding: '8px 12px',
+                      fontSize: 13,
+                      lineHeight: 1.38,
+                      color: '#FFFFFF',
+                    }}
+                  >
+                    {w.text}
+                  </div>
+                ))
+              )}
+            </div>
+            <div style={{ padding: 10, borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && draft.trim()) {
+                    void sendWhisper(draft);
+                    setDraft('');
+                  }
+                }}
+                placeholder="Send ephemeral message..."
+                style={{ flex: 1, minWidth: 0, height: 38, borderRadius: 99, border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.06)', padding: '0 13px', outline: 'none', color: '#fff', fontSize: 13, caretColor: '#FF4F04' }}
+              />
+              <button
+                type="button"
+                aria-label="Send message"
+                onClick={() => { if (draft.trim()) { void sendWhisper(draft); setDraft(''); } }}
+                style={{ width: 36, height: 36, borderRadius: '50%', background: draft.trim() ? '#FF4F04' : 'rgba(255,255,255,0.08)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+              >
+                <PaperPlaneRight size={16} weight="fill" />
+              </button>
+            </div>
+          </aside>
+        )}
       </div>
 
-      {/* Bottom Prompt + Ephemeral Chat + Call Dock */}
-      <div style={{ position: 'absolute', left: 14, right: 14, bottom: 14, display: 'flex', flexDirection: 'column', gap: 10, zIndex: 3, maxWidth: 560, margin: '0 auto' }}>
-        {whispers.length > 0 ? (
+      {/* Mobile Ephemeral Chat Overlay (< 1024px) */}
+      <div className="vibe-mobile-chat-overlay">
+        {whispers.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
             {whispers.slice(-3).map((w, i) => (
-              <div key={w.id || i} style={{ alignSelf: w.mine ? 'flex-end' : 'flex-start', borderRadius: 14, background: w.mine ? '#FF4F04' : 'rgba(21,24,33,0.86)', padding: '7px 12px', fontSize: 13 }}>{w.text}</div>
+              <div key={w.id || i} style={{ alignSelf: w.mine ? 'flex-end' : 'flex-start', borderRadius: 14, background: w.mine ? '#FF4F04' : 'rgba(21,24,33,0.9)', padding: '7px 12px', fontSize: 13 }}>
+                {w.text}
+              </div>
             ))}
           </div>
-        ) : (
-          <button type="button" onClick={() => void sendWhisper(peer.icebreakers[0] || DEFAULT_ICEBREAKERS[0])} style={{ alignSelf: 'flex-start', borderRadius: 99, background: 'rgba(18,20,26,0.8)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff', padding: '7px 13px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        )}
+        {!chatOpen && whispers.length === 0 && (
+          <button
+            type="button"
+            onClick={() => void sendWhisper(peer.icebreakers[0] || DEFAULT_ICEBREAKERS[0])}
+            style={{ alignSelf: 'flex-start', borderRadius: 99, background: 'rgba(18,20,26,0.85)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff', padding: '7px 13px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
             <ChatCircle size={13} color="#D1D5DB" /> Prompt: {peer.icebreakers[0] || DEFAULT_ICEBREAKERS[0]}
           </button>
         )}
-
         {chatOpen && (
-          <div style={{ height: 44, borderRadius: 99, background: 'rgba(18,20,26,0.92)', border: '1px solid rgba(255,255,255,0.16)', display: 'flex', alignItems: 'center', padding: '0 16px', gap: 8 }}>
+          <div style={{ height: 44, borderRadius: 99, background: 'rgba(18,20,26,0.95)', border: '1px solid rgba(255,255,255,0.16)', display: 'flex', alignItems: 'center', padding: '0 14px', gap: 8 }}>
             <input
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -829,25 +1040,65 @@ export function VibeMatchView({
             </button>
           </div>
         )}
+      </div>
 
-        <div style={{ height: 58, borderRadius: 29, background: 'rgba(18,20,26,0.92)', border: '1px solid rgba(255,255,255,0.1)', padding: '0 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <button type="button" onClick={() => setMicMuted((v) => !v)} aria-label="Toggle mic" style={{ width: 40, height: 40, borderRadius: '50%', background: micMuted ? 'rgba(255,255,255,0.22)' : 'transparent', color: micMuted ? '#fff' : '#D1D5DB', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      {/* Dedicated Bottom Call Dock */}
+      <footer className="vibe-duet-footer">
+        <div className="vibe-duet-dock">
+          <button
+            type="button"
+            onClick={() => setMicMuted((v) => !v)}
+            aria-label="Toggle mic"
+            style={{ width: 40, height: 40, borderRadius: '50%', background: micMuted ? 'rgba(255,255,255,0.22)' : 'transparent', color: micMuted ? '#fff' : '#D1D5DB', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          >
             {micMuted ? <MicrophoneSlash size={19} weight="fill" /> : <Microphone size={19} weight="fill" />}
           </button>
-          <button type="button" onClick={() => !voiceOnly && setCamOff((v) => !v)} aria-label="Toggle camera" style={{ width: 40, height: 40, borderRadius: '50%', background: camOff || voiceOnly ? 'rgba(255,255,255,0.22)' : 'transparent', color: '#D1D5DB', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <button
+            type="button"
+            onClick={() => !voiceOnly && setCamOff((v) => !v)}
+            aria-label="Toggle camera"
+            style={{ width: 40, height: 40, borderRadius: '50%', background: camOff || voiceOnly ? 'rgba(255,255,255,0.18)' : 'transparent', color: voiceOnly ? '#6B7280' : '#D1D5DB', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          >
             {camOff || voiceOnly ? <VideoCameraSlash size={19} weight="fill" /> : <VideoCamera size={19} weight="fill" />}
           </button>
-          <button type="button" onClick={() => setChatOpen((v) => !v)} aria-label="Ephemeral chat" style={{ width: 40, height: 40, borderRadius: '50%', background: chatOpen ? 'rgba(255,79,4,0.22)' : 'transparent', color: chatOpen ? '#FF4F04' : '#D1D5DB', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          {!voiceOnly && (
+            <button
+              type="button"
+              onClick={handleFlipCamera}
+              aria-label="Flip camera"
+              style={{ width: 40, height: 40, borderRadius: '50%', background: 'transparent', color: '#D1D5DB', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            >
+              <CameraRotate size={19} weight="fill" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setChatOpen((v) => !v)}
+            aria-label="Ephemeral chat"
+            style={{ position: 'relative', width: 40, height: 40, borderRadius: '50%', background: chatOpen ? 'rgba(255,79,4,0.22)' : 'transparent', color: chatOpen ? '#FF4F04' : '#D1D5DB', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          >
             <ChatCircle size={19} weight="fill" />
+            {!chatOpen && unreadChat > 0 && (
+              <span style={{ position: 'absolute', top: 6, right: 6, width: 8, height: 8, borderRadius: '50%', background: '#FF4F04' }} />
+            )}
           </button>
-          <button type="button" onClick={endCurrentSession} aria-label="End match" style={{ width: 42, height: 42, borderRadius: '50%', background: '#EF4444', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <button
+            type="button"
+            onClick={endCurrentSession}
+            aria-label="End match"
+            style={{ width: 42, height: 42, borderRadius: '50%', background: '#EF4444', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          >
             <PhoneDisconnect size={19} weight="fill" />
           </button>
-          <button type="button" onClick={() => void startMatch(true)} style={{ height: 40, borderRadius: 99, background: '#FFFFFF', color: '#0A0B0E', padding: '0 16px', fontSize: 13.5, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <button
+            type="button"
+            onClick={() => void startMatch(true)}
+            style={{ height: 40, borderRadius: 99, background: '#FFFFFF', color: '#0A0B0E', padding: '0 16px', fontSize: 13.5, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
             Next <ArrowRight size={14} weight="bold" />
           </button>
         </div>
-      </div>
+      </footer>
     </div>
   );
 }

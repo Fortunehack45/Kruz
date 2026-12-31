@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct KruzLinkPreviewData: Equatable, Codable {
+public struct KruzLinkPreviewData: Equatable, Hashable, Codable {
     var url: String
     var siteName: String?
     var title: String?

@@ -67,6 +67,8 @@ struct ComposeView: View {
     @State private var reminderPickerDate = Date().addingTimeInterval(3600)
     @State private var activeDraftId: String? = nil
     @State private var activeScheduledPostId: String? = nil
+    @State private var scheduledLinkPreview: KruzLinkPreviewData? = nil
+    @State private var hadInitialScheduledLinkPreview = false
     @State private var showDraftsSheet = false
     @State private var savingDraft = false
 
@@ -468,6 +470,10 @@ struct ComposeView: View {
                     drafts: $drafts,
                     scheduledPosts: $scheduledPosts,
                     draftRemindersEnabled: draftRemindersEnabled,
+                    fallbackAuthorHandle: userHandle,
+                    fallbackAuthorAvatarUrl: userAvatarUrl,
+                    fallbackIsSquare: isSelfSquare,
+                    communities: communities,
                     onEditDraft: { draft in
                         loadDraftIntoComposer(draft)
                         showDraftsSheet = false
@@ -1157,6 +1163,8 @@ struct ComposeView: View {
         activeScheduledPostId = item.id
         activeDraftId = nil
         reminderDate = nil
+        scheduledLinkPreview = item.linkPreview
+        hadInitialScheduledLinkPreview = (item.linkPreview != nil)
         scheduledDate = parseIso(item.scheduledForIso) ?? Date().addingTimeInterval(3600)
         subscriberOnly = item.subscriberOnly
         replyPolicyKey = item.replyPolicy == "mentions" ? "mentioned" : item.replyPolicy
@@ -1316,7 +1324,9 @@ struct ComposeView: View {
                         scheduledForIso: schedIso,
                         replyPolicy: normPolicy,
                         communitySlug: mode == "Squad" ? selectedCommunitySlug : nil,
-                        flair: mode == "Squad" ? (anonymousMask ? "Anonymous" : (selectedFlairObj?.name ?? selectedFlairName)) : nil
+                        flair: mode == "Squad" ? (anonymousMask ? "Anonymous" : (selectedFlairObj?.name ?? selectedFlairName)) : nil,
+                        linkPreviewJson: mode != "Reel" ? scheduledLinkPreview?.jsonDictionary : nil,
+                        clearLinkPreview: mode != "Reel" && scheduledLinkPreview == nil && hadInitialScheduledLinkPreview
                     )
                     if case .success = res { success = true }
                 } else {

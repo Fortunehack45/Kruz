@@ -681,6 +681,8 @@ public struct KruzRootView: View {
                             drafts: $drafts,
                             scheduledPosts: $scheduledPosts,
                             draftRemindersEnabled: notifPrefs.draftReminders,
+                            currentProfile: profile,
+                            communities: communities,
                             onEditDraft: { draft in
                                 showDraftsManager = false
                                 composeDraftTarget = draft
@@ -1061,8 +1063,14 @@ public struct KruzRootView: View {
                     campus: campus,
                     currentUserId: KruzBackendClient.shared.currentUserId ?? "",
                     displayName: profile.displayName,
+                    userHandle: profile.handle,
                     userAvatarUrl: profile.avatarUrl,
                     isSelfSquare: isSquareAvatar,
+                    userVerified: profile.tier.isVerified,
+                    userIsOrg: profile.tier.isOrg,
+                    userIsGov: profile.tier.isGov,
+                    userAffiliatedOrg: profile.affiliatedOrg,
+                    userAffiliatedOrgAvatarUrl: profile.affiliatedOrgAvatarUrl,
                     externalSession: $activeVibeSession,
                     externalWhispers: $activeVibeWhispers,
                     onAddFriend: { peer in

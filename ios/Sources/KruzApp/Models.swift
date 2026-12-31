@@ -1627,6 +1627,7 @@ public struct ScheduledPostItem: Identifiable, Hashable {
     public var replyPolicy: String = "everyone"
     public var subscriberOnly: Bool = false
     public var mediaItems: [PostMediaItem] = []
+    public var linkPreview: KruzLinkPreviewData? = nil
     public var pollOptions: [String] = []
     public var pollDays: Int = 1
     public var soundTitle: String? = nil

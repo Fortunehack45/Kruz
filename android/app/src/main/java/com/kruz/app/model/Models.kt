@@ -388,6 +388,8 @@ data class VibePeerItem(
     val interest: String,
     val icebreaker: String,
     val verified: Boolean = true,
+    val isOrg: Boolean = false,
+    val isGov: Boolean = false,
     val affiliatedOrg: String? = null,
     val affiliatedOrgAvatarUrl: String? = null,
 )
@@ -1397,11 +1399,23 @@ data class ScheduledPostItem(
     val flairId: String? = null,
     val replyPolicy: String = "everyone",
     val mediaUrls: List<String> = emptyList(),
+    val mediaItems: List<PostMediaItem> = emptyList(),
+    val linkPreview: com.kruz.app.ui.components.KruzLinkPreview? = null,
+    val anonymousMask: Boolean = false,
+    val soundTitle: String? = null,
     val pollJson: org.json.JSONObject? = null,
     val scheduledFor: String = "",
     val status: String = "scheduled",
     val createdAt: String = "",
 ) {
+    val resolvedMediaItems: List<PostMediaItem>
+        get() = if (mediaItems.isNotEmpty()) mediaItems else mediaUrls.map { u ->
+            PostMediaItem(
+                url = u,
+                isVideo = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(u),
+            )
+        }
+
     fun toJson(): org.json.JSONObject = org.json.JSONObject().apply {
         put("id", id)
         put("kind", kind)
@@ -1412,6 +1426,21 @@ data class ScheduledPostItem(
         if (!flairId.isNullOrBlank()) put("flair_id", flairId)
         put("reply_policy", PostDraftItem.normalizeDraftReplyPolicy(replyPolicy))
         put("media_urls", org.json.JSONArray(mediaUrls))
+        if (mediaItems.isNotEmpty()) {
+            put(
+                "media_json",
+                org.json.JSONArray().apply {
+                    mediaItems.forEach { m ->
+                        if (!m.url.isNullOrBlank()) {
+                            put(org.json.JSONObject().put("url", m.url).put("type", if (m.isVideo) "video" else "image"))
+                        }
+                    }
+                },
+            )
+        }
+        if (linkPreview != null) put("link_preview_json", linkPreview.toJsonObject())
+        put("anonymous_mask", anonymousMask)
+        if (!soundTitle.isNullOrBlank()) put("sound_title", soundTitle)
         if (pollJson != null) put("poll_json", pollJson)
         put("scheduled_for", scheduledFor)
         put("status", status)
@@ -1421,16 +1450,27 @@ data class ScheduledPostItem(
     companion object {
         fun fromJson(obj: org.json.JSONObject): ScheduledPostItem {
             val mediaArr = obj.optJSONArray("media_json") ?: obj.optJSONArray("media_urls")
-            val media = buildList {
-                if (mediaArr != null) {
-                    for (i in 0 until mediaArr.length()) {
-                        val entry = mediaArr.opt(i)
-                        val url = when (entry) {
-                            is org.json.JSONObject -> entry.optString("url").orEmpty().trim()
-                            is String -> entry.trim()
-                            else -> ""
+            val mediaUrlsList = mutableListOf<String>()
+            val parsedMediaItems = mutableListOf<PostMediaItem>()
+            val videoExt = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE)
+            if (mediaArr != null) {
+                for (i in 0 until mediaArr.length()) {
+                    val entry = mediaArr.opt(i)
+                    val (url, isVid) = when (entry) {
+                        is org.json.JSONObject -> {
+                            val u = entry.optString("url").orEmpty().trim()
+                            val t = entry.optString("type").orEmpty().trim().lowercase()
+                            u to (t == "video" || videoExt.containsMatchIn(u))
                         }
-                        if (url.isNotEmpty()) add(url)
+                        is String -> {
+                            val u = entry.trim()
+                            u to videoExt.containsMatchIn(u)
+                        }
+                        else -> "" to false
+                    }
+                    if (url.isNotEmpty()) {
+                        mediaUrlsList.add(url)
+                        parsedMediaItems.add(PostMediaItem(url = url, isVideo = isVid))
                     }
                 }
             }
@@ -1438,6 +1478,8 @@ data class ScheduledPostItem(
             val slugRaw = obj.optString("community_slug").takeIf { it.isNotBlank() && it != "null" }
             val flairRaw = obj.optString("flair").takeIf { it.isNotBlank() && it != "null" }
             val flairIdRaw = obj.optString("flair_id").takeIf { it.isNotBlank() && it != "null" }
+            val soundRaw = obj.optString("sound_title").takeIf { it.isNotBlank() && it != "null" }
+            val parsedLp = com.kruz.app.ui.components.KruzLinkPreview.fromJson(obj.optJSONObject("link_preview_json"))
             return ScheduledPostItem(
                 id = obj.optString("id"),
                 kind = obj.optString("kind", "pulse").ifBlank { "pulse" },
@@ -1447,7 +1489,11 @@ data class ScheduledPostItem(
                 flair = flairRaw,
                 flairId = flairIdRaw,
                 replyPolicy = PostDraftItem.normalizeDraftReplyPolicy(obj.optString("reply_policy", "everyone")),
-                mediaUrls = media,
+                mediaUrls = mediaUrlsList,
+                mediaItems = parsedMediaItems,
+                linkPreview = parsedLp,
+                anonymousMask = obj.optBoolean("anonymous_mask", false),
+                soundTitle = soundRaw,
                 pollJson = obj.optJSONObject("poll_json"),
                 scheduledFor = obj.optString("scheduled_for", ""),
                 status = obj.optString("status", "scheduled").ifBlank { "scheduled" },

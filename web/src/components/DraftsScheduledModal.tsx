@@ -3,18 +3,35 @@ import {
   ArrowLeft,
   Bell,
   BellSlash,
+  BookmarkSimple,
   CalendarBlank,
+  ChatCircle,
   Clock,
+  Heart,
+  MusicNotes,
   NotePencil,
   PaperPlaneRight,
+  Play,
+  Repeat,
+  ShareFat,
   Trash,
+  UploadSimple,
 } from '@phosphor-icons/react';
-import type { PostDraftItem, ScheduledPostItem } from '../types';
+import type { CommunityItem, PostDraftItem, ScheduledPostItem, UserProfile } from '../types';
+import { Avatar } from './Avatar';
+import { AffiliateBadge, KzCoinMark, VerifiedSeal, VoteDownGlyph, VoteUpGlyph } from './Icons';
+import { MediaGrid } from './MediaGrid';
+import { LinkPreviewCard } from './LinkPreviewCard';
+import { RichText } from './RichText';
+import { stripPreviewUrlFromText } from '../utils/linkPreview';
 
 interface DraftsScheduledModalProps {
   initialTab?: 'drafts' | 'scheduled';
   drafts: PostDraftItem[];
   scheduledPosts: ScheduledPostItem[];
+  user?: UserProfile;
+  campus?: string;
+  communities?: CommunityItem[];
   onEditDraft: (draft: PostDraftItem) => void;
   onSetDraftReminder: (draft: PostDraftItem, reminderAtIso: string | null) => Promise<void> | void;
   onDeleteDraft: (draftId: string) => Promise<void> | void;
@@ -45,11 +62,24 @@ function formatReadableWhen(iso?: string | null): string {
   });
 }
 
+function formatRelativeCountdown(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const diffMin = Math.round((d.getTime() - Date.now()) / 60_000);
+  if (diffMin <= 0) return 'due soon';
+  if (diffMin < 60) return `in ${diffMin}m`;
+  const diffHr = Math.round(diffMin / 60);
+  if (diffHr < 24) return `in ${diffHr}h`;
+  const diffDays = Math.round(diffHr / 24);
+  return `in ${diffDays}d`;
+}
+
 function draftPreviewText(d: PostDraftItem): string {
   if (d.kind === 'squad') {
     const t = (d.title || '').trim();
     const b = (d.thread_items_json?.[0]?.text || '').trim();
-    return t && b ? `${t} — ${b}` : t || b || 'Untitled Squad draft';
+    return t && b ? `${t} · ${b}` : t || b || 'Untitled Squad draft';
   }
   const first = (d.thread_items_json?.[0]?.text || '').trim();
   if (first) return first;
@@ -57,10 +87,47 @@ function draftPreviewText(d: PostDraftItem): string {
   return d.kind === 'reel' ? 'Untitled Reel draft' : 'Empty draft';
 }
 
+function ScheduledPollPreview({ pollJson }: { pollJson: any }) {
+  const options = Array.isArray(pollJson?.options) ? pollJson.options : [];
+  if (options.length < 2) return null;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+      {options.slice(0, 4).map((opt: any, idx: number) => {
+        const label = typeof opt === 'string' ? opt : String(opt?.label || `Option ${idx + 1}`);
+        return (
+          <div
+            key={idx}
+            style={{
+              height: 36,
+              borderRadius: 10,
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border-hairline)',
+              padding: '0 12px',
+              display: 'flex',
+              alignItems: 'center',
+              fontSize: 13,
+              fontWeight: 600,
+              color: 'var(--ink-primary)',
+            }}
+          >
+            {label}
+          </div>
+        );
+      })}
+      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+        Poll starts when published
+      </div>
+    </div>
+  );
+}
+
 export function DraftsScheduledModal({
   initialTab = 'drafts',
   drafts,
   scheduledPosts,
+  user,
+  campus,
+  communities = [],
   onEditDraft,
   onSetDraftReminder,
   onDeleteDraft,
@@ -77,6 +144,15 @@ export function DraftsScheduledModal({
   const [rescheduleId, setRescheduleId] = useState<string | null>(null);
   const [rescheduleLocalInput, setRescheduleLocalInput] = useState<string>(() => toLocalDatetimeInputValue());
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const authorName = user?.name || 'You';
+  const authorHandle = (user?.handle || 'you').replace(/^@+/, '');
+  const authorInitials = user?.initials || authorName.slice(0, 2).toUpperCase() || 'K';
+  const authorAccent = user?.accentColor || '#2E323B';
+  const isOrgUser = Boolean(user?.subscriptionTier?.startsWith('org_'));
+  const isGovUser = Boolean(user?.isGov || user?.subscriptionTier?.startsWith('gov_'));
+  const authorShape = user?.avatarShape === 'square' || isOrgUser ? 'square' : 'circle';
+  const badgeVariant: 'gov' | 'org' | 'premium' = isGovUser ? 'gov' : isOrgUser ? 'org' : 'premium';
 
   return (
     <div
@@ -178,7 +254,7 @@ export function DraftsScheduledModal({
             padding: '16px 16px calc(32px + var(--safe-bottom, 0px))',
             display: 'flex',
             flexDirection: 'column',
-            gap: 10,
+            gap: 14,
           }}
         >
           {tab === 'drafts' ? (
@@ -218,7 +294,7 @@ export function DraftsScheduledModal({
                             color: 'var(--brand)',
                           }}
                         >
-                          {d.kind}
+                          {d.kind === 'pulse' ? 'Post' : d.kind === 'squad' ? 'Squad' : 'Reel'}
                         </span>
                         {threadLen > 1 && (
                           <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
@@ -366,88 +442,467 @@ export function DraftsScheduledModal({
           ) : (
             scheduledPosts.map((sp) => {
               const isRescheduling = rescheduleId === sp.id;
+              const countdown = formatRelativeCountdown(sp.scheduled_for);
+              const kindLabel = sp.kind === 'squad' ? 'Squad' : sp.kind === 'reel' ? 'Reel' : 'Post';
+              const displayBody = sp.link_preview_json
+                ? stripPreviewUrlFromText(sp.body || '', sp.link_preview_json)
+                : (sp.body || '');
+              const matchedComm = sp.kind === 'squad'
+                ? communities.find((c) => c.slug.toLowerCase() === (sp.community_slug || '').toLowerCase())
+                : undefined;
+              const commSlug = sp.community_slug || 'k/general';
+              const commMono = commSlug.replace(/^k\//i, '').slice(0, 2).toUpperCase() || 'k/';
+              const isAnonSquad = sp.kind === 'squad' && (Boolean(sp.anonymous_mask) || (sp.flair || '').toLowerCase() === 'anonymous');
+              const reelMedia = sp.kind === 'reel' ? sp.media_json?.[0] : undefined;
+
               return (
-                <div
+                <article
                   key={sp.id}
                   style={{
-                    padding: 14,
-                    borderRadius: 16,
+                    borderRadius: 18,
                     background: 'var(--bg-subtle)',
                     border: '1px solid var(--border-hairline)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
+                    overflow: 'hidden',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 700,
-                          textTransform: 'uppercase',
-                          padding: '2px 8px',
-                          borderRadius: 999,
-                          background: 'rgba(34,197,94,0.14)',
-                          color: 'var(--emerald)',
-                        }}
-                      >
-                        {sp.kind}
-                      </span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 700, color: 'var(--brand)' }}>
-                        <Clock size={13} weight="bold" />
+                  {/* Schedule Metadata Header */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      padding: '9px 14px',
+                      background: 'var(--bg-card)',
+                      borderBottom: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      <Clock size={13.5} weight="bold" color="var(--brand)" style={{ flexShrink: 0 }} />
+                      <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {formatReadableWhen(sp.scheduled_for)}
                       </span>
+                      {countdown && (
+                        <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>
+                          · {countdown}
+                        </span>
+                      )}
                     </div>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: '2px 9px',
+                        borderRadius: 999,
+                        background: 'var(--bg-canvas)',
+                        border: '1px solid var(--border-hairline)',
+                        color: 'var(--ink-secondary)',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {kindLabel}
+                    </span>
                   </div>
 
-                  {sp.title && (
-                    <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>{sp.title}</strong>
-                  )}
-                  <div style={{ fontSize: 14, color: 'var(--ink-primary)', lineHeight: 1.42 }}>
-                    {sp.body || 'Media post'}
+                  {/* Native Feed-Matched Card Preview */}
+                  <div style={{ padding: '13px 14px' }}>
+                    {sp.kind === 'pulse' && (
+                      <div style={{ display: 'flex', gap: 10 }}>
+                        <div style={{ flexShrink: 0 }}>
+                          <Avatar
+                            initials={authorInitials}
+                            color={authorAccent}
+                            src={user?.avatarUrl}
+                            shape={authorShape}
+                            size={38}
+                          />
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                            <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)', letterSpacing: '-0.015em' }}>
+                              {authorName}
+                            </strong>
+                            {user?.verified && <VerifiedSeal size={13} variant={badgeVariant} />}
+                            {user?.affiliatedOrg && (
+                              <AffiliateBadge
+                                orgName={user.affiliatedOrg}
+                                avatarUrl={user.affiliatedOrgAvatarUrl}
+                                size={13.5}
+                              />
+                            )}
+                            <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                              @{authorHandle} · Scheduled
+                            </span>
+                          </div>
+                          {displayBody && (
+                            <div style={{ marginTop: 4, fontSize: 14.5, lineHeight: 1.44, color: 'var(--ink-primary)', whiteSpace: 'pre-wrap' }}>
+                              <RichText text={displayBody} />
+                            </div>
+                          )}
+                          {sp.media_json?.length > 0 && (
+                            <div style={{ marginTop: 8 }}>
+                              <MediaGrid media={sp.media_json} maxHeight={260} />
+                            </div>
+                          )}
+                          {sp.poll_json && <ScheduledPollPreview pollJson={sp.poll_json} />}
+                          {sp.link_preview_json && (
+                            <div style={{ marginTop: 8 }}>
+                              <LinkPreviewCard preview={sp.link_preview_json} />
+                            </div>
+                          )}
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              marginTop: 10,
+                              paddingRight: 8,
+                              color: 'var(--ink-muted)',
+                              opacity: 0.42,
+                              pointerEvents: 'none',
+                            }}
+                          >
+                            <ChatCircle size={17} />
+                            <Heart size={17} />
+                            <Repeat size={17} />
+                            <KzCoinMark size={15} />
+                            <BookmarkSimple size={16} />
+                            <UploadSimple size={16} />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {sp.kind === 'squad' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {matchedComm?.avatarUrl ? (
+                            <img
+                              src={matchedComm.avatarUrl}
+                              alt=""
+                              style={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                            />
+                          ) : (
+                            <span
+                              style={{
+                                width: 28,
+                                height: 28,
+                                borderRadius: '50%',
+                                background: matchedComm?.accentColor || '#2C2C32',
+                                color: '#fff',
+                                fontSize: 11,
+                                fontWeight: 800,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {commMono}
+                            </span>
+                          )}
+                          <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+                            <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>{commSlug}</strong>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--ink-muted)' }}>
+                              <span>{isAnonSquad ? 'Anonymous' : `u/${authorHandle}`}</span>
+                              {!isAnonSquad && user?.verified && <VerifiedSeal size={11.5} variant={badgeVariant} />}
+                              {!isAnonSquad && user?.affiliatedOrg && (
+                                <AffiliateBadge orgName={user.affiliatedOrg} avatarUrl={user.affiliatedOrgAvatarUrl} size={12} />
+                              )}
+                              <span>· Scheduled</span>
+                            </div>
+                          </div>
+                          {sp.flair && (
+                            <span
+                              style={{
+                                marginLeft: 'auto',
+                                fontSize: 11,
+                                fontWeight: 700,
+                                color: 'var(--ink-secondary)',
+                                background: 'var(--bg-card)',
+                                border: '1px solid var(--border-hairline)',
+                                borderRadius: 999,
+                                padding: '2px 9px',
+                              }}
+                            >
+                              {sp.flair}
+                            </span>
+                          )}
+                        </div>
+                        {sp.title && (
+                          <strong style={{ fontSize: 16, lineHeight: 1.3, color: 'var(--ink-primary)', letterSpacing: '-0.015em' }}>
+                            {sp.title}
+                          </strong>
+                        )}
+                        {displayBody && (
+                          <div style={{ fontSize: 14, lineHeight: 1.44, color: 'var(--ink-secondary)', whiteSpace: 'pre-wrap' }}>
+                            <RichText text={displayBody} />
+                          </div>
+                        )}
+                        {sp.media_json?.length > 0 && (
+                          <MediaGrid media={sp.media_json} maxHeight={240} />
+                        )}
+                        {sp.link_preview_json && <LinkPreviewCard preview={sp.link_preview_json} />}
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            marginTop: 4,
+                            color: 'var(--ink-muted)',
+                            opacity: 0.45,
+                            pointerEvents: 'none',
+                          }}
+                        >
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              height: 28,
+                              padding: '0 10px',
+                              borderRadius: 999,
+                              background: 'var(--bg-card)',
+                              fontSize: 12,
+                              fontWeight: 700,
+                            }}
+                          >
+                            <VoteUpGlyph size={14} /> 0 <VoteDownGlyph size={14} />
+                          </span>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+                            <ChatCircle size={15} /> 0
+                          </span>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+                            <Repeat size={15} /> 0
+                          </span>
+                          <ShareFat size={15} style={{ marginLeft: 'auto' }} />
+                        </div>
+                      </div>
+                    )}
+
+                    {sp.kind === 'reel' && (
+                      <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                        <div
+                          style={{
+                            position: 'relative',
+                            width: 176,
+                            aspectRatio: '9 / 16',
+                            borderRadius: 16,
+                            overflow: 'hidden',
+                            background: '#0C0D12',
+                            border: '1px solid rgba(255,255,255,0.10)',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {reelMedia?.url ? (
+                            reelMedia.type === 'video' || /\.(mp4|mov|webm|m4v)(\?|$)/i.test(reelMedia.url) ? (
+                              <video
+                                src={reelMedia.url}
+                                muted
+                                playsInline
+                                preload="metadata"
+                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                              />
+                            ) : (
+                              <img
+                                src={reelMedia.url}
+                                alt=""
+                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                              />
+                            )
+                          ) : (
+                            <div
+                              style={{
+                                width: '100%',
+                                height: '100%',
+                                background: 'radial-gradient(circle at 50% 35%, #1D2230 0%, #0B0C10 75%)',
+                              }}
+                            />
+                          )}
+                          <div
+                            style={{
+                              position: 'absolute',
+                              inset: 0,
+                              background: 'linear-gradient(180deg, rgba(0,0,0,0.22) 0%, transparent 38%, rgba(0,0,0,0.84) 100%)',
+                              pointerEvents: 'none',
+                            }}
+                          />
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: 10,
+                              right: 10,
+                              width: 28,
+                              height: 28,
+                              borderRadius: '50%',
+                              background: 'rgba(0,0,0,0.52)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              color: '#fff',
+                            }}
+                          >
+                            <Play size={13} weight="fill" />
+                          </div>
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              position: 'absolute',
+                              right: 8,
+                              bottom: 58,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 9,
+                              color: 'rgba(255,255,255,0.72)',
+                              pointerEvents: 'none',
+                            }}
+                          >
+                            <Heart size={16} weight="fill" />
+                            <ChatCircle size={16} weight="fill" />
+                            <Repeat size={15} />
+                            <ShareFat size={15} weight="fill" />
+                          </div>
+                          <div style={{ position: 'absolute', left: 9, right: 32, bottom: 9, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                              <Avatar initials={authorInitials} color={authorAccent} src={user?.avatarUrl} shape={authorShape} size={20} />
+                              <span style={{ fontSize: 11.5, fontWeight: 700, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                @{authorHandle}
+                              </span>
+                              {user?.verified && <VerifiedSeal size={10.5} variant={badgeVariant} />}
+                              {user?.affiliatedOrg && (
+                                <AffiliateBadge orgName={user.affiliatedOrg} avatarUrl={user.affiliatedOrgAvatarUrl} size={11} />
+                              )}
+                            </div>
+                            {sp.body && (
+                              <div style={{ fontSize: 11.5, lineHeight: 1.32, color: 'rgba(255,255,255,0.92)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                                {sp.body}
+                              </div>
+                            )}
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5, color: 'rgba(255,255,255,0.78)' }}>
+                              <MusicNotes size={11} weight="fill" />
+                              <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {sp.sound_title || 'Original audio'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ flex: 1, minWidth: 160, display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 2 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>{authorName}</strong>
+                            {user?.verified && <VerifiedSeal size={12.5} variant={badgeVariant} />}
+                            {user?.affiliatedOrg && (
+                              <AffiliateBadge orgName={user.affiliatedOrg} avatarUrl={user.affiliatedOrgAvatarUrl} size={13} />
+                            )}
+                          </div>
+                          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                            Reel preview{campus ? ` · ${campus}` : ''}
+                          </div>
+                          <div style={{ fontSize: 14, lineHeight: 1.44, color: 'var(--ink-primary)' }}>
+                            {sp.body || 'No caption added yet'}
+                          </div>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                            <MusicNotes size={14} weight="fill" color="var(--brand)" />
+                            {sp.sound_title || 'Original audio'}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
+                  {/* Inline Reschedule Picker */}
                   {isRescheduling && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 10, borderRadius: 12, background: 'var(--bg-canvas)', border: '1px solid var(--border-hairline)' }}>
-                      <input
-                        type="datetime-local"
-                        value={rescheduleLocalInput}
-                        onChange={(e) => setRescheduleLocalInput(e.target.value)}
-                        style={{
-                          flex: 1,
-                          height: 34,
-                          borderRadius: 10,
-                          border: '1px solid var(--border-strong)',
-                          background: 'var(--bg-subtle)',
-                          color: 'var(--ink-primary)',
-                          padding: '0 10px',
-                          fontSize: 12.5,
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="composer-cta"
-                        style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
-                        disabled={busyId === sp.id || !rescheduleLocalInput}
-                        onClick={async () => {
-                          const targetDate = new Date(rescheduleLocalInput);
-                          if (Number.isNaN(targetDate.getTime()) || targetDate.getTime() <= Date.now()) {
-                            onToast?.('Choose a future date and time');
-                            return;
-                          }
-                          setBusyId(sp.id);
-                          await onReschedulePost(sp, targetDate.toISOString());
-                          setBusyId(null);
-                          setRescheduleId(null);
-                        }}
-                      >
-                        Save
-                      </button>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                        margin: '0 14px 12px',
+                        padding: 10,
+                        borderRadius: 12,
+                        background: 'var(--bg-canvas)',
+                        border: '1px solid var(--border-hairline)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {[
+                          { label: 'In 1h', ms: 3600_000 },
+                          { label: 'In 3h', ms: 3 * 3600_000 },
+                          { label: 'Tomorrow 9 AM', ms: null as number | null },
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            className="r-chip"
+                            style={{ height: 28, fontSize: 11.5 }}
+                            onClick={() => {
+                              let target: Date;
+                              if (preset.ms !== null) {
+                                target = new Date(Date.now() + preset.ms);
+                              } else {
+                                target = new Date(Date.now() + 86400_000);
+                                target.setHours(9, 0, 0, 0);
+                              }
+                              setRescheduleLocalInput(toLocalDatetimeInputValue(target.toISOString()));
+                            }}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <input
+                          type="datetime-local"
+                          value={rescheduleLocalInput}
+                          onChange={(e) => setRescheduleLocalInput(e.target.value)}
+                          style={{
+                            flex: 1,
+                            height: 34,
+                            borderRadius: 10,
+                            border: '1px solid var(--border-strong)',
+                            background: 'var(--bg-subtle)',
+                            color: 'var(--ink-primary)',
+                            padding: '0 10px',
+                            fontSize: 12.5,
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="composer-cta"
+                          style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                          disabled={busyId === sp.id || !rescheduleLocalInput}
+                          onClick={async () => {
+                            const targetDate = new Date(rescheduleLocalInput);
+                            if (Number.isNaN(targetDate.getTime()) || targetDate.getTime() <= Date.now()) {
+                              onToast?.('Choose a future date and time');
+                              return;
+                            }
+                            setBusyId(sp.id);
+                            await onReschedulePost(sp, targetDate.toISOString());
+                            setBusyId(null);
+                            setRescheduleId(null);
+                          }}
+                        >
+                          Save
+                        </button>
+                      </div>
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {/* Bottom Action Bar */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      flexWrap: 'wrap',
+                      padding: '10px 14px',
+                      borderTop: '1px solid var(--border-hairline)',
+                      background: 'var(--bg-subtle)',
+                    }}
+                  >
                     <button
                       type="button"
                       className="r-chip active"
@@ -478,7 +933,7 @@ export function DraftsScheduledModal({
                         setBusyId(null);
                       }}
                     >
-                      <PaperPlaneRight size={14} weight="fill" /> Publish Now
+                      <PaperPlaneRight size={14} weight="fill" /> Publish now
                     </button>
                     <button
                       type="button"
@@ -494,7 +949,7 @@ export function DraftsScheduledModal({
                       <Trash size={14} /> Delete
                     </button>
                   </div>
-                </div>
+                </article>
               );
             })
           )}

@@ -107,6 +107,8 @@ fun parseVibePeerJson(obj: JSONObject?): VibePeerItem? {
         interest = KruzSupabaseClient.optClean(obj, "topic") ?: "Any",
         icebreaker = "What's keeping you up tonight?",
         verified = tier != "free" && tier.isNotBlank(),
+        isOrg = tier.startsWith("org_"),
+        isGov = tier.startsWith("gov_"),
         affiliatedOrg = KruzSupabaseClient.optClean(obj, "affiliated_org"),
         affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(obj, "affiliated_org_avatar_url"),
     )
@@ -144,6 +146,15 @@ internal fun shouldApplyVibeMatchAttempt(capturedAttemptId: Int, currentAttemptI
 fun VibeMatchScreen(
     campus: String,
     peers: List<VibePeerItem> = emptyList(),
+    currentUserName: String = "You",
+    currentUserHandle: String = "",
+    currentUserAvatarUrl: String? = null,
+    currentUserIsSquare: Boolean = false,
+    currentUserVerified: Boolean = false,
+    currentUserIsOrg: Boolean = false,
+    currentUserIsGov: Boolean = false,
+    currentUserAffiliatedOrg: String? = null,
+    currentUserAffiliatedOrgAvatarUrl: String? = null,
     initialPhase: String = "lobby", // "lobby" | "matching" | "connected"
     initialMode: String = "video",  // "video" | "voice"
     incomingSessionEvent: JSONObject? = null,
@@ -168,9 +179,14 @@ fun VibeMatchScreen(
     var matchAttemptId by remember { mutableIntStateOf(0) }
     var privacyVeil by remember { mutableStateOf(false) }
     var frontCamera by remember { mutableStateOf(true) }
-    var splitScreen by remember { mutableStateOf(false) }
+    var splitScreen by remember { mutableStateOf(true) }
     var micMuted by remember { mutableStateOf(false) }
     var camOff by remember { mutableStateOf(false) }
+    var rtcConnected by remember { mutableStateOf(false) }
+    var rtcStatusText by remember { mutableStateOf("Connecting...") }
+    var speakingPeerIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var remoteHasVideo by remember { mutableStateOf(false) }
+    var localHasVideo by remember { mutableStateOf(false) }
     var chatOpen by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var whispers by remember { mutableStateOf(listOf<Pair<Boolean, String>>()) }
@@ -395,7 +411,7 @@ fun VibeMatchScreen(
             whispers = emptyList()
             chatOpen = false
             if (status == "skipped") {
-                onToast("Partner moved to next — finding a new match")
+                onToast("Partner moved to next. Finding a new match...")
                 startMatch(nextPeer = false)
             } else {
                 isQueued = false
@@ -512,6 +528,27 @@ fun VibeMatchScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        currentUserName.ifBlank { "You" },
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    if (currentUserVerified || currentUserIsOrg || currentUserIsGov) {
+                                        VerifiedBadge(size = 13.dp, isOrg = currentUserIsOrg, isGov = currentUserIsGov)
+                                    }
+                                    if (!currentUserAffiliatedOrg.isNullOrBlank()) {
+                                        KruzAffiliateBadge(
+                                            orgName = currentUserAffiliatedOrg,
+                                            avatarUrl = currentUserAffiliatedOrgAvatarUrl,
+                                            size = 13.5.dp,
+                                        )
+                                    }
+                                }
                                 Text(
                                     "Voice Match",
                                     color = Color.White,
@@ -844,108 +881,282 @@ fun VibeMatchScreen(
                     onToast("Report submitted")
                 }
 
+                val selfDisplayName = currentUserName.ifBlank { "You" }
+                val selfInitials = remember(selfDisplayName) {
+                    selfDisplayName.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").take(2).ifBlank { "K" }
+                }
+                val cleanSelfHandle = currentUserHandle.trim().removePrefix("@")
+                val selfSpeaking = !micMuted && speakingPeerIds.any { it == myUid || it == "__self__" }
+                val peerSpeaking = speakingPeerIds.any { it != myUid && it != "__self__" }
+
                 val stageContent: @Composable BoxScope.() -> Unit = {
-                    com.kruz.app.ui.components.KruzRtcBridge(
-                        roomKey = vibeRoomId,
-                        mode = "call",
-                        role = "caller",
-                        displayName = "Kruz Vibe",
-                        muted = micMuted,
-                        camOn = !voiceOnly && !camOff,
-                        speakerOn = true,
-                        showVideoSurface = !voiceOnly && !camOff,
-                        modifier = if (!voiceOnly && !camOff) Modifier.fillMaxSize() else Modifier.size(1.dp),
-                    )
-                    if (voiceOnly) {
-                        Column(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                    // Layer 1: Matte 50/50 Two-Sides Fallback Stage (Peer Left | You Right)
+                    Row(modifier = Modifier.fillMaxSize().background(Color(0xFF06070A))) {
+                        // Left Half: Matched Peer Fallback
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Color(0xFF11131A)),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    val selfRingShape = if (LocalUserIsSquareAvatar.current) RoundedCornerShape(24.dp) else CircleShape
+                            if (voiceOnly || !remoteHasVideo) {
+                                val peerRingShape = if (peer.isSquareAvatar) RoundedCornerShape(24.dp) else CircleShape
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(bottom = 28.dp),
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(96.dp)
-                                            .clip(selfRingShape)
-                                            .border(2.dp, Color(0xFF22C55E), selfRingShape)
-                                            .padding(4.dp),
-                                    ) {
-                                        KruzAvatar("K", 0xFF2E323B, null, isSelfAvatar = true, size = 88.dp)
-                                    }
-                                    Text("You", color = Color(0xFFD1D5DB), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    val peerRingShape = if (peer.isSquareAvatar) RoundedCornerShape(24.dp) else CircleShape
-                                    Box(
-                                        modifier = Modifier
-                                            .size(96.dp)
+                                            .size(92.dp)
                                             .clip(peerRingShape)
-                                            .border(2.dp, VIBE_BRAND, peerRingShape)
+                                            .border(
+                                                width = if (peerSpeaking) 2.5.dp else 1.5.dp,
+                                                color = if (peerSpeaking) VIBE_BRAND else Color.White.copy(alpha = 0.14f),
+                                                shape = peerRingShape,
+                                            )
                                             .padding(4.dp),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        KruzAvatar(peer.initials, peer.accentHex, peer.avatarRes, avatarUrl = peer.avatarUrl, isSquare = peer.isSquareAvatar, size = 88.dp)
+                                        KruzAvatar(
+                                            initials = peer.initials,
+                                            colorHex = peer.accentHex,
+                                            drawableRes = peer.avatarRes,
+                                            avatarUrl = peer.avatarUrl,
+                                            isSquare = peer.isSquareAvatar,
+                                            size = 84.dp,
+                                        )
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text(peer.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                        if (peer.verified) VerifiedBadge(size = 11.5.dp)
-                                    }
+                                    Text(
+                                        if (voiceOnly) "Voice live" else if (rtcConnected) "Camera off" else rtcStatusText,
+                                        color = Color(0xFF9CA3AF),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
                                 }
                             }
-                            Spacer(Modifier.height(22.dp))
-                            Text("${peer.campus} · ${peer.course} ${peer.level}".trim(), color = Color(0xFF9CA3AF), fontSize = 13.sp)
-                            Text(
-                                formatCallTimer(callSeconds),
-                                color = Color.White,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(top = 6.dp),
-                            )
                         }
-                    } else if (splitScreen) {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            com.kruz.app.ui.components.KruzMediaImage(
-                                resId = peer.posterRes,
-                                url = peer.posterUrl,
-                                contentDescription = peer.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxWidth().weight(1f),
-                            )
-                            Box(Modifier.fillMaxWidth().height(2.dp).background(Color.Black))
-                            Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color(0xFF151821)))
-                        }
-                    } else {
-                        com.kruz.app.ui.components.KruzMediaImage(
-                            resId = peer.posterRes,
-                            url = peer.posterUrl,
-                            contentDescription = peer.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+
+                        // Subtle center seam
+                        Box(modifier = Modifier.width(1.5.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.10f)))
+
+                        // Right Half: You Fallback
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(130.dp)
-                                .align(Alignment.TopCenter)
-                                .background(Brush.verticalGradient(listOf(Color(0xB8000000), Color.Transparent))),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(220.dp)
-                                .align(Alignment.BottomCenter)
-                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000)))),
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Color(0xFF151822)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (voiceOnly || camOff || !localHasVideo) {
+                                val selfRingShape = if (currentUserIsSquare) RoundedCornerShape(24.dp) else CircleShape
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(bottom = 28.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(92.dp)
+                                            .clip(selfRingShape)
+                                            .border(
+                                                width = if (selfSpeaking) 2.5.dp else 1.5.dp,
+                                                color = if (selfSpeaking) Color(0xFF22C55E) else Color.White.copy(alpha = 0.14f),
+                                                shape = selfRingShape,
+                                            )
+                                            .padding(4.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        KruzAvatar(
+                                            initials = selfInitials,
+                                            colorHex = 0xFF2E323B,
+                                            avatarUrl = currentUserAvatarUrl,
+                                            isSquare = currentUserIsSquare,
+                                            isSelfAvatar = true,
+                                            size = 84.dp,
+                                        )
+                                    }
+                                    Text(
+                                        if (micMuted) "Muted" else if (voiceOnly) "Voice live" else "Camera off",
+                                        color = Color(0xFF9CA3AF),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Layer 2: Transparent Live WebRTC 2-Sides Split Overlay (Video Mode)
+                    if (!isRobolectric) {
+                        com.kruz.app.ui.components.KruzRtcBridge(
+                            roomKey = vibeRoomId,
+                            mode = "call",
+                            role = "caller",
+                            displayName = selfDisplayName,
+                            muted = micMuted,
+                            camOn = !voiceOnly && !camOff,
+                            speakerOn = true,
+                            facingMode = if (frontCamera) "user" else "environment",
+                            layoutMode = "vibe-split",
+                            showVideoSurface = !voiceOnly && (remoteHasVideo || !camOff),
+                            onConnectionChange = { conn, _, status ->
+                                rtcConnected = conn
+                                rtcStatusText = status
+                            },
+                            onSpeakingPeersChange = { speakingPeerIds = it },
+                            onRemoteVideoChange = { remoteHasVideo = it },
+                            onLocalVideoChange = { localHasVideo = it },
+                            modifier = if (!voiceOnly) Modifier.fillMaxSize() else Modifier.size(1.dp),
                         )
                     }
 
-                    // Top identity bar
+                    // Layer 3: Legibility Scrims & Identity Pills (BOTH Verified & Affiliate Badges!)
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        // Left Half Overlay: Peer
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(86.dp)
+                                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xC7000000)))),
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xB80A0C10))
+                                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+                                ) {
+                                    Text(
+                                        peer.name,
+                                        color = Color.White,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (peer.verified) {
+                                        VerifiedBadge(size = 12.dp, isOrg = peer.isOrg, isGov = peer.isGov)
+                                    }
+                                    if (!peer.affiliatedOrg.isNullOrBlank()) {
+                                        KruzAffiliateBadge(
+                                            orgName = peer.affiliatedOrg,
+                                            avatarUrl = peer.affiliatedOrgAvatarUrl,
+                                            size = 12.5.dp,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "${if (peer.handle.isNotBlank()) "@${peer.handle} · " else ""}${peer.campus}",
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.width(1.5.dp))
+
+                        // Right Half Overlay: You
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            if (micMuted) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(10.dp)
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xC70C0E13))
+                                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(KruzIcons.MicrophoneSlashFill, contentDescription = "Muted", tint = Color(0xFFF87171), modifier = Modifier.size(13.dp))
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(86.dp)
+                                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xC7000000)))),
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xB80A0C10))
+                                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+                                ) {
+                                    Text(
+                                        selfDisplayName,
+                                        color = Color.White,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (currentUserVerified || currentUserIsOrg || currentUserIsGov) {
+                                        VerifiedBadge(size = 12.dp, isOrg = currentUserIsOrg, isGov = currentUserIsGov)
+                                    }
+                                    if (!currentUserAffiliatedOrg.isNullOrBlank()) {
+                                        KruzAffiliateBadge(
+                                            orgName = currentUserAffiliatedOrg,
+                                            avatarUrl = currentUserAffiliatedOrgAvatarUrl,
+                                            size = 12.5.dp,
+                                        )
+                                    }
+                                    Text(
+                                        "You",
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.14f))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                                if (cleanSelfHandle.isNotBlank()) {
+                                    Text(
+                                        "@$cleanSelfHandle · $campus",
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val topHeaderBar: @Composable () -> Unit = {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .align(Alignment.TopCenter)
+                            .background(VIBE_BG)
                             .statusBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -954,22 +1165,25 @@ fun VibeMatchScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            KruzAvatar(peer.initials, peer.accentHex, peer.avatarRes, avatarUrl = peer.avatarUrl, isSquare = peer.isSquareAvatar, size = 36.dp)
+                            KruzAvatar(peer.initials, peer.accentHex, peer.avatarRes, avatarUrl = peer.avatarUrl, isSquare = peer.isSquareAvatar, size = 34.dp)
                             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(peer.name, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold)
-                                    if (peer.verified) VerifiedBadge(size = 13.dp)
+                                    Text(peer.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                    if (peer.verified) VerifiedBadge(size = 12.5.dp, isOrg = peer.isOrg, isGov = peer.isGov)
                                     if (!peer.affiliatedOrg.isNullOrBlank()) {
-                                        KruzAffiliateBadge(orgName = peer.affiliatedOrg, avatarUrl = peer.affiliatedOrgAvatarUrl, size = 14.dp)
+                                        KruzAffiliateBadge(orgName = peer.affiliatedOrg, avatarUrl = peer.affiliatedOrgAvatarUrl, size = 13.5.dp)
                                     }
                                 }
-                                Text(
-                                    "${peer.campus} · ${peer.course} ${peer.level} · ${formatCallTimer(callSeconds)}",
-                                    color = Color.White.copy(alpha = 0.82f),
-                                    fontSize = 11.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Box(Modifier.size(6.dp).clip(CircleShape).background(if (rtcConnected) Color(0xFF22C55E) else Color(0xFFF59E0B)))
+                                    Text(
+                                        "${peer.campus} · ${formatCallTimer(callSeconds)} · ${if (rtcConnected) "Live" else rtcStatusText}",
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -980,7 +1194,7 @@ fun VibeMatchScreen(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (alreadyAdded) Color(0xCC151821) else Color.White)
+                                    .background(if (alreadyAdded) Color(0xFF1F2330) else Color.White)
                                     .clickable {
                                         if (!alreadyAdded) {
                                             addedIds = addedIds + peer.id
@@ -993,28 +1207,12 @@ fun VibeMatchScreen(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0x9912141A))
+                                    .background(Color.White.copy(alpha = 0.08f))
                                     .clickable { reportAndLeave() },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(KruzIcons.FlagFill, contentDescription = "Report", tint = Color.White, modifier = Modifier.size(15.dp))
                             }
-                        }
-                    }
-
-                    // Tappable Self PiP (toggles PiP <-> Split Screen)
-                    if (!voiceOnly && !splitScreen && !camOff) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .statusBarsPadding()
-                                .padding(top = 68.dp, end = 14.dp)
-                                .size(width = 84.dp, height = 116.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .border(1.5.dp, Color.White.copy(alpha = 0.82f), RoundedCornerShape(16.dp))
-                                .clickable { splitScreen = !splitScreen },
-                        ) {
-                            Box(modifier = Modifier.fillMaxSize().background(Color(0xFF151821)))
                         }
                     }
                 }
@@ -1108,6 +1306,13 @@ fun VibeMatchScreen(
                             active = camOff || voiceOnly,
                             onClick = { if (!voiceOnly) camOff = !camOff },
                         )
+                        if (!voiceOnly) {
+                            CallControlButton(
+                                icon = KruzIcons.CameraRotateFill,
+                                active = false,
+                                onClick = { frontCamera = !frontCamera },
+                            )
+                        }
                         CallControlButton(
                             icon = KruzIcons.ChatCircleFill,
                             active = chatOpen,
@@ -1142,32 +1347,44 @@ fun VibeMatchScreen(
                 }
 
                 if (layout.posture == KruzPosture.TABLETOP) {
-                    KruzTabletopSplitLayout(
-                        topBackground = VIBE_BG,
-                        bottomBackground = VIBE_BG,
-                        topPane = stageContent,
-                        bottomPane = {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .kruzImeNavPadding()
-                                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.Bottom,
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                content = controlsContent,
+                    Column(modifier = Modifier.fillMaxSize().background(VIBE_BG)) {
+                        topHeaderBar()
+                        HorizontalDivider(thickness = 1.dp, color = Color.White.copy(alpha = 0.08f))
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            KruzTabletopSplitLayout(
+                                topBackground = VIBE_BG,
+                                bottomBackground = VIBE_BG,
+                                topPane = stageContent,
+                                bottomPane = {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .kruzImeNavPadding()
+                                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                                        verticalArrangement = Arrangement.Bottom,
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        content = controlsContent,
+                                    )
+                                },
                             )
-                        },
-                    )
+                        }
+                    }
                 } else {
-                    Box(modifier = Modifier.fillMaxSize().background(VIBE_BG)) {
-                        stageContent()
+                    Column(modifier = Modifier.fillMaxSize().background(VIBE_BG)) {
+                        topHeaderBar()
+                        HorizontalDivider(thickness = 1.dp, color = Color.White.copy(alpha = 0.08f))
+                        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                            stageContent()
+                        }
+                        HorizontalDivider(thickness = 1.dp, color = Color.White.copy(alpha = 0.08f))
                         Column(
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
+                                .background(VIBE_BG)
                                 .kruzImeNavPadding()
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             content = controlsContent,
                         )
                     }

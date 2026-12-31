@@ -2,12 +2,18 @@ import SwiftUI
 
 /// Two-tab Drafts | Scheduled manager backed by Supabase `post_drafts` + `posts(status='scheduled')`
 /// and local `UNCalendarNotificationTrigger` reminders via `KruzPushManager`.
+/// Scheduled posts render as native Pulse, Squad, or 9:16 Reel preview cards.
 struct DraftsScheduledView: View {
     let palette: KruzPalette
     @Binding var drafts: [PostDraftItem]
     @Binding var scheduledPosts: [ScheduledPostItem]
     var draftRemindersEnabled: Bool = true
     var initialTab: Int = 0 // 0 = Drafts, 1 = Scheduled
+    var currentProfile: KruzUserProfile? = nil
+    var fallbackAuthorHandle: String = ""
+    var fallbackAuthorAvatarUrl: String? = nil
+    var fallbackIsSquare: Bool = false
+    var communities: [CommunityItem] = []
     let onEditDraft: (PostDraftItem) -> Void
     let onEditScheduled: (ScheduledPostItem) -> Void
     var onRefresh: (() -> Void)? = nil
@@ -26,6 +32,11 @@ struct DraftsScheduledView: View {
         scheduledPosts: Binding<[ScheduledPostItem]>,
         draftRemindersEnabled: Bool = true,
         initialTab: Int = 0,
+        currentProfile: KruzUserProfile? = nil,
+        fallbackAuthorHandle: String = "",
+        fallbackAuthorAvatarUrl: String? = nil,
+        fallbackIsSquare: Bool = false,
+        communities: [CommunityItem] = [],
         onEditDraft: @escaping (PostDraftItem) -> Void,
         onEditScheduled: @escaping (ScheduledPostItem) -> Void,
         onRefresh: (() -> Void)? = nil,
@@ -36,11 +47,42 @@ struct DraftsScheduledView: View {
         self._scheduledPosts = scheduledPosts
         self.draftRemindersEnabled = draftRemindersEnabled
         self.initialTab = initialTab
+        self.currentProfile = currentProfile
+        self.fallbackAuthorHandle = fallbackAuthorHandle
+        self.fallbackAuthorAvatarUrl = fallbackAuthorAvatarUrl
+        self.fallbackIsSquare = fallbackIsSquare
+        self.communities = communities
         self.onEditDraft = onEditDraft
         self.onEditScheduled = onEditScheduled
         self.onRefresh = onRefresh
         self.onToast = onToast
         _activeTab = State(initialValue: initialTab)
+    }
+
+    private var authorHandle: String {
+        let raw = (currentProfile?.handle ?? fallbackAuthorHandle).trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+        return raw.isEmpty ? "you" : raw
+    }
+
+    private var authorName: String {
+        let raw = (currentProfile?.displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? authorHandle : raw
+    }
+
+    private var authorAvatarUrl: String? {
+        currentProfile?.avatarUrl ?? fallbackAuthorAvatarUrl
+    }
+
+    private var authorIsSquare: Bool {
+        currentProfile?.isSquareAvatar ?? fallbackIsSquare
+    }
+
+    private var authorTier: SubscriptionTier {
+        currentProfile?.tier ?? .free
+    }
+
+    private var authorInitials: String {
+        KruzSupabaseDataService.initials(from: authorName)
     }
 
     var body: some View {
@@ -54,7 +96,7 @@ struct DraftsScheduledView: View {
             .padding(.vertical, 10)
 
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: 14) {
                     if activeTab == 0 {
                         if drafts.isEmpty {
                             emptyState(
@@ -290,30 +332,92 @@ struct DraftsScheduledView: View {
 
     private func scheduledCard(_ item: ScheduledPostItem) -> some View {
         let isBusy = busyIds.contains(item.id)
-        return VStack(alignment: .leading, spacing: 10) {
+        let countdown = relativeCountdown(item.scheduledForIso)
+        let kindNorm = item.kind.lowercased()
+        let displayBody = item.linkPreview != nil
+            ? kruzStripPreviewURL(from: item.body, previewUrl: item.linkPreview?.url)
+            : item.body
+
+        return VStack(alignment: .leading, spacing: 0) {
+            // Top Schedule Metadata Strip
             HStack(spacing: 8) {
-                modeBadge(item.kind)
-                if let slug = item.communitySlug, !slug.isEmpty {
-                    Text(slug)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundColor(palette.inkMuted)
+                HStack(spacing: 5) {
+                    Image(systemName: "clock")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(palette.brand)
+                    Text(formatIsoDisplay(item.scheduledForIso))
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundColor(palette.inkPrimary)
+                        .lineLimit(1)
+                    if !countdown.isEmpty {
+                        Text("· \(countdown)")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(palette.inkMuted)
+                    }
                 }
                 Spacer()
-                HStack(spacing: 4) {
-                    Image(systemName: "calendar")
-                    Text(formatIsoDisplay(item.scheduledForIso))
-                }
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundColor(palette.emerald)
+                Text(kindNorm == "squad" ? "Squad" : (kindNorm == "reel" ? "Reel" : "Post"))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(palette.inkSecondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(palette.bgCanvas))
+                    .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(palette.bgCard)
 
-            Text(item.previewText)
-                .font(.system(size: 14.5, weight: .medium))
-                .foregroundColor(palette.inkPrimary)
-                .lineLimit(3)
-                .multilineTextAlignment(.leading)
+            Divider().background(palette.borderHairline)
 
+            // Native Preview Body
+            Group {
+                if kindNorm == "squad" {
+                    scheduledSquadPreview(item, displayBody: displayBody)
+                } else if kindNorm == "reel" {
+                    scheduledReelPreview(item)
+                } else {
+                    scheduledPulsePreview(item, displayBody: displayBody)
+                }
+            }
+            .padding(14)
+
+            Divider().background(palette.borderHairline)
+
+            // Bottom Action Bar
             HStack(spacing: 8) {
+                Button {
+                    onEditScheduled(item)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "pencil")
+                        Text("Edit")
+                    }
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(palette.btnSolidInk)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(palette.btnSolidBg))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    rescheduleDate = parseIsoDate(item.scheduledForIso) ?? Date().addingTimeInterval(3600)
+                    rescheduleTarget = item
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "calendar")
+                        Text("Reschedule")
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(palette.inkPrimary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(palette.bgCard))
+                    .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+
                 Button {
                     busyIds.insert(item.id)
                     let targetId = item.id
@@ -332,39 +436,14 @@ struct DraftsScheduledView: View {
                         }
                     }
                 } label: {
-                    Text(isBusy ? "Publishing..." : "Publish now")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(palette.brand))
+                    Text(isBusy ? "..." : "Publish")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(palette.emerald)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(palette.emerald.opacity(0.14)))
                 }
                 .disabled(isBusy)
-                .buttonStyle(.plain)
-
-                Button {
-                    onEditScheduled(item)
-                } label: {
-                    Text("Edit")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(palette.inkPrimary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(palette.bgCard))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    rescheduleDate = parseIsoDate(item.scheduledForIso) ?? Date().addingTimeInterval(3600)
-                    rescheduleTarget = item
-                } label: {
-                    Text("Reschedule")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(palette.inkPrimary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(palette.bgCard))
-                }
                 .buttonStyle(.plain)
 
                 Spacer()
@@ -386,7 +465,7 @@ struct DraftsScheduledView: View {
                     }
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundColor(palette.crimson)
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(palette.bgCard))
@@ -394,10 +473,323 @@ struct DraftsScheduledView: View {
                 .disabled(isBusy)
                 .buttonStyle(.plain)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.borderHairline, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 18).fill(palette.bgSubtle))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(palette.borderHairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func scheduledPulsePreview(_ item: ScheduledPostItem, displayBody: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            KruzAvatar(
+                initials: authorInitials,
+                colorHex: 0x2E323B,
+                avatarUrl: authorAvatarUrl,
+                size: 38,
+                isSquare: authorIsSquare
+            )
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 4) {
+                    Text(authorName)
+                        .font(.system(size: 14.5, weight: .heavy))
+                        .foregroundColor(palette.inkPrimary)
+                        .lineLimit(1)
+                    if authorTier.isVerified {
+                        KruzVerifiedBadge(size: 12.5, isOrg: authorTier.isOrg, isGov: authorTier.isGov, palette: palette)
+                    }
+                    if let org = currentProfile?.affiliatedOrg, !org.isEmpty {
+                        KruzAffiliateBadge(orgName: org, avatarUrl: currentProfile?.affiliatedOrgAvatarUrl, size: 13, palette: palette)
+                    }
+                    Text("@\(authorHandle)")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(palette.inkMuted)
+                        .lineLimit(1)
+                }
+
+                if !displayBody.isEmpty {
+                    Text(displayBody)
+                        .font(.system(size: 14.5))
+                        .foregroundColor(palette.inkPrimary)
+                        .lineLimit(5)
+                        .multilineTextAlignment(.leading)
+                }
+
+                if let first = item.mediaItems.first, let urlStr = first.url, let url = URL(string: urlStr) {
+                    AsyncImage(url: url) { phase in
+                        if case .success(let image) = phase {
+                            image
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 170)
+                                .clipped()
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                        } else {
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(palette.bgCard)
+                                .frame(height: 120)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+
+                if item.pollOptions.count >= 2 {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(item.pollOptions.prefix(4).enumerated()), id: \.offset) { _, opt in
+                            Text(opt)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(palette.inkPrimary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 12)
+                                .frame(height: 34)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(palette.bgCard))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.borderHairline, lineWidth: 1))
+                        }
+                        Text("Poll starts when published")
+                            .font(.system(size: 11))
+                            .foregroundColor(palette.inkMuted)
+                    }
+                    .padding(.top, 2)
+                }
+
+                if let lp = item.linkPreview {
+                    KruzLinkPreviewCard(palette: palette, preview: lp, compact: true)
+                        .padding(.top, 2)
+                }
+
+                HStack {
+                    Image(systemName: "bubble.left")
+                    Spacer()
+                    Image(systemName: "heart")
+                    Spacer()
+                    Image(systemName: "arrow.2.squarepath")
+                    Spacer()
+                    Image(systemName: "bookmark")
+                    Spacer()
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .font(.system(size: 13.5))
+                .foregroundColor(palette.inkMuted.opacity(0.45))
+                .padding(.top, 4)
+            }
+        }
+    }
+
+    private func scheduledSquadPreview(_ item: ScheduledPostItem, displayBody: String) -> some View {
+        let slug = (item.communitySlug?.isEmpty == false ? item.communitySlug! : "k/general")
+        let comm = communities.first(where: { $0.slug.caseInsensitiveCompare(slug) == .orderedSame })
+        let mono = String(slug.replacingOccurrences(of: "k/", with: "", options: .caseInsensitive).prefix(2)).uppercased()
+        let isAnon = item.anonymousMask || (item.flair ?? "").caseInsensitiveCompare("Anonymous") == .orderedSame
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                KruzAvatar(
+                    initials: mono.isEmpty ? "K/" : mono,
+                    colorHex: comm?.accentHex ?? 0x2C2C32,
+                    avatarUrl: comm?.avatarUrl,
+                    size: 28,
+                    isSquare: false
+                )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(slug)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(palette.inkPrimary)
+                    HStack(spacing: 3) {
+                        Text(isAnon ? "Anonymous" : "u/\(authorHandle)")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(palette.inkMuted)
+                        if !isAnon && authorTier.isVerified {
+                            KruzVerifiedBadge(size: 11, isOrg: authorTier.isOrg, isGov: authorTier.isGov, palette: palette)
+                        }
+                        if !isAnon, let org = currentProfile?.affiliatedOrg, !org.isEmpty {
+                            KruzAffiliateBadge(orgName: org, avatarUrl: currentProfile?.affiliatedOrgAvatarUrl, size: 11.5, palette: palette)
+                        }
+                        Text("· Scheduled")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(palette.inkMuted)
+                    }
+                }
+                Spacer()
+                if let fl = item.flair, !fl.isEmpty {
+                    Text(fl)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(palette.inkSecondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(palette.bgCard))
+                        .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                }
+            }
+
+            if let t = item.title, !t.isEmpty {
+                Text(t)
+                    .font(.system(size: 15.5, weight: .heavy))
+                    .foregroundColor(palette.inkPrimary)
+                    .lineLimit(2)
+            }
+
+            if !displayBody.isEmpty {
+                Text(displayBody)
+                    .font(.system(size: 14))
+                    .foregroundColor(palette.inkSecondary)
+                    .lineLimit(4)
+            }
+
+            if let first = item.mediaItems.first, let urlStr = first.url, let url = URL(string: urlStr) {
+                AsyncImage(url: url) { phase in
+                    if case .success(let image) = phase {
+                        image
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 165)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    } else {
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(palette.bgCard)
+                            .frame(height: 110)
+                    }
+                }
+            }
+
+            if let lp = item.linkPreview {
+                KruzLinkPreviewCard(palette: palette, preview: lp, compact: true)
+            }
+
+            HStack(spacing: 12) {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.up")
+                    Text("0")
+                    Image(systemName: "arrow.down")
+                }
+                .font(.system(size: 11.5, weight: .bold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(palette.bgCard))
+
+                HStack(spacing: 4) {
+                    Image(systemName: "bubble.left")
+                    Text("0")
+                }
+                .font(.system(size: 11.5))
+                Spacer()
+                Image(systemName: "arrowshape.turn.up.right")
+                    .font(.system(size: 12))
+            }
+            .foregroundColor(palette.inkMuted.opacity(0.48))
+        }
+    }
+
+    private func scheduledReelPreview(_ item: ScheduledPostItem) -> some View {
+        let first = item.mediaItems.first
+        return HStack(alignment: .top, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14).fill(Color(hex: 0x0C0D12))
+                if let urlStr = first?.url, let url = URL(string: urlStr) {
+                    AsyncImage(url: url) { phase in
+                        if case .success(let image) = phase {
+                            image.resizable().aspectRatio(contentMode: .fill)
+                        } else {
+                            Color(hex: 0x151822)
+                        }
+                    }
+                }
+                LinearGradient(
+                    colors: [.black.opacity(0.25), .clear, .black.opacity(0.84)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                VStack {
+                    HStack {
+                        Spacer()
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 10))
+                            .foregroundColor(.white)
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(Color.black.opacity(0.52)))
+                    }
+                    Spacer()
+                    HStack(alignment: .bottom) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 4) {
+                                KruzAvatar(
+                                    initials: authorInitials,
+                                    colorHex: 0x2E323B,
+                                    avatarUrl: authorAvatarUrl,
+                                    size: 18,
+                                    isSquare: authorIsSquare
+                                )
+                                Text("@\(authorHandle)")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .lineLimit(1)
+                                if authorTier.isVerified {
+                                    KruzVerifiedBadge(size: 9.5, isOrg: authorTier.isOrg, isGov: authorTier.isGov, palette: palette)
+                                }
+                                if let org = currentProfile?.affiliatedOrg, !org.isEmpty {
+                                    KruzAffiliateBadge(orgName: org, avatarUrl: currentProfile?.affiliatedOrgAvatarUrl, size: 10, palette: palette)
+                                }
+                            }
+                            if !item.body.isEmpty {
+                                Text(item.body)
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(.white.opacity(0.92))
+                                    .lineLimit(2)
+                            }
+                            HStack(spacing: 3) {
+                                Image(systemName: "music.note")
+                                    .font(.system(size: 9))
+                                Text((item.soundTitle?.isEmpty == false) ? item.soundTitle! : "Original audio")
+                                    .font(.system(size: 9.5))
+                                    .lineLimit(1)
+                            }
+                            .foregroundColor(.white.opacity(0.78))
+                        }
+                        Spacer(minLength: 4)
+                    }
+                }
+                .padding(8)
+            }
+            .frame(width: 128, height: 226)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.08), lineWidth: 1))
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 4) {
+                    Text(authorName)
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundColor(palette.inkPrimary)
+                        .lineLimit(1)
+                    if authorTier.isVerified {
+                        KruzVerifiedBadge(size: 12, isOrg: authorTier.isOrg, isGov: authorTier.isGov, palette: palette)
+                    }
+                    if let org = currentProfile?.affiliatedOrg, !org.isEmpty {
+                        KruzAffiliateBadge(orgName: org, avatarUrl: currentProfile?.affiliatedOrgAvatarUrl, size: 12.5, palette: palette)
+                    }
+                }
+                Text("Reel preview")
+                    .font(.system(size: 12))
+                    .foregroundColor(palette.inkMuted)
+                Text(item.body.isEmpty ? "No caption added yet" : item.body)
+                    .font(.system(size: 13.5))
+                    .foregroundColor(item.body.isEmpty ? palette.inkMuted : palette.inkPrimary)
+                    .lineLimit(4)
+                HStack(spacing: 5) {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(palette.brand)
+                    Text((item.soundTitle?.isEmpty == false) ? item.soundTitle! : "Original audio")
+                        .font(.system(size: 12))
+                        .foregroundColor(palette.inkSecondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.top, 2)
+        }
     }
 
     private func modeBadge(_ kind: String) -> some View {
@@ -405,7 +797,7 @@ struct DraftsScheduledView: View {
             switch kind.lowercased() {
             case "squad": return "Squad"
             case "reel": return "Reel"
-            default: return "Pulse"
+            default: return "Post"
             }
         }()
         return Text(label)
@@ -465,5 +857,16 @@ struct DraftsScheduledView: View {
     private func formatIsoDisplay(_ iso: String) -> String {
         guard let d = parseIsoDate(iso) else { return iso }
         return d.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private func relativeCountdown(_ iso: String) -> String {
+        guard let d = parseIsoDate(iso) else { return "" }
+        let mins = Int((d.timeIntervalSinceNow / 60.0).rounded())
+        if mins <= 0 { return "due soon" }
+        if mins < 60 { return "in \(mins)m" }
+        let hrs = Int((Double(mins) / 60.0).rounded())
+        if hrs < 24 { return "in \(hrs)h" }
+        let days = Int((Double(hrs) / 24.0).rounded())
+        return "in \(days)d"
     }
 }

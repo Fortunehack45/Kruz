@@ -369,6 +369,8 @@ export interface VibePeer {
   accentColor: string;
   verifiedEdu: boolean;
   kycVerified: boolean;
+  isOrg?: boolean;
+  isGov?: boolean;
   affiliatedOrg?: string;
   affiliatedOrgAvatarUrl?: string;
   onlineStatus: string;
@@ -1268,6 +1270,8 @@ export interface ScheduledPostItem {
   reply_policy?: string | null;
   media_json: PostMediaItem[];
   poll_json?: any;
+  link_preview_json?: import('../utils/linkPreview').LinkPreviewData | null;
+  sound_title?: string | null;
   scheduled_for: string;
   created_at: string;
   status: 'scheduled';

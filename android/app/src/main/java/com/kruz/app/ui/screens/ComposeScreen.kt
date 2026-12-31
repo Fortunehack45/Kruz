@@ -79,6 +79,7 @@ import com.kruz.app.ui.components.KruzVideoPlayer
 import com.kruz.app.ui.components.kruzFilterScrimColor
 import com.kruz.app.ui.components.trimMp4Video
 import com.kruz.app.ui.components.KruzMentionSuggestions
+import com.kruz.app.ui.components.KruzScheduledPostCard
 import com.kruz.app.ui.components.KruzSwitch
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.components.activeMentionQuery
@@ -188,8 +189,17 @@ data class ComposeDraftScheduleConfig(
     val savedDrafts: List<PostDraftItem> = emptyList(),
     val scheduledPosts: List<ScheduledPostItem> = emptyList(),
     val initialDraft: PostDraftItem? = null,
+    val initialScheduledPost: ScheduledPostItem? = null,
     val initialShowDraftsSheet: Boolean = false,
     val initialDraftsTab: Int = 0,
+    val userName: String = "",
+    val userAvatarUrl: String? = null,
+    val userIsSquare: Boolean = false,
+    val userVerified: Boolean = false,
+    val userIsOrg: Boolean = false,
+    val userIsGov: Boolean = false,
+    val userAffiliatedOrg: String? = null,
+    val userAffiliatedOrgAvatarUrl: String? = null,
     val onSaveDraft: (
         draftId: String?,
         kind: String,
@@ -217,6 +227,20 @@ data class ComposeDraftScheduleConfig(
         scheduledForIso: String,
         whenLabel: String,
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    val onUpdateScheduledPost: (
+        postId: String,
+        kind: String,
+        title: String?,
+        body: String,
+        communitySlug: String?,
+        flair: String?,
+        replyPolicy: String,
+        mediaItems: List<PostMediaItem>,
+        linkPreview: KruzLinkPreview?,
+        clearLinkPreview: Boolean,
+        scheduledForIso: String,
+        whenLabel: String,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
     val onReschedulePost: (postId: String, scheduledForIso: String, whenLabel: String) -> Unit = { _, _, _ -> },
     val onPublishScheduledNow: (String) -> Unit = {},
     val onDeleteScheduledPost: (String) -> Unit = {},
@@ -283,12 +307,14 @@ fun ComposeScreen(
     val savedDrafts = draftConfig.savedDrafts
     val scheduledPosts = draftConfig.scheduledPosts
     val initialDraft = draftConfig.initialDraft
+    val initialScheduledPost = draftConfig.initialScheduledPost
     val initialShowDraftsSheet = draftConfig.initialShowDraftsSheet
     val initialDraftsTab = draftConfig.initialDraftsTab
     val onSaveDraft = draftConfig.onSaveDraft
     val onDeleteDraft = draftConfig.onDeleteDraft
     val onToggleDraftReminder = draftConfig.onToggleDraftReminder
     val onSchedulePost = draftConfig.onSchedulePost
+    val onUpdateScheduledPost = draftConfig.onUpdateScheduledPost
     val onReschedulePost = draftConfig.onReschedulePost
     val onPublishScheduledNow = draftConfig.onPublishScheduledNow
     val onDeleteScheduledPost = draftConfig.onDeleteScheduledPost
@@ -299,10 +325,17 @@ fun ComposeScreen(
     val selfInitials = userHandle.trim().take(2).uppercase().ifBlank { "K" }
     var activeDraftId by remember(initialDraft?.id) { mutableStateOf(initialDraft?.id) }
     var activeDraftReminderIso by remember(initialDraft?.id) { mutableStateOf(initialDraft?.reminderAt) }
-    var mode by remember(initialDraft?.id, initialMode, quotedPost?.id) {
+    var editingScheduledId by remember(initialScheduledPost?.id) { mutableStateOf(initialScheduledPost?.id) }
+    var hadInitialScheduledLinkPreview by remember(initialScheduledPost?.id) { mutableStateOf(initialScheduledPost?.linkPreview != null) }
+    var mode by remember(initialDraft?.id, initialScheduledPost?.id, initialMode, quotedPost?.id) {
         mutableStateOf(
             when {
                 quotedPost != null -> "Post"
+                initialScheduledPost != null -> when (initialScheduledPost.kind.lowercase()) {
+                    "squad" -> "Squad"
+                    "reel" -> "Reel"
+                    else -> "Post"
+                }
                 initialDraft != null -> when (initialDraft.kind.lowercase()) {
                     "squad" -> "Squad"
                     "reel" -> "Reel"
@@ -312,14 +345,25 @@ fun ComposeScreen(
             },
         )
     }
-    var replyPolicyKey by remember(initialDraft?.id) {
-        mutableStateOf(PostDraftItem.normalizeDraftReplyPolicy(initialDraft?.replyPolicy))
+    var replyPolicyKey by remember(initialDraft?.id, initialScheduledPost?.id) {
+        mutableStateOf(
+            PostDraftItem.normalizeDraftReplyPolicy(initialScheduledPost?.replyPolicy ?: initialDraft?.replyPolicy),
+        )
     }
     var showReplyPolicySheet by remember { mutableStateOf(false) }
 
-    var threadItems by remember(initialMediaRes, initialThreadDrafts, initialDraft?.id) {
+    var threadItems by remember(initialMediaRes, initialThreadDrafts, initialDraft?.id, initialScheduledPost?.id) {
         mutableStateOf(
             when {
+                initialScheduledPost != null && initialScheduledPost.kind.lowercase() !in setOf("squad", "reel") -> {
+                    listOf(
+                        ComposeThreadDraft(
+                            "t-sch-0",
+                            textFieldValueAtEnd(initialScheduledPost.body),
+                            initialScheduledPost.resolvedMediaItems,
+                        ),
+                    )
+                }
                 initialDraft != null && initialDraft.kind.lowercase() == "pulse" -> {
                     val items = initialDraft.threadItems
                     if (items.isNotEmpty()) {
@@ -349,20 +393,31 @@ fun ComposeScreen(
             },
         )
     }
-    var activeThreadIdx by remember(initialThreadDrafts, initialDraft?.id) { mutableIntStateOf(0) }
-    var title by remember(initialDraft?.id) {
-        mutableStateOf(if (initialDraft?.kind.equals("squad", ignoreCase = true)) initialDraft?.title.orEmpty() else "")
-    }
-    var squadBodyField by remember(initialDraft?.id) {
+    var activeThreadIdx by remember(initialThreadDrafts, initialDraft?.id, initialScheduledPost?.id) { mutableIntStateOf(0) }
+    var title by remember(initialDraft?.id, initialScheduledPost?.id) {
         mutableStateOf(
-            if (initialDraft?.kind.equals("squad", ignoreCase = true)) textFieldValueAtEnd(initialDraft?.body.orEmpty())
-            else TextFieldValue(""),
+            when {
+                initialScheduledPost?.kind.equals("squad", ignoreCase = true) -> initialScheduledPost?.title.orEmpty()
+                initialDraft?.kind.equals("squad", ignoreCase = true) -> initialDraft?.title.orEmpty()
+                else -> ""
+            },
+        )
+    }
+    var squadBodyField by remember(initialDraft?.id, initialScheduledPost?.id) {
+        mutableStateOf(
+            when {
+                initialScheduledPost?.kind.equals("squad", ignoreCase = true) -> textFieldValueAtEnd(initialScheduledPost?.body.orEmpty())
+                initialDraft?.kind.equals("squad", ignoreCase = true) -> textFieldValueAtEnd(initialDraft?.body.orEmpty())
+                else -> TextFieldValue("")
+            },
         )
     }
     val squadBody = squadBodyField.text
-    var linkPreview by remember(initialDraft?.id) { mutableStateOf<KruzLinkPreview?>(null) }
-    var dismissedPreviewUrls by remember(initialDraft?.id) { mutableStateOf<Set<String>>(emptySet()) }
-    var fetchingLinkPreview by remember(initialDraft?.id) { mutableStateOf(false) }
+    var linkPreview by remember(initialDraft?.id, initialScheduledPost?.id) {
+        mutableStateOf<KruzLinkPreview?>(initialScheduledPost?.linkPreview)
+    }
+    var dismissedPreviewUrls by remember(initialDraft?.id, initialScheduledPost?.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var fetchingLinkPreview by remember(initialDraft?.id, initialScheduledPost?.id) { mutableStateOf(false) }
 
     val previewSourceText = when (mode) {
         "Post" -> threadItems.firstOrNull()?.text.orEmpty()
@@ -381,9 +436,10 @@ fun ComposeScreen(
         fetchingLinkPreview = false
         if (fetched != null) linkPreview = fetched
     }
-    var selectedCommunitySlug by remember(communities, initialDraft?.id) {
+    var selectedCommunitySlug by remember(communities, initialDraft?.id, initialScheduledPost?.id) {
         mutableStateOf(
-            initialDraft?.communitySlug?.takeIf { it.isNotBlank() }
+            initialScheduledPost?.communitySlug?.takeIf { it.isNotBlank() }
+                ?: initialDraft?.communitySlug?.takeIf { it.isNotBlank() }
                 ?: communities.firstOrNull()?.slug
                 ?: "k/general",
         )
@@ -391,9 +447,9 @@ fun ComposeScreen(
     var communityFlairs by remember { mutableStateOf<List<com.kruz.app.model.CommunityFlairItem>>(emptyList()) }
     var commRequireFlair by remember { mutableStateOf(false) }
     var commIsAdmin by remember { mutableStateOf(false) }
-    var selectedFlair by remember(initialDraft?.id) { mutableStateOf<com.kruz.app.model.CommunityFlairItem?>(null) }
-    var selectedFlairName by remember(initialDraft?.id) { mutableStateOf(initialDraft?.flair) }
-    var selectedFlairId by remember(initialDraft?.id) { mutableStateOf(initialDraft?.flairId) }
+    var selectedFlair by remember(initialDraft?.id, initialScheduledPost?.id) { mutableStateOf<com.kruz.app.model.CommunityFlairItem?>(null) }
+    var selectedFlairName by remember(initialDraft?.id, initialScheduledPost?.id) { mutableStateOf(initialScheduledPost?.flair ?: initialDraft?.flair) }
+    var selectedFlairId by remember(initialDraft?.id, initialScheduledPost?.id) { mutableStateOf(initialScheduledPost?.flairId ?: initialDraft?.flairId) }
     var showFlairPicker by remember { mutableStateOf(false) }
     var showManageFlairsInCompose by remember { mutableStateOf(false) }
 
@@ -418,27 +474,33 @@ fun ComposeScreen(
             }
         }
     }
-    var squadMedia by remember(initialDraft?.id) {
+    var squadMedia by remember(initialDraft?.id, initialScheduledPost?.id) {
         mutableStateOf<List<PostMediaItem>>(
-            if (initialDraft?.kind.equals("squad", ignoreCase = true)) {
-                initialDraft?.mediaUrls.orEmpty().map {
+            when {
+                initialScheduledPost?.kind.equals("squad", ignoreCase = true) -> initialScheduledPost?.resolvedMediaItems.orEmpty()
+                initialDraft?.kind.equals("squad", ignoreCase = true) -> initialDraft?.mediaUrls.orEmpty().map {
                     PostMediaItem(url = it, isVideo = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(it))
                 }
-            } else emptyList(),
+                else -> emptyList()
+            },
         )
     }
-    var maskMode by remember { mutableStateOf(false) }
+    var maskMode by remember(initialScheduledPost?.id) { mutableStateOf(initialScheduledPost?.anonymousMask == true) }
     var showGallery by remember { mutableStateOf(false) }
     var galleryTab by remember { mutableStateOf("photos") } // "photos" | "videos"
     var recentPhotos by remember { mutableStateOf<List<DeviceMediaEntry>>(emptyList()) }
     var recentVideos by remember { mutableStateOf<List<DeviceMediaEntry>>(emptyList()) }
     var hasPhotoPerm by remember { mutableStateOf(KruzDeviceGallery.hasMediaReadPermission(ctx, wantVideo = false)) }
     var hasVideoPerm by remember { mutableStateOf(KruzDeviceGallery.hasMediaReadPermission(ctx, wantVideo = true)) }
-    var reelVideoUri by remember(initialDraft?.id) {
+    var reelVideoUri by remember(initialDraft?.id, initialScheduledPost?.id) {
         mutableStateOf(
-            if (initialDraft?.kind.equals("reel", ignoreCase = true)) {
-                initialDraft?.mediaUrls?.firstOrNull()?.let { runCatching { Uri.parse(it) }.getOrNull() }
-            } else null,
+            when {
+                initialScheduledPost?.kind.equals("reel", ignoreCase = true) ->
+                    initialScheduledPost?.resolvedMediaItems?.firstOrNull()?.url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                initialDraft?.kind.equals("reel", ignoreCase = true) ->
+                    initialDraft?.mediaUrls?.firstOrNull()?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                else -> null
+            },
         )
     }
 
@@ -469,8 +531,12 @@ fun ComposeScreen(
     var schedHour by remember { mutableIntStateOf(9) }
     var schedMinIdx by remember { mutableIntStateOf(0) }
     var schedAmPm by remember { mutableStateOf("AM") }
-    var scheduledLabel by remember { mutableStateOf<String?>(null) }
-    var scheduledIsoUtc by remember { mutableStateOf<String?>(null) }
+    var scheduledLabel by remember(initialScheduledPost?.id) {
+        mutableStateOf<String?>(initialScheduledPost?.scheduledFor?.takeIf { it.isNotBlank() }?.let { formatUtcIsoReadable(it) })
+    }
+    var scheduledIsoUtc by remember(initialScheduledPost?.id) {
+        mutableStateOf<String?>(initialScheduledPost?.scheduledFor?.takeIf { it.isNotBlank() })
+    }
     var reschedulingTargetId by remember { mutableStateOf<String?>(null) }
 
     var locationTag by remember { mutableStateOf<String?>(null) }
@@ -480,13 +546,26 @@ fun ComposeScreen(
     var draftsTab by remember(initialDraftsTab) { mutableIntStateOf(initialDraftsTab) } // 0 = Drafts, 1 = Scheduled
 
     // Reel capture & pre-post edit state
-    var soundIdx by remember { mutableIntStateOf(0) }
-    var frontCamera by remember { mutableStateOf(false) }
-    var reelReady by remember(initialDraft?.id) {
-        mutableStateOf(initialDraft?.kind.equals("reel", ignoreCase = true) && reelVideoUri != null)
+    var soundIdx by remember(initialScheduledPost?.id) {
+        val st = initialScheduledPost?.soundTitle
+        val idx = if (!st.isNullOrBlank()) REEL_SOUNDS.indexOfFirst { it.equals(st, ignoreCase = true) } else -1
+        mutableIntStateOf(if (idx >= 0) idx else 0)
     }
-    var reelCaption by remember(initialDraft?.id) {
-        mutableStateOf(if (initialDraft?.kind.equals("reel", ignoreCase = true)) initialDraft?.body.orEmpty() else "")
+    var frontCamera by remember { mutableStateOf(false) }
+    var reelReady by remember(initialDraft?.id, initialScheduledPost?.id) {
+        mutableStateOf(
+            (initialScheduledPost?.kind.equals("reel", ignoreCase = true)) ||
+                (initialDraft?.kind.equals("reel", ignoreCase = true) && reelVideoUri != null),
+        )
+    }
+    var reelCaption by remember(initialDraft?.id, initialScheduledPost?.id) {
+        mutableStateOf(
+            when {
+                initialScheduledPost?.kind.equals("reel", ignoreCase = true) -> initialScheduledPost?.body.orEmpty()
+                initialDraft?.kind.equals("reel", ignoreCase = true) -> initialDraft?.body.orEmpty()
+                else -> ""
+            },
+        )
     }
     var reelLivePk by remember { mutableStateOf(false) }
     val reelCamController = remember { KruzCameraController() }
@@ -704,14 +783,123 @@ fun ComposeScreen(
         showDrafts = false
     }
 
+    fun loadScheduledIntoComposer(sp: ScheduledPostItem) {
+        activeDraftId = null
+        activeDraftReminderIso = null
+        editingScheduledId = sp.id
+        hadInitialScheduledLinkPreview = sp.linkPreview != null
+        linkPreview = sp.linkPreview
+        replyPolicyKey = PostDraftItem.normalizeDraftReplyPolicy(sp.replyPolicy)
+        scheduledIsoUtc = sp.scheduledFor
+        scheduledLabel = formatUtcIsoReadable(sp.scheduledFor)
+        maskMode = sp.anonymousMask
+        when (sp.kind.lowercase()) {
+            "squad" -> {
+                mode = "Squad"
+                title = sp.title.orEmpty()
+                squadBodyField = textFieldValueAtEnd(sp.body)
+                if (!sp.communitySlug.isNullOrBlank()) selectedCommunitySlug = sp.communitySlug
+                selectedFlairName = sp.flair
+                selectedFlairId = sp.flairId
+                squadMedia = sp.resolvedMediaItems
+            }
+            "reel" -> {
+                mode = "Reel"
+                reelCaption = sp.body
+                reelVideoUri = sp.resolvedMediaItems.firstOrNull()?.url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                reelReady = true
+            }
+            else -> {
+                mode = "Post"
+                threadItems = listOf(
+                    ComposeThreadDraft(
+                        "t-sch-0",
+                        textFieldValueAtEnd(sp.body),
+                        sp.resolvedMediaItems,
+                    ),
+                )
+                activeThreadIdx = 0
+            }
+        }
+        showDrafts = false
+    }
+
     fun submitAll() {
+        val editingId = editingScheduledId
         val sched = scheduledLabel
         val schedIso = scheduledIsoUtc
-        if (sched != null && schedIso != null && mode != "Reel") {
-            val kindStr = if (mode == "Squad") "squad" else "pulse"
-            val sBody = if (mode == "Squad") squadBody.trim() else mainText.trim().ifBlank { "Scheduled post" }
+        if (editingId != null) {
+            val kindStr = when (mode) {
+                "Squad" -> "squad"
+                "Reel" -> "reel"
+                else -> "pulse"
+            }
+            val sBody = when (mode) {
+                "Squad" -> squadBody.trim()
+                "Reel" -> reelCaption.trim()
+                else -> mainText.trim()
+            }
             val sTitle = if (mode == "Squad") title.trim().ifBlank { null } else null
-            val sMedia = if (mode == "Squad") squadMedia else mainItem.mediaItems
+            val sMedia = when (mode) {
+                "Squad" -> squadMedia
+                "Reel" -> listOfNotNull(reelVideoUri?.toString()?.let { PostMediaItem(url = it, isVideo = true) })
+                else -> mainItem.mediaItems
+            }
+            val sSlug = if (mode == "Squad") selectedCommunitySlug else null
+            val sFlair = if (mode == "Squad") (if (maskMode) "Anonymous" else (selectedFlair?.name ?: selectedFlairName)) else null
+            val sLp = if (mode != "Reel") linkPreview else null
+            val clearLp = mode != "Reel" && sLp == null && hadInitialScheduledLinkPreview
+            val nextIso = schedIso ?: futureHoursIsoUtc(1)
+            val nextLbl = sched ?: formatUtcIsoReadable(nextIso)
+            localScheduledPosts = localScheduledPosts.map {
+                if (it.id != editingId) it
+                else it.copy(
+                    kind = kindStr,
+                    title = sTitle,
+                    body = sBody,
+                    communitySlug = sSlug,
+                    flair = sFlair,
+                    replyPolicy = PostDraftItem.normalizeDraftReplyPolicy(replyPolicyKey),
+                    mediaUrls = sMedia.mapNotNull { m -> m.url },
+                    mediaItems = sMedia,
+                    linkPreview = sLp,
+                    scheduledFor = nextIso,
+                )
+            }
+            onUpdateScheduledPost(
+                editingId,
+                kindStr,
+                sTitle,
+                sBody,
+                sSlug,
+                sFlair,
+                PostDraftItem.normalizeDraftReplyPolicy(replyPolicyKey),
+                sMedia,
+                sLp,
+                clearLp,
+                nextIso,
+                nextLbl,
+            )
+            onClose()
+            return
+        }
+        if (sched != null && schedIso != null) {
+            val kindStr = when (mode) {
+                "Squad" -> "squad"
+                "Reel" -> "reel"
+                else -> "pulse"
+            }
+            val sBody = when (mode) {
+                "Squad" -> squadBody.trim()
+                "Reel" -> reelCaption.trim().ifBlank { "Scheduled reel" }
+                else -> mainText.trim().ifBlank { "Scheduled post" }
+            }
+            val sTitle = if (mode == "Squad") title.trim().ifBlank { null } else null
+            val sMedia = when (mode) {
+                "Squad" -> squadMedia
+                "Reel" -> listOfNotNull(reelVideoUri?.toString()?.let { PostMediaItem(url = it, isVideo = true) })
+                else -> mainItem.mediaItems
+            }
             val extraReplies = if (mode == "Post") {
                 threadItems.drop(1)
                     .filter { it.text.isNotBlank() || it.mediaItems.isNotEmpty() }
@@ -728,6 +916,9 @@ fun ComposeScreen(
                     flairId = if (mode == "Squad") selectedFlairId else null,
                     replyPolicy = PostDraftItem.normalizeDraftReplyPolicy(replyPolicyKey),
                     mediaUrls = sMedia.mapNotNull { it.url },
+                    mediaItems = sMedia,
+                    linkPreview = if (mode != "Reel") linkPreview else null,
+                    soundTitle = if (mode == "Reel") REEL_SOUNDS.getOrNull(soundIdx) else null,
                     scheduledFor = schedIso,
                 ),
             ) + localScheduledPosts
@@ -838,6 +1029,9 @@ fun ComposeScreen(
                 reelCaption = reelCaption,
                 reelExporting = reelExporting,
                 reelLivePk = reelLivePk,
+                isEditingScheduled = editingScheduledId != null,
+                scheduledLabel = scheduledLabel,
+                onOpenSchedule = { showScheduleSheet = true },
                 richTrans = richTrans,
                 onUpdateDuration = { durMs -> if (durMs > 0L && reelDurMs != durMs) reelDurMs = durMs },
                 onSeekTo = { ms -> reelSeekMs = ms; reelSeekNonce += 1 },
@@ -959,6 +1153,7 @@ fun ComposeScreen(
                             )
                             Text(
                                 when {
+                                    editingScheduledId != null -> "Save"
                                     quotedPost != null -> "Quote"
                                     scheduledLabel != null -> "Schedule"
                                     else -> "Post"
@@ -1346,6 +1541,25 @@ fun ComposeScreen(
                             Text("Add to thread", color = p.inkMuted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         }
                     } else {
+                        scheduledLabel?.let { sched ->
+                            Row(
+                                modifier = Modifier
+                                    .padding(bottom = 10.dp)
+                                    .clickable { showScheduleSheet = true },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(KruzIcons.CalendarBlank, contentDescription = null, tint = p.brand, modifier = Modifier.size(14.dp))
+                                Text("Will send $sched", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Edit",
+                                    color = p.brand,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 4.dp),
+                                )
+                            }
+                        }
                         ComposeSquadBody(
                             communities = communities,
                             selectedCommunitySlug = selectedCommunitySlug,
@@ -1882,8 +2096,19 @@ fun ComposeScreen(
                 drafts = localDrafts,
                 scheduledPosts = localScheduledPosts,
                 draftsTab = draftsTab,
+                communities = communities,
+                authorName = draftConfig.userName.ifBlank { userHandle.ifBlank { "You" } },
+                authorHandle = userHandle,
+                authorAvatarUrl = draftConfig.userAvatarUrl,
+                authorIsSquare = draftConfig.userIsSquare,
+                authorVerified = draftConfig.userVerified,
+                authorIsOrg = draftConfig.userIsOrg,
+                authorIsGov = draftConfig.userIsGov,
+                authorAffiliatedOrg = draftConfig.userAffiliatedOrg,
+                authorAffiliatedOrgAvatarUrl = draftConfig.userAffiliatedOrgAvatarUrl,
                 onSelectTab = { draftsTab = it },
                 onLoadDraft = ::loadDraftIntoComposer,
+                onEditScheduled = ::loadScheduledIntoComposer,
                 onToggleDraftReminder = { d ->
                     val hasReminder = d.reminderEnabled && !d.reminderAt.isNullOrBlank()
                     val nextIso = if (hasReminder) null else futureHoursIsoUtc(2)
@@ -2093,8 +2318,19 @@ private fun ComposeDraftsManagerSheet(
     drafts: List<PostDraftItem>,
     scheduledPosts: List<ScheduledPostItem>,
     draftsTab: Int,
+    communities: List<CommunityItem> = emptyList(),
+    authorName: String = "You",
+    authorHandle: String = "",
+    authorAvatarUrl: String? = null,
+    authorIsSquare: Boolean = false,
+    authorVerified: Boolean = false,
+    authorIsOrg: Boolean = false,
+    authorIsGov: Boolean = false,
+    authorAffiliatedOrg: String? = null,
+    authorAffiliatedOrgAvatarUrl: String? = null,
     onSelectTab: (Int) -> Unit,
     onLoadDraft: (PostDraftItem) -> Unit,
+    onEditScheduled: (ScheduledPostItem) -> Unit,
     onToggleDraftReminder: (PostDraftItem) -> Unit,
     onDeleteDraft: (PostDraftItem) -> Unit,
     onRescheduleScheduled: (ScheduledPostItem) -> Unit,
@@ -2260,63 +2496,29 @@ private fun ComposeDraftsManagerSheet(
                             Text("No scheduled posts yet.", color = p.inkMuted, fontSize = 13.5.sp)
                         }
                     } else {
-                        scheduledPosts.forEach { sp ->
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 13.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            sp.kind.replaceFirstChar { it.uppercase() },
-                                            color = p.brand,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(p.brand.copy(alpha = 0.14f))
-                                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                                        )
-                                        Text(
-                                            formatUtcIsoReadable(sp.scheduledFor),
-                                            color = p.brand,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                    Icon(
-                                        KruzIcons.XBold,
-                                        contentDescription = "Delete scheduled",
-                                        tint = p.inkMuted,
-                                        modifier = Modifier.size(14.dp).clickable { onDeleteScheduled(sp) },
-                                    )
-                                }
-                                if (!sp.title.isNullOrBlank()) {
-                                    Text(sp.title, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Text(sp.body, color = p.inkPrimary, fontSize = 13.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "Reschedule",
-                                        color = p.brand,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.clickable { onRescheduleScheduled(sp) },
-                                    )
-                                    Text(
-                                        "Publish now",
-                                        color = p.emerald,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.clickable { onPublishScheduledNow(sp) },
-                                    )
-                                }
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            scheduledPosts.forEach { sp ->
+                                KruzScheduledPostCard(
+                                    item = sp,
+                                    authorName = authorName,
+                                    authorHandle = authorHandle,
+                                    authorAvatarUrl = authorAvatarUrl,
+                                    authorIsSquare = authorIsSquare,
+                                    authorVerified = authorVerified,
+                                    authorIsOrg = authorIsOrg,
+                                    authorIsGov = authorIsGov,
+                                    authorAffiliatedOrg = authorAffiliatedOrg,
+                                    authorAffiliatedOrgAvatarUrl = authorAffiliatedOrgAvatarUrl,
+                                    communities = communities,
+                                    onEdit = { onEditScheduled(sp) },
+                                    onReschedule = { onRescheduleScheduled(sp) },
+                                    onPublishNow = { onPublishScheduledNow(sp) },
+                                    onDelete = { onDeleteScheduled(sp) },
+                                )
                             }
-                            HorizontalDivider(color = p.borderHairline)
                         }
                     }
                 }
@@ -2390,6 +2592,9 @@ private fun ComposeReelModeContent(
     reelCaption: String,
     reelExporting: Boolean,
     reelLivePk: Boolean,
+    isEditingScheduled: Boolean = false,
+    scheduledLabel: String? = null,
+    onOpenSchedule: () -> Unit = {},
     richTrans: VisualTransformation,
     onUpdateDuration: (Long) -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -2550,6 +2755,22 @@ private fun ComposeReelModeContent(
                         onSelect = { handle -> onCaptionChange(insertMentionHandle(reelCaption, handle)) },
                     )
                 }
+                if (scheduledLabel != null) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.Start)
+                            .clip(CircleShape)
+                            .background(Color(0xD91A1A20))
+                            .border(1.dp, Color(0x55FF5A36), CircleShape)
+                            .clickable(onClick = onOpenSchedule)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(KruzIcons.CalendarBlank, contentDescription = null, tint = p.brand, modifier = Modifier.size(13.dp))
+                        Text("Scheduled: $scheduledLabel", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
                 BasicTextField(
                     value = reelCaption,
                     onValueChange = onCaptionChange,
@@ -2622,13 +2843,36 @@ private fun ComposeReelModeContent(
                     }
                     Box(
                         modifier = Modifier
+                            .height(44.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, if (scheduledLabel != null) p.brand else Color(0x55FFFFFF), CircleShape)
+                            .clickable(enabled = !reelExporting, onClick = onOpenSchedule)
+                            .padding(horizontal = 13.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.CalendarBlank, contentDescription = "Schedule", tint = if (scheduledLabel != null) p.brand else Color.White, modifier = Modifier.size(17.dp))
+                    }
+                    Box(
+                        modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
                             .clip(CircleShape)
                             .background(if (reelExporting) Color(0x99FFFFFF) else Color.White)
                             .clickable(enabled = !reelExporting, onClick = onPublishReel),
                         contentAlignment = Alignment.Center,
-                    ) { Text(if (reelExporting) "Saving..." else "Publish Reel", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                    ) {
+                        Text(
+                            when {
+                                reelExporting -> "Saving..."
+                                isEditingScheduled -> "Save changes"
+                                scheduledLabel != null -> "Schedule Reel"
+                                else -> "Publish Reel"
+                            },
+                            color = Color.Black,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {

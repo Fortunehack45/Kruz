@@ -1057,6 +1057,8 @@ fun KruzAppRoot(
     var savedDrafts by remember { mutableStateOf<List<PostDraftItem>>(emptyList()) }
     var scheduledPosts by remember { mutableStateOf<List<ScheduledPostItem>>(emptyList()) }
     var composeInitialDraft by remember { mutableStateOf<PostDraftItem?>(null) }
+    var composeInitialScheduled by remember { mutableStateOf<ScheduledPostItem?>(null) }
+    var feedRefreshNonce by remember { mutableIntStateOf(0) }
     var composeInitialShowDraftsSheet by remember { mutableStateOf(false) }
     var creatorStudioInitialView by remember { mutableStateOf("home") }
     var rankingSignals by remember { mutableStateOf(com.kruz.app.core.KruzRankingSignals()) }
@@ -2048,7 +2050,7 @@ fun KruzAppRoot(
     }
 
     // Live Supabase hydration + automatic 8-second realtime sync (no closing/reopening app!)
-    LaunchedEffect(authStage, accountSwitchNonce) {
+    LaunchedEffect(authStage, accountSwitchNonce, feedRefreshNonce) {
         if (previewData != null || initialPreviewRoute != null || isRobolectric || authStage != null) return@LaunchedEffect
         try {
         com.kruz.app.push.KruzNotificationHelper.ensureChannels(ctx)
@@ -5590,6 +5592,8 @@ fun KruzAppRoot(
                             userInitials = selfInitials,
                             onOpenDrawer = { scope.launch { drawerState.open() } },
                             onCompose = {
+                                composeInitialScheduled = null
+                                composeInitialDraft = null
                                 composeInitialMode = if (activeTab == KruzTab.SQUADS) "Squad" else "Post"
                                 showCompose = true
                             },
@@ -5728,6 +5732,15 @@ fun KruzAppRoot(
                                     KruzTab.VIBE -> VibeMatchScreen(
                                         campus = campus,
                                         peers = vibePeers,
+                                        currentUserName = userName.ifBlank { "You" },
+                                        currentUserHandle = selfHandle,
+                                        currentUserAvatarUrl = userAvatarUrl,
+                                        currentUserIsSquare = isSquareAvatar,
+                                        currentUserVerified = subscriptionTier != SubscriptionTier.FREE,
+                                        currentUserIsOrg = subscriptionTier.isOrg,
+                                        currentUserIsGov = subscriptionTier.isGov,
+                                        currentUserAffiliatedOrg = userAffiliatedOrg,
+                                        currentUserAffiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
                                         initialPhase = if (initialPreviewRoute == "vibe_connected") "connected" else "lobby",
                                         initialMode = if (initialPreviewRoute == "vibe_voice") "voice" else "video",
                                         incomingSessionEvent = vibeSessionEvent,
@@ -7457,12 +7470,82 @@ fun KruzAppRoot(
                         showToast("Rescheduled for $whenLabel")
                     }
 
+                    val handleUpdateScheduledPost: (
+                        postId: String,
+                        kind: String,
+                        title: String?,
+                        body: String,
+                        communitySlug: String?,
+                        flair: String?,
+                        replyPolicy: String,
+                        mediaItems: List<PostMediaItem>,
+                        linkPreview: com.kruz.app.ui.components.KruzLinkPreview?,
+                        clearLinkPreview: Boolean,
+                        scheduledForIso: String,
+                        whenLabel: String,
+                    ) -> Unit = { postId, kind, sTitle, sBody, slug, flair, replyPolicy, mediaItems, linkPreview, clearLinkPreview, scheduledForIso, _ ->
+                        val normPolicy = PostDraftItem.normalizeDraftReplyPolicy(replyPolicy)
+                        scheduledPosts = scheduledPosts.map {
+                            if (it.id != postId) it else it.copy(
+                                kind = kind,
+                                title = sTitle,
+                                body = sBody,
+                                communitySlug = slug,
+                                flair = flair,
+                                replyPolicy = normPolicy,
+                                mediaUrls = mediaItems.mapNotNull { m -> m.url },
+                                mediaItems = mediaItems,
+                                linkPreview = linkPreview,
+                                scheduledFor = scheduledForIso,
+                            )
+                        }
+                        if (!isRobolectric && KruzSupabaseClient.isSignedIn && Regex("^[0-9a-fA-F-]{36}$").matches(postId)) {
+                            scope.launch {
+                                val arr = org.json.JSONArray()
+                                val uploadedUrls = mutableListOf<String>()
+                                for (item in mediaItems) {
+                                    val rawUrl = item.url ?: continue
+                                    val finalUrl = if (rawUrl.startsWith("content://") || rawUrl.startsWith("file://") || rawUrl.startsWith("/")) {
+                                        KruzSupabaseClient.uploadMediaUri(ctx, "posts", rawUrl, isVideo = item.isVideo, uploadLabel = "Uploading scheduled media...") ?: rawUrl
+                                    } else rawUrl
+                                    uploadedUrls.add(finalUrl)
+                                    arr.put(JSONObject().put("url", finalUrl).put("type", if (item.isVideo) "video" else "image"))
+                                }
+                                KruzSupabaseClient.updateOwnScheduledPost(
+                                    postId = postId,
+                                    body = sBody,
+                                    title = sTitle,
+                                    scheduledForIso = scheduledForIso,
+                                    mediaJson = if (mediaItems.isNotEmpty()) arr else org.json.JSONArray(),
+                                    replyPolicy = normPolicy,
+                                    communitySlug = slug,
+                                    flair = flair,
+                                    linkPreviewJson = linkPreview?.toJsonObject(),
+                                    clearLinkPreview = clearLinkPreview,
+                                ).onSuccess {
+                                    val reloaded = runCatching { KruzSupabaseClient.fetchMyScheduledPosts() }.getOrNull()
+                                    if (reloaded != null) scheduledPosts = reloaded
+                                    showToast("Scheduled post updated")
+                                }.onFailure {
+                                    showToast(it.message ?: "Could not update scheduled post")
+                                }
+                            }
+                        } else {
+                            showToast("Scheduled post updated")
+                        }
+                    }
+
                     val handlePublishScheduledNow: (String) -> Unit = { postId ->
                         scheduledPosts = scheduledPosts.filterNot { it.id == postId }
                         if (!isRobolectric && KruzSupabaseClient.isSignedIn && Regex("^[0-9a-fA-F-]{36}$").matches(postId)) {
                             scope.launch {
                                 KruzSupabaseClient.publishScheduledPostNow(postId)
-                                    .onSuccess { showToast("Published now") }
+                                    .onSuccess {
+                                        val reloaded = runCatching { KruzSupabaseClient.fetchMyScheduledPosts() }.getOrNull()
+                                        if (reloaded != null) scheduledPosts = reloaded
+                                        feedRefreshNonce += 1
+                                        showToast("Published now")
+                                    }
                                     .onFailure { showToast(it.message ?: "Could not publish scheduled post") }
                             }
                         } else {
@@ -7493,11 +7576,21 @@ fun KruzAppRoot(
                                 savedDrafts = savedDrafts,
                                 scheduledPosts = scheduledPosts,
                                 initialDraft = composeInitialDraft,
+                                initialScheduledPost = composeInitialScheduled,
                                 initialShowDraftsSheet = composeInitialShowDraftsSheet,
+                                userName = userName,
+                                userAvatarUrl = userAvatarUrl,
+                                userIsSquare = isSquareAvatar,
+                                userVerified = subscriptionTier != SubscriptionTier.FREE,
+                                userIsOrg = subscriptionTier.isOrg,
+                                userIsGov = subscriptionTier.isGov,
+                                userAffiliatedOrg = userAffiliatedOrg,
+                                userAffiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
                                 onSaveDraft = handleSaveDraft,
                                 onDeleteDraft = handleDeleteDraft,
                                 onToggleDraftReminder = handleToggleDraftReminder,
                                 onSchedulePost = handleSchedulePost,
+                                onUpdateScheduledPost = handleUpdateScheduledPost,
                                 onReschedulePost = handleReschedulePost,
                                 onPublishScheduledNow = handlePublishScheduledNow,
                                 onDeleteScheduledPost = handleDeleteScheduledPost,
@@ -7881,6 +7974,7 @@ fun KruzAppRoot(
                             onClose = {
                                 quotedPostForCompose = null
                                 composeInitialDraft = null
+                                composeInitialScheduled = null
                                 composeInitialShowDraftsSheet = false
                                 showCompose = false
                             },
@@ -8364,9 +8458,22 @@ fun KruzAppRoot(
                             scheduledPosts = scheduledPosts,
                             onOpenDraft = { draft ->
                                 activeSheet = null
+                                composeInitialScheduled = null
                                 composeInitialDraft = draft
                                 composeInitialShowDraftsSheet = false
                                 composeInitialMode = when (draft.kind.lowercase()) {
+                                    "squad" -> "Squad"
+                                    "reel" -> "Reel"
+                                    else -> "Post"
+                                }
+                                showCompose = true
+                            },
+                            onEditScheduledPost = { sp ->
+                                activeSheet = null
+                                composeInitialDraft = null
+                                composeInitialScheduled = sp
+                                composeInitialShowDraftsSheet = false
+                                composeInitialMode = when (sp.kind.lowercase()) {
                                     "squad" -> "Squad"
                                     "reel" -> "Reel"
                                     else -> "Post"
@@ -8415,18 +8522,7 @@ fun KruzAppRoot(
                                 }
                                 showToast("Rescheduled for $whenLabel")
                             },
-                            onPublishScheduledNow = { postId ->
-                                scheduledPosts = scheduledPosts.filterNot { it.id == postId }
-                                if (!isRobolectric && KruzSupabaseClient.isSignedIn && Regex("^[0-9a-fA-F-]{36}$").matches(postId)) {
-                                    scope.launch {
-                                        KruzSupabaseClient.publishScheduledPostNow(postId)
-                                            .onSuccess { showToast("Published now") }
-                                            .onFailure { showToast(it.message ?: "Could not publish") }
-                                    }
-                                } else {
-                                    showToast("Published now")
-                                }
-                            },
+                            onPublishScheduledNow = handlePublishScheduledNow,
                             onDeleteScheduledPost = { postId ->
                                 scheduledPosts = scheduledPosts.filterNot { it.id == postId }
                                 if (!isRobolectric && KruzSupabaseClient.isSignedIn && Regex("^[0-9a-fA-F-]{36}$").matches(postId)) {
@@ -10635,6 +10731,8 @@ fun KruzAppRoot(
                                 activeTab = tab
                             },
                             onCompose = {
+                                composeInitialScheduled = null
+                                composeInitialDraft = null
                                 composeInitialMode = if (activeTab == KruzTab.SQUADS) "Squad" else "Post"
                                 showCompose = true
                             },
@@ -11007,6 +11105,8 @@ fun KruzAppRoot(
                                     activeTab = tab
                                 },
                                 onCompose = {
+                                    composeInitialScheduled = null
+                                    composeInitialDraft = null
                                     composeInitialMode = if (activeTab == KruzTab.SQUADS) "Squad" else "Post"
                                     showCompose = true
                                 },

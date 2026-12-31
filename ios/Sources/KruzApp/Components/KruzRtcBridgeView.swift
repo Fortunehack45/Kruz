@@ -69,7 +69,7 @@ public final class KruzCallSessionCoordinator: NSObject {
 #if canImport(WebKit) && canImport(UIKit)
 import UIKit
 struct KruzRtcBridgeView: UIViewRepresentable {
-    let roomKey: String
+    var roomKey: String
     let mode: String // "call" | "space"
     let role: String // "caller" | "speaker" | "listener"
     let displayName: String
@@ -77,11 +77,15 @@ struct KruzRtcBridgeView: UIViewRepresentable {
     let camOn: Bool
     let speakerOn: Bool
     let showVideoSurface: Bool
+    var layoutMode: String = "default"
+    var facingMode: String = "user"
     var recordEnabled: Bool = false
     var spaceId: String = ""
     var stopAndUploadNonce: Int = 0
     var onConnectionChange: (_ connected: Bool, _ peerCount: Int, _ statusText: String) -> Void = { _, _, _ -> Void in }
     var onSpeakingPeersChange: (_ ids: Set<String>) -> Void = { _ in }
+    var onRemoteVideoChange: (_ hasVideo: Bool) -> Void = { _ in }
+    var onLocalVideoChange: (_ hasVideo: Bool) -> Void = { _ in }
     var onRecordingFinished: (_ audioUrl: String?, _ durationSec: Int) -> Void = { _, _ in }
 
     func makeCoordinator() -> Coordinator {
@@ -100,7 +104,7 @@ struct KruzRtcBridgeView: UIViewRepresentable {
 
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.isOpaque = false
-        wv.backgroundColor = showVideoSurface ? UIColor(red: 0.047, green: 0.047, blue: 0.055, alpha: 1) : .clear
+        wv.backgroundColor = (showVideoSurface && layoutMode != "vibe-split") ? UIColor(red: 0.047, green: 0.047, blue: 0.055, alpha: 1) : .clear
         wv.scrollView.isScrollEnabled = false
         wv.uiDelegate = context.coordinator
 
@@ -118,6 +122,8 @@ struct KruzRtcBridgeView: UIViewRepresentable {
             "name": String(displayName.prefix(40)),
             "muted": muted,
             "camOn": camOn,
+            "facingMode": facingMode,
+            "layoutMode": layoutMode,
             "showVideo": showVideoSurface,
         ]
         if let jsonData = try? JSONSerialization.data(withJSONObject: cfgObj),
@@ -131,6 +137,7 @@ struct KruzRtcBridgeView: UIViewRepresentable {
         context.coordinator.lastCamOn = camOn
         context.coordinator.lastRole = role
         context.coordinator.lastShowVideo = showVideoSurface
+        context.coordinator.lastFacingMode = facingMode
         context.coordinator.lastStopNonce = stopAndUploadNonce
         return wv
     }
@@ -155,6 +162,10 @@ struct KruzRtcBridgeView: UIViewRepresentable {
             context.coordinator.lastShowVideo = showVideoSurface
             wv.evaluateJavaScript("window.kruzRtc && window.kruzRtc.setShowVideo(\(showVideoSurface));", completionHandler: nil)
         }
+        if context.coordinator.lastFacingMode != facingMode {
+            context.coordinator.lastFacingMode = facingMode
+            wv.evaluateJavaScript("window.kruzRtc && window.kruzRtc.setFacingMode && window.kruzRtc.setFacingMode('\(facingMode)');", completionHandler: nil)
+        }
         if stopAndUploadNonce > 0 && context.coordinator.lastStopNonce != stopAndUploadNonce {
             context.coordinator.lastStopNonce = stopAndUploadNonce
             wv.evaluateJavaScript("window.kruzRtc && window.kruzRtc.stopAndUploadRecording && window.kruzRtc.stopAndUploadRecording();", completionHandler: nil)
@@ -175,6 +186,7 @@ struct KruzRtcBridgeView: UIViewRepresentable {
         var lastCamOn = false
         var lastRole = ""
         var lastShowVideo = false
+        var lastFacingMode = "user"
         var lastStopNonce = 0
 
         init(parent: KruzRtcBridgeView) {
@@ -196,6 +208,10 @@ struct KruzRtcBridgeView: UIViewRepresentable {
                     let csv = (body["csv"] as? String) ?? ""
                     let ids = Set(csv.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
                     self.parent.onSpeakingPeersChange(ids)
+                case "remoteVideo":
+                    self.parent.onRemoteVideoChange((body["hasVideo"] as? Bool) ?? false)
+                case "localVideo":
+                    self.parent.onLocalVideoChange((body["hasVideo"] as? Bool) ?? false)
                 case "recordingDone":
                     let url = (body["url"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                     let dur = (body["durationSec"] as? Int) ?? 0
@@ -230,6 +246,11 @@ struct KruzRtcBridgeView: UIViewRepresentable {
           html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #0C0C0E; overflow: hidden; font-family: -apple-system, sans-serif; }
           #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; background: #0C0C0E; overflow: hidden; display: grid; gap: 8px; padding: 6px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); align-content: center; }
           #stage.stage-1on1, #stage.stage-solo { display: block; padding: 0; gap: 0; }
+          #stage.stage-vibe-split { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 0; background: transparent; }
+          #stage.stage-vibe-split .tile { border-radius: 0; min-height: 0; height: 100%; background: transparent; }
+          #stage.stage-vibe-split .tile .label, #stage.stage-vibe-split .tile .avatar-fallback { display: none; }
+          #stage.stage-vibe-split .tile.local.mirror video { transform: scaleX(-1); }
+          #stage.stage-vibe-split .tile.local:not(.mirror) video { transform: none; }
           .tile { position: relative; width: 100%; height: 100%; min-height: 150px; border-radius: 18px; overflow: hidden; background: #151519; display: flex; align-items: center; justify-content: center; }
           .tile.remote-full { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; border-radius: 0; }
           .tile.local-pip { position: absolute; top: 14px; right: 14px; width: 108px; height: 152px; min-height: 0; border-radius: 16px; border: 2px solid rgba(255,255,255,0.22); box-shadow: 0 10px 28px rgba(0,0,0,0.45); z-index: 6; }
@@ -248,7 +269,9 @@ struct KruzRtcBridgeView: UIViewRepresentable {
           var CFG = \(configJson);
           var state = {
             destroyed: false, connected: false, selfId: '', role: CFG.role || 'listener',
-            muted: !!CFG.muted, camOn: !!CFG.camOn, showVideo: !!CFG.showVideo,
+            muted: !!CFG.muted, camOn: !!CFG.camOn, facingMode: (CFG.facingMode === 'environment' ? 'environment' : 'user'),
+            layoutMode: CFG.layoutMode || 'default', showVideo: !!CFG.showVideo,
+            lastRemoteVideo: false, lastLocalVideo: false,
             ws: null, retries: 0, retryTimer: null,
             iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }, { urls: 'stun:stun.cloudflare.com:3478' }],
             localStream: null, peers: {}, pcs: {}, pendingIce: {}, remoteStreams: {}, audioEls: {},
@@ -289,10 +312,38 @@ struct KruzRtcBridgeView: UIViewRepresentable {
             var ll = document.createElement('span'); ll.className = 'label'; ll.textContent = 'You'; lTile.appendChild(ll);
             return lTile;
           }
+          function notifyMediaFlags() {
+            var rHas = false;
+            var pids = Object.keys(state.peers);
+            for (var i = 0; i < pids.length; i++) {
+              var s = state.remoteStreams[pids[i]], p = state.peers[pids[i]];
+              if (s && s.getVideoTracks && s.getVideoTracks().some(function (t) { return t.enabled && t.readyState === 'live'; }) && (!p || p.camOn !== false)) { rHas = true; break; }
+            }
+            if (rHas !== state.lastRemoteVideo) { state.lastRemoteVideo = rHas; postNative({ event: 'remoteVideo', hasVideo: rHas }); }
+            var lHas = !!(state.localStream && state.camOn && state.localStream.getVideoTracks && state.localStream.getVideoTracks().some(function (t) { return t.enabled && t.readyState === 'live'; }));
+            if (lHas !== state.lastLocalVideo) { state.lastLocalVideo = lHas; postNative({ event: 'localVideo', hasVideo: lHas }); }
+          }
           function renderStage() {
+            notifyMediaFlags();
             if (!state.showVideo) { stage.style.display = 'none'; return; }
             stage.innerHTML = '';
             var peerIds = Object.keys(state.peers);
+            if (state.layoutMode === 'vibe-split') {
+              stage.className = 'stage-vibe-split'; stage.style.display = 'grid';
+              var leftSlot = document.createElement('div'); leftSlot.className = 'tile';
+              if (peerIds.length >= 1) {
+                var lp = state.peers[peerIds[0]] || {}, lStream = state.remoteStreams[peerIds[0]];
+                var lHasVid = lStream && lStream.getVideoTracks && lStream.getVideoTracks().some(function (t) { return t.enabled && t.readyState === 'live'; }) && lp.camOn !== false;
+                if (lHasVid) { var rv = createVideoEl(lStream); leftSlot.appendChild(rv); rv.play().catch(function () {}); }
+              }
+              stage.appendChild(leftSlot);
+              var rightSlot = document.createElement('div'); rightSlot.className = 'tile local' + (state.facingMode === 'user' ? ' mirror' : '');
+              if (state.localStream && state.camOn && state.localStream.getVideoTracks && state.localStream.getVideoTracks().some(function (t) { return t.enabled && t.readyState === 'live'; })) {
+                var lv2 = createVideoEl(state.localStream); rightSlot.appendChild(lv2); lv2.play().catch(function () {});
+              }
+              stage.appendChild(rightSlot);
+              return;
+            }
             if (CFG.mode === 'call' && peerIds.length === 0) {
               stage.className = 'stage-solo'; stage.style.display = 'block';
               stage.appendChild(buildLocalTile('remote-full'));
@@ -584,6 +635,25 @@ struct KruzRtcBridgeView: UIViewRepresentable {
               }
             },
             setShowVideo: function (s) { state.showVideo = !!s; renderStage(); },
+            setFacingMode: function (mode) {
+              var next = mode === 'environment' ? 'environment' : 'user';
+              if (state.facingMode === next) return;
+              state.facingMode = next;
+              if (!state.camOn || CFG.mode !== 'call' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { renderStage(); return; }
+              if (state.localStream && state.localStream.getVideoTracks) {
+                state.localStream.getVideoTracks().forEach(function (t) { t.stop(); state.localStream.removeTrack(t); });
+              }
+              navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: state.facingMode } })
+                .then(function (vs) {
+                  var nt = vs.getVideoTracks()[0]; if (!nt) return;
+                  if (!state.localStream) state.localStream = vs; else state.localStream.addTrack(nt);
+                  Object.keys(state.pcs).forEach(function (pid) {
+                    var pc = state.pcs[pid], sender = pc.getSenders().find(function (s) { return s.track && s.track.kind === 'video'; });
+                    if (sender) sender.replaceTrack(nt).catch(function () {}); else { pc.addTrack(nt, state.localStream); sendOffer(pid, false); }
+                  });
+                  renderStage();
+                }).catch(function () { renderStage(); });
+            },
             stopAndUploadRecording: function () {
               var done = function (url, dur) {
                 postNative({ event: 'recordingDone', url: url || '', durationSec: dur || 0 });

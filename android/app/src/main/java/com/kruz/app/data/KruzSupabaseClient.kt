@@ -1411,7 +1411,7 @@ object KruzSupabaseClient {
         val uid = currentUserId ?: return@withContext emptyList()
         val arr = fetchTable(
             "posts",
-            "select=id,kind,title,body,community_slug,flair,reply_policy,media_json,poll_json,scheduled_for,status,created_at&author_id=eq.$uid&status=eq.scheduled&deleted_at=is.null&order=scheduled_for.asc&limit=${limit.coerceIn(1, 100)}",
+            "select=id,kind,title,body,community_slug,flair,flair_id,anonymous_mask,reply_policy,media_json,poll_json,link_preview_json,sound_title,scheduled_for,status,created_at&author_id=eq.$uid&status=eq.scheduled&deleted_at=is.null&thread_root_id=is.null&order=scheduled_for.asc&limit=${limit.coerceIn(1, 100)}",
         )
         buildList {
             for (i in 0 until arr.length()) {
@@ -1430,6 +1430,8 @@ object KruzSupabaseClient {
         replyPolicy: String? = null,
         communitySlug: String? = null,
         flair: String? = null,
+        linkPreviewJson: JSONObject? = null,
+        clearLinkPreview: Boolean = false,
     ): Result<JSONObject> = rpc(
         "update_own_scheduled_post",
         JSONObject().apply {
@@ -1445,6 +1447,7 @@ object KruzSupabaseClient {
             )
             put("p_community_slug", communitySlug ?: JSONObject.NULL)
             put("p_flair", flair ?: JSONObject.NULL)
+            put("p_link_preview_json", if (clearLinkPreview) JSONObject() else (linkPreviewJson ?: JSONObject.NULL))
         },
     ).mapCatching { JSONObject(it) }
 

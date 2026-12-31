@@ -973,7 +973,9 @@ public final class KruzBackendClient {
         pollJson: [String: Any]? = nil,
         replyPolicy: String? = nil,
         communitySlug: String? = nil,
-        flair: String? = nil
+        flair: String? = nil,
+        linkPreviewJson: [String: Any]? = nil,
+        clearLinkPreview: Bool = false
     ) async -> Result<[String: Any], Error> {
         var payload: [String: Any] = ["p_post_id": postId]
         if let body { payload["p_body"] = body }
@@ -984,6 +986,11 @@ public final class KruzBackendClient {
         if let replyPolicy { payload["p_reply_policy"] = replyPolicy }
         if let communitySlug { payload["p_community_slug"] = communitySlug }
         if let flair { payload["p_flair"] = flair }
+        if clearLinkPreview {
+            payload["p_link_preview_json"] = [String: Any]()
+        } else if let linkPreviewJson {
+            payload["p_link_preview_json"] = linkPreviewJson
+        }
         return await callRPCResult("update_own_scheduled_post", body: payload)
     }
 

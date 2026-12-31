@@ -205,6 +205,8 @@ struct CreatorStudioView: View {
                         drafts: $drafts,
                         scheduledPosts: $scheduledPosts,
                         draftRemindersEnabled: draftRemindersEnabled,
+                        currentProfile: currentProfile,
+                        communities: communities,
                         onEditDraft: { draft in
                             dismiss()
                             onEditDraft(draft)

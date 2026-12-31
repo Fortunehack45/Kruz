@@ -1763,6 +1763,141 @@ img { display: block; }
 
 .vibe-split { position: absolute; inset: 0; display: grid; grid-template-rows: 1fr 1fr; }
 .vibe-split-pane { position: relative; overflow: hidden; border-bottom: 1px solid rgba(255, 255, 255, 0.15); }
+
+.vibe-lobby-frame { position: relative; width: 100%; height: 100%; overflow: hidden; }
+.vibe-duet-shell { display: flex; flex-direction: column; width: 100%; height: 100%; background: #0B0C0F; color: #FFFFFF; overflow: hidden; }
+.vibe-duet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: calc(10px + var(--safe-top)) 14px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: #0B0C0F;
+  flex-shrink: 0;
+  z-index: 4;
+}
+.vibe-duet-body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.vibe-duet-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  background: #06070A;
+}
+.vibe-duet-pane {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1.5px solid transparent;
+  transition: border-color 0.18s ease;
+}
+.vibe-duet-pane.is-speaking { border-color: rgba(255, 79, 4, 0.85); }
+.vibe-duet-pane.is-speaking-self { border-color: rgba(34, 197, 94, 0.85); }
+.vibe-duet-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px;
+}
+.vibe-avatar-ring {
+  padding: 4px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.12);
+  transition: border-color 0.18s ease;
+}
+.vibe-avatar-ring.is-square { border-radius: 26%; }
+.vibe-avatar-ring.is-speaking { border-color: #FF4F04; }
+.vibe-avatar-ring.is-speaking-self { border-color: #22C55E; }
+.vibe-duet-status { font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, 0.65); }
+.vibe-duet-muted-chip {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(12, 14, 19, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #F87171;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3;
+}
+.vibe-duet-scrim {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 92px;
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.78), transparent);
+  pointer-events: none;
+  z-index: 1;
+}
+.vibe-duet-id-pill {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  padding: 5px 9px;
+  border-radius: 12px;
+  background: rgba(10, 12, 16, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.vibe-duet-you-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 1px 6px;
+  flex-shrink: 0;
+}
+.vibe-duet-subline { display: none; font-size: 11px; color: rgba(255, 255, 255, 0.68); }
+.vibe-desktop-chat-rail { display: none; }
+.vibe-mobile-chat-overlay {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px 0;
+  background: #0B0C0F;
+  flex-shrink: 0;
+}
+.vibe-duet-footer {
+  padding: 10px 14px calc(12px + var(--safe-bottom));
+  background: #0B0C0F;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.vibe-duet-dock {
+  width: 100%;
+  max-width: 520px;
+  height: 56px;
+  border-radius: 28px;
+  background: rgba(22, 25, 34, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  padding: 0 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
 .vibe-top-bar { position: relative; z-index: 6; display: flex; align-items: center; justify-content: space-between; padding: calc(14px + var(--safe-top)) 16px 0; gap: 8px; }
 .vibe-quiet-pill { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 99px; background: rgba(0, 0, 0, 0.56); border: 1px solid rgba(255, 255, 255, 0.16); color: #FFFFFF; font-size: 13px; font-weight: 600; }
 .vibe-circle-btn { position: relative; width: 38px; height: 38px; border-radius: 50%; background: rgba(0, 0, 0, 0.56); border: 1px solid rgba(255, 255, 255, 0.16); color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; transition: transform 0.1s ease; }
@@ -5043,13 +5178,71 @@ img { display: block; }
   }
 
   .vibe-desktop-stage {
-    max-width: 920px;
-    width: 100%;
+    max-width: 1180px;
+    width: calc(100% - 24px);
     margin: 16px auto !important;
-    height: calc(100% - 32px) !important;
-    border-radius: 22px;
-    border: 1px solid var(--border-hairline);
+    height: calc(100dvh - 32px) !important;
+    border-radius: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: #0B0C0F;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
   }
+
+  .vibe-lobby-frame {
+    max-width: 500px;
+    width: 100%;
+    height: calc(100% - 28px);
+    margin: 14px auto;
+    border-radius: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+  }
+
+  .vibe-duet-header {
+    padding: 12px 18px;
+  }
+
+  .vibe-duet-stage {
+    padding: 14px 16px;
+    gap: 14px;
+    background: #0B0C0F;
+  }
+
+  .vibe-duet-pane {
+    border-radius: 18px;
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+
+  .vibe-duet-id-pill {
+    left: 14px;
+    bottom: 14px;
+    padding: 7px 12px;
+    border-radius: 14px;
+  }
+
+  .vibe-duet-subline {
+    display: block;
+  }
+}
+
+@media (min-width: 1024px) {
+  .vibe-mobile-chat-overlay {
+    display: none;
+  }
+
+  .vibe-desktop-chat-rail {
+    display: flex;
+    flex-direction: column;
+    width: 310px;
+    flex-shrink: 0;
+    background: #101219;
+    border-left: 1px solid rgba(255, 255, 255, 0.08);
+  }
+}
+
+@media (min-width: 768px) {
+  .vibe-desktop-stage-placeholder { display: none; }
 }
 
 @media (min-width: 1280px) {

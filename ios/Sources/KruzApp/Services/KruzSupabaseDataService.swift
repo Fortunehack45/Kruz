@@ -1845,6 +1845,7 @@ public enum KruzSupabaseDataService {
             replyPolicy: optStr(row, "reply_policy") ?? "everyone",
             subscriberOnly: optBool(row, "subscriber_only"),
             mediaItems: parseMediaArray(row),
+            linkPreview: KruzLinkPreviewData.fromJSON(row["link_preview_json"] as? [String: Any]),
             pollOptions: pollOpts,
             pollDays: 1,
             soundTitle: optStr(row, "sound_title"),

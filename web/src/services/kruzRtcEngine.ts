@@ -537,6 +537,48 @@ export class KruzRtcSession {
     this.sendWs({ type: 'media-state', muted: this.muted, camOn: this.camOn });
   }
 
+  async setFacingMode(facing: 'user' | 'environment') {
+    if (this.mode !== 'call' || !this.camOn) return;
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const nextStream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: facing },
+      });
+      const nextTrack = nextStream.getVideoTracks()[0];
+      if (!nextTrack) {
+        nextStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      if (this.destroyed) {
+        nextTrack.stop();
+        return;
+      }
+      const oldTracks = this.localStream?.getVideoTracks() ?? [];
+      if (!this.localStream) {
+        this.localStream = nextStream;
+      } else {
+        oldTracks.forEach((t) => {
+          this.localStream?.removeTrack(t);
+          t.stop();
+        });
+        this.localStream.addTrack(nextTrack);
+      }
+      for (const [peerId, pc] of this.pcs.entries()) {
+        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+        if (sender) {
+          await sender.replaceTrack(nextTrack);
+        } else {
+          pc.addTrack(nextTrack, this.localStream);
+          await this.createAndSendOffer(peerId);
+        }
+      }
+      this.emit();
+    } catch {
+      this.lastError = 'Could not switch camera';
+      this.emit();
+    }
+  }
+
   async setRole(nextRole: 'speaker' | 'listener') {
     if (this.mode !== 'space' || this.role === nextRole) return;
     this.role = nextRole;

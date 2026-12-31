@@ -2047,6 +2047,8 @@ export function App() {
       replyPolicy?: string;
       communitySlug?: string | null;
       flair?: string | null;
+      linkPreviewJson?: import('./utils/linkPreview').LinkPreviewData | null;
+      clearLinkPreview?: boolean;
     },
   ) => {
     const res = await updateOwnScheduledPost({ postId, ...patch });
@@ -4225,8 +4227,14 @@ export function App() {
                   dataSaver={dataSaver}
                   currentUserId={authUserId}
                   currentUserName={user.name}
+                  currentUserHandle={user.handle}
                   currentUserAvatarUrl={user.avatarUrl}
                   currentUserAvatarShape={user.avatarShape}
+                  currentUserVerified={user.verified}
+                  currentUserIsOrg={Boolean(user.subscriptionTier?.startsWith('org_'))}
+                  currentUserIsGov={Boolean(user.isGov || user.subscriptionTier?.startsWith('gov_'))}
+                  currentUserAffiliatedOrg={user.affiliatedOrg}
+                  currentUserAffiliatedOrgAvatarUrl={user.affiliatedOrgAvatarUrl}
                   onAddFriend={(peer: VibePeer) => {
                     if (authUserId && peer.handle) {
                       void toggleFollow(peer.handle);
@@ -5964,6 +5972,9 @@ export function App() {
             initialTab={showDraftsModal}
             drafts={postDrafts}
             scheduledPosts={scheduledPosts}
+            user={user}
+            campus={campus}
+            communities={communities}
             onEditDraft={handleEditDraft}
             onSetDraftReminder={handleSetDraftReminder}
             onDeleteDraft={handleDeleteDraft}

@@ -3058,6 +3058,8 @@ export function mapVibePeerPayload(raw: unknown): VibePeer | null {
     accentColor: '#FF4F04',
     verifiedEdu: Boolean(r.verified_edu || (tier !== 'free' && tier !== '')),
     kycVerified: tier !== 'free' && tier !== '',
+    isOrg: tier.startsWith('org_'),
+    isGov: tier.startsWith('gov_'),
     affiliatedOrg: affOrg,
     affiliatedOrgAvatarUrl: affUrl,
     onlineStatus: 'Live now',
@@ -3496,7 +3498,7 @@ export async function listMyScheduledPosts(userId?: string | null): Promise<impo
   if (!userId) return [];
   const { data, error } = await supabase
     .from('posts')
-    .select('id,kind,title,body,community_slug,flair,flair_id,anonymous_mask,reply_policy,media_json,poll_json,scheduled_for,created_at,status')
+    .select('id,kind,title,body,community_slug,flair,flair_id,anonymous_mask,reply_policy,media_json,poll_json,link_preview_json,sound_title,scheduled_for,created_at,status')
     .eq('author_id', userId)
     .eq('status', 'scheduled')
     .is('deleted_at', null)
@@ -3511,10 +3513,13 @@ export async function listMyScheduledPosts(userId?: string | null): Promise<impo
     body: String(r.body || ''),
     community_slug: r.community_slug ?? null,
     flair: r.flair ?? null,
+    flair_id: r.flair_id ?? null,
     anonymous_mask: Boolean(r.anonymous_mask),
     reply_policy: r.reply_policy ?? 'everyone',
     media_json: Array.isArray(r.media_json) ? r.media_json : [],
     poll_json: r.poll_json ?? null,
+    link_preview_json: normalizeLinkPreview(r.link_preview_json),
+    sound_title: r.sound_title ?? null,
     scheduled_for: String(r.scheduled_for || r.created_at),
     created_at: String(r.created_at || ''),
     status: 'scheduled',
@@ -3860,6 +3865,8 @@ export async function updateOwnScheduledPost(args: {
   replyPolicy?: string | null;
   communitySlug?: string | null;
   flair?: string | null;
+  linkPreviewJson?: LinkPreviewData | null;
+  clearLinkPreview?: boolean;
 }): Promise<{ ok: boolean; error?: string }> {
   const { data, error } = await supabase.rpc('update_own_scheduled_post', {
     p_post_id: args.postId,
@@ -3871,6 +3878,7 @@ export async function updateOwnScheduledPost(args: {
     p_reply_policy: args.replyPolicy ?? null,
     p_community_slug: args.communitySlug ?? null,
     p_flair: args.flair ?? null,
+    p_link_preview_json: args.clearLinkPreview ? {} : (args.linkPreviewJson ?? null),
   });
   if (error) return { ok: false, error: error.message };
   if (data && typeof data === 'object' && (data as any).ok === false) {

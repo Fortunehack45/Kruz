@@ -54,11 +54,13 @@ import com.kruz.app.model.SubscriptionTier
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAreaLineChart
 import com.kruz.app.ui.components.KruzAvatar
+import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzMediaImage
 import com.kruz.app.ui.components.KruzPosture
 import com.kruz.app.ui.components.KruzPulsePostCard
 import com.kruz.app.ui.components.KruzRichText
+import com.kruz.app.ui.components.KruzScheduledPostCard
 import com.kruz.app.ui.components.KruzSquadPostCard
 import com.kruz.app.ui.components.KruzTwoPaneLayout
 import com.kruz.app.ui.components.KzCoinMark
@@ -182,6 +184,7 @@ fun CreatorStudioScreen(
     onOpenDraft: (PostDraftItem) -> Unit = {},
     onDeleteDraft: (String) -> Unit = {},
     onToggleDraftReminder: (PostDraftItem, String?) -> Unit = { _, _ -> },
+    onEditScheduledPost: (ScheduledPostItem) -> Unit = {},
     onReschedulePost: (postId: String, scheduledForIso: String, whenLabel: String) -> Unit = { _, _, _ -> },
     onPublishScheduledNow: (String) -> Unit = {},
     onDeleteScheduledPost: (String) -> Unit = {},
@@ -198,6 +201,7 @@ fun CreatorStudioScreen(
     var marketFilter by remember { mutableStateOf("all") }
     var marketQuery by remember { mutableStateOf("") }
     var selectedAssetId by remember { mutableStateOf<String?>(null) }
+    var rescheduleTarget by remember { mutableStateOf<ScheduledPostItem?>(null) }
     var completedLessons by remember { mutableStateOf(setOf<String>()) }
 
     BackHandler(enabled = view != "home" || selectedAssetId != null) {
@@ -790,40 +794,23 @@ fun CreatorStudioScreen(
                                 }
                             } else {
                                 items(scheduledPosts, key = { it.id }) { sp ->
-                                    val plus1hIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
-                                        timeZone = java.util.TimeZone.getTimeZone("UTC")
-                                    }.format(java.util.Date(System.currentTimeMillis() + 3_600_000L))
-                                    val plus24hIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
-                                        timeZone = java.util.TimeZone.getTimeZone("UTC")
-                                    }.format(java.util.Date(System.currentTimeMillis() + 24 * 3_600_000L))
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(p.bgSubtle)
-                                            .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
-                                            .padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                "${sp.kind.replaceFirstChar { it.uppercase() }} · ${sp.scheduledFor.take(16).replace('T', ' ')} UTC",
-                                                color = p.brand,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                        }
-                                        if (!sp.title.isNullOrBlank()) {
-                                            Text(sp.title, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Text(sp.body, color = p.inkPrimary, fontSize = 13.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Text("+1h", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onReschedulePost(sp.id, plus1hIso, "in 1 hour") })
-                                            Text("+24h", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onReschedulePost(sp.id, plus24hIso, "tomorrow") })
-                                            Text("Publish now", color = p.emerald, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onPublishScheduledNow(sp.id) })
-                                            Text("Delete", color = p.crimson, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onDeleteScheduledPost(sp.id) })
-                                        }
-                                    }
+                                    KruzScheduledPostCard(
+                                        item = sp,
+                                        authorName = currentUserName.ifBlank { "You" },
+                                        authorHandle = currentUserHandle.ifBlank { "you" },
+                                        authorAvatarUrl = currentUserAvatarUrl,
+                                        authorIsSquare = currentUserIsSquare,
+                                        authorVerified = currentTier != SubscriptionTier.FREE,
+                                        authorIsOrg = currentTier.isOrg,
+                                        authorIsGov = currentTier.isGov,
+                                        authorAffiliatedOrg = currentUserAffiliatedOrg,
+                                        authorAffiliatedOrgAvatarUrl = currentUserAffiliatedOrgAvatarUrl,
+                                        communities = communities,
+                                        onEdit = { onEditScheduledPost(sp) },
+                                        onReschedule = { rescheduleTarget = sp },
+                                        onPublishNow = { onPublishScheduledNow(sp.id) },
+                                        onDelete = { onDeleteScheduledPost(sp.id) },
+                                    )
                                 }
                             }
                         }
@@ -1773,6 +1760,84 @@ fun CreatorStudioScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     studioDetailItems(view)
+                }
+            }
+        }
+
+        val resch = rescheduleTarget
+        if (resch != null) {
+            val utcFmt = remember {
+                java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }
+            }
+            KruzDraggableSheet(
+                defaultHeightFraction = null,
+                allowExpand = false,
+                scrimMaxAlpha = 0.56f,
+                sheetBg = p.sheetBg,
+                topCornerRadius = 24.dp,
+                onDismiss = { rescheduleTarget = null },
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Reschedule post", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        "Pick a new publish time or edit full details in the composer.",
+                        color = p.inkMuted,
+                        fontSize = 13.sp,
+                    )
+                    val presets = remember {
+                        val calTom9 = java.util.Calendar.getInstance().apply {
+                            add(java.util.Calendar.DAY_OF_YEAR, 1)
+                            set(java.util.Calendar.HOUR_OF_DAY, 9)
+                            set(java.util.Calendar.MINUTE, 0)
+                            set(java.util.Calendar.SECOND, 0)
+                        }
+                        listOf(
+                            Triple("In 1 hour", utcFmt.format(java.util.Date(System.currentTimeMillis() + 3_600_000L)), "in 1 hour"),
+                            Triple("In 3 hours", utcFmt.format(java.util.Date(System.currentTimeMillis() + 3 * 3_600_000L)), "in 3 hours"),
+                            Triple("Tomorrow 9:00 AM", utcFmt.format(calTom9.time), "tomorrow at 9:00 AM"),
+                            Triple("In 24 hours", utcFmt.format(java.util.Date(System.currentTimeMillis() + 24 * 3_600_000L)), "tomorrow"),
+                            Triple("In 3 days", utcFmt.format(java.util.Date(System.currentTimeMillis() + 72 * 3_600_000L)), "in 3 days"),
+                        )
+                    }
+                    presets.forEach { (label, iso, toastWhen) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(p.bgSubtle)
+                                .border(1.dp, p.borderHairline, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onReschedulePost(resch.id, iso, toastWhen)
+                                    rescheduleTarget = null
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(label, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(KruzIcons.CalendarBlank, contentDescription = null, tint = p.brand, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(CircleShape)
+                            .background(p.btnSolidBg)
+                            .clickable {
+                                rescheduleTarget = null
+                                onEditScheduledPost(resch)
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Text("Edit post & custom time", color = p.btnSolidInk, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

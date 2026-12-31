@@ -49,12 +49,14 @@ fun KruzRtcBridge(
     showVideoSurface: Boolean,
     modifier: Modifier = Modifier,
     facingMode: String = "user",
+    layoutMode: String = "default",
     recordEnabled: Boolean = false,
     spaceId: String = "",
     stopAndUploadNonce: Int = 0,
     onConnectionChange: (connected: Boolean, peerCount: Int, statusText: String) -> Unit = { _, _, _ -> },
     onSpeakingPeersChange: (Set<String>) -> Unit = {},
     onRemoteVideoChange: (Boolean) -> Unit = {},
+    onLocalVideoChange: (Boolean) -> Unit = {},
     onRecordingStateChange: (isRecording: Boolean, byteCount: Int) -> Unit = { _, _ -> },
     onRecordingFinished: (audioUrl: String?, durationSec: Int) -> Unit = { _, _ -> },
 ) {
@@ -65,6 +67,7 @@ fun KruzRtcBridge(
     val latestOnConn by rememberUpdatedState(onConnectionChange)
     val latestOnSpeak by rememberUpdatedState(onSpeakingPeersChange)
     val latestOnRemoteVideo by rememberUpdatedState(onRemoteVideoChange)
+    val latestOnLocalVideo by rememberUpdatedState(onLocalVideoChange)
     val latestOnRecState by rememberUpdatedState(onRecordingStateChange)
     val latestOnRecDone by rememberUpdatedState(onRecordingFinished)
     val uploadExecutor = remember(roomKey) { Executors.newSingleThreadExecutor() }
@@ -129,6 +132,7 @@ fun KruzRtcBridge(
             .put("muted", muted)
             .put("camOn", camOn)
             .put("facingMode", facingMode)
+            .put("layoutMode", layoutMode)
             .put("showVideo", showVideoSurface)
             .toString()
         buildRtcHtml(cfg)
@@ -212,7 +216,10 @@ fun KruzRtcBridge(
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 )
-                setBackgroundColor(if (showVideoSurface) android.graphics.Color.parseColor("#0C0C0E") else android.graphics.Color.TRANSPARENT)
+                setBackgroundColor(
+                    if (showVideoSurface && layoutMode != "vibe-split") android.graphics.Color.parseColor("#0C0C0E")
+                    else android.graphics.Color.TRANSPARENT,
+                )
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.mediaPlaybackRequiresUserGesture = false
@@ -251,6 +258,13 @@ fun KruzRtcBridge(
                         fun onRemoteVideo(hasVideo: Boolean) {
                             mainHandler.post {
                                 latestOnRemoteVideo(hasVideo)
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun onLocalVideo(hasVideo: Boolean) {
+                            mainHandler.post {
+                                latestOnLocalVideo(hasVideo)
                             }
                         }
 
@@ -367,7 +381,10 @@ fun KruzRtcBridge(
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 )
             }
-            wv.setBackgroundColor(if (showVideoSurface) android.graphics.Color.parseColor("#0C0C0E") else android.graphics.Color.TRANSPARENT)
+            wv.setBackgroundColor(
+                if (showVideoSurface && layoutMode != "vibe-split") android.graphics.Color.parseColor("#0C0C0E")
+                else android.graphics.Color.TRANSPARENT,
+            )
         },
     )
 }
@@ -394,6 +411,23 @@ private fun buildRtcHtml(configJson: String): String = """
   }
   #stage.stage-1on1, #stage.stage-solo {
     display: block; padding: 0; gap: 0;
+  }
+  #stage.stage-vibe-split {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+    padding: 0;
+    background: transparent;
+  }
+  #stage.stage-vibe-split .tile {
+    border-radius: 0;
+    min-height: 0;
+    height: 100%;
+    background: transparent;
+  }
+  #stage.stage-vibe-split .tile .label,
+  #stage.stage-vibe-split .tile .avatar-fallback {
+    display: none;
   }
   .tile {
     position: relative; width: 100%; height: 100%; min-height: 160px;
@@ -440,8 +474,10 @@ private fun buildRtcHtml(configJson: String): String = """
     muted: !!CFG.muted,
     camOn: !!CFG.camOn,
     facingMode: (CFG.facingMode === 'environment' ? 'environment' : 'user'),
+    layoutMode: CFG.layoutMode || 'default',
     showVideo: !!CFG.showVideo,
     lastRemoteVideo: false,
+    lastLocalVideo: false,
     ws: null,
     retries: 0,
     retryTimer: null,
@@ -499,6 +535,20 @@ private fun buildRtcHtml(configJson: String): String = """
       state.lastRemoteVideo = hasVid;
       if (window.KruzAndroidRtc && window.KruzAndroidRtc.onRemoteVideo) {
         window.KruzAndroidRtc.onRemoteVideo(hasVid);
+      }
+    }
+  }
+
+  function computeLocalHasVideo() {
+    return !!(state.localStream && state.camOn && state.localStream.getVideoTracks && state.localStream.getVideoTracks().some(function (t) { return t.enabled && t.readyState === 'live'; }));
+  }
+
+  function notifyLocalVideo() {
+    var hasVid = computeLocalHasVideo();
+    if (hasVid !== state.lastLocalVideo) {
+      state.lastLocalVideo = hasVid;
+      if (window.KruzAndroidRtc && window.KruzAndroidRtc.onLocalVideo) {
+        window.KruzAndroidRtc.onLocalVideo(hasVid);
       }
     }
   }
@@ -561,12 +611,45 @@ private fun buildRtcHtml(configJson: String): String = """
 
   function renderStage() {
     notifyRemoteVideo();
+    notifyLocalVideo();
     if (!state.showVideo) {
       stage.style.display = 'none';
       return;
     }
     stage.innerHTML = '';
     var peerIds = Object.keys(state.peers);
+    if (state.layoutMode === 'vibe-split') {
+      stage.className = 'stage-vibe-split';
+      stage.style.display = 'grid';
+      // Left slot: matched peer video (or transparent so native avatar card shows through)
+      if (peerIds.length >= 1) {
+        var leftSlot = document.createElement('div');
+        leftSlot.className = 'tile';
+        var lp = state.peers[peerIds[0]] || {};
+        var lStream = state.remoteStreams[peerIds[0]];
+        var lHasVid = lStream && lStream.getVideoTracks && lStream.getVideoTracks().some(function (t) { return t.enabled && t.readyState === 'live'; }) && lp.camOn !== false;
+        if (lHasVid) {
+          var rv = createVideoEl(lStream);
+          leftSlot.appendChild(rv);
+          rv.play().catch(function () {});
+        }
+        stage.appendChild(leftSlot);
+      } else {
+        var emptyLeft = document.createElement('div');
+        emptyLeft.className = 'tile';
+        stage.appendChild(emptyLeft);
+      }
+      // Right slot: local self video (or transparent so native avatar card shows through)
+      var rightSlot = document.createElement('div');
+      rightSlot.className = 'tile local' + (state.facingMode === 'user' ? ' mirror' : '');
+      if (computeLocalHasVideo()) {
+        var lv2 = createVideoEl(state.localStream);
+        rightSlot.appendChild(lv2);
+        lv2.play().catch(function () {});
+      }
+      stage.appendChild(rightSlot);
+      return;
+    }
     if (CFG.mode === 'call' && peerIds.length === 0) {
       stage.className = 'stage-solo';
       stage.style.display = 'block';
