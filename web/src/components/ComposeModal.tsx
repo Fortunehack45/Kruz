@@ -465,7 +465,7 @@ export function ComposeModal({
       onClose();
     } else {
       onCreateReel(
-        reelCaption.trim() || 'Fresh clip',
+        reelCaption.trim(),
         SOUNDS[soundIdx],
         reelVideoUrl,
         durationMode === 'Live',
@@ -799,13 +799,43 @@ export function ComposeModal({
                     {scheduled ? `Scheduled: ${scheduled}` : 'Draft reminder set'}
                   </button>
                 )}
-                <input
-                  className="input-field"
-                  style={{ background: 'rgba(18,18,22,0.9)', color: '#FFFFFF', borderRadius: 12 }}
-                  placeholder="Write a caption for your reel..."
-                  value={reelCaption}
-                  onChange={(e) => setReelCaption(e.target.value)}
-                />
+                {(() => {
+                  const reelMentionQ = activeMentionQuery(reelCaption);
+                  if (reelMentionQ === null) return null;
+                  return (
+                    <div style={{ borderRadius: 12, overflow: 'hidden', background: 'rgba(18,18,22,0.96)', border: '1px solid rgba(255,255,255,0.16)' }}>
+                      <MentionSuggestions
+                        query={reelMentionQ}
+                        onSelect={(handle) => setReelCaption((prev) => insertMentionHandle(prev, handle))}
+                      />
+                    </div>
+                  );
+                })()}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input
+                    className="input-field"
+                    style={{ flex: 1, minWidth: 0, background: 'rgba(18,18,22,0.9)', color: '#FFFFFF', borderRadius: 12 }}
+                    placeholder="Write a caption for your reel (optional)..."
+                    value={reelCaption}
+                    onChange={(e) => setReelCaption(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    aria-label="Mention someone"
+                    onClick={() => setReelCaption((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@`)}
+                    style={{ width: 38, height: 38, borderRadius: 10, border: '1px solid rgba(255,255,255,0.22)', background: 'rgba(18,18,22,0.9)', color: '#FFFFFF', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                  >
+                    <At size={17} weight="bold" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Add hashtag"
+                    onClick={() => setReelCaption((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}#${campus} `)}
+                    style={{ width: 38, height: 38, borderRadius: 10, border: '1px solid rgba(255,255,255,0.22)', background: 'rgba(18,18,22,0.9)', color: '#FFFFFF', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                  >
+                    <Hash size={17} weight="bold" />
+                  </button>
+                </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
                     className="btn-outline"

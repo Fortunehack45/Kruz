@@ -1,7 +1,6 @@
 import { useId } from 'react';
 import {
   BookmarkSimple,
-  ChartBar,
   ChatCircle,
   ChatCircleDots,
   Export,
@@ -91,8 +90,22 @@ export function ShareUpGlyph({ size = 17, color }: GlyphProps) {
   return <Export size={size} weight="regular" color={color} aria-hidden="true" />;
 }
 
+/** Crisp minimal X-style 3-bar analytics/views glyph (no heavy boxed baseline). */
 export function ViewsGlyph({ size = 17, color }: GlyphProps) {
-  return <ChartBar size={size} weight="regular" color={color} aria-hidden="true" />;
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      style={{ display: 'block', flexShrink: 0, color }}
+    >
+      <path d="M6.5 19V11" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+      <path d="M12 19V5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+      <path d="M17.5 19V14" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+    </svg>
+  );
 }
 
 export function ShareFatFillGlyph({ size = 25, color = '#FFFFFF' }: GlyphProps) {

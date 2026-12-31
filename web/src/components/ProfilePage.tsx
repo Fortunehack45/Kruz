@@ -54,6 +54,7 @@ import {
   formatProfileDayMonthYear,
   getProfileRelationship,
   listProfileConnections,
+  listProfileOrgAffiliates,
   listProfileReplies,
   listProfileRepostedComments,
   recordProfileVisit,
@@ -96,6 +97,9 @@ interface ProfilePageProps {
   pinnedPostId?: string | null;
   onTogglePinPost?: (postId: string) => void;
   onDeletePost?: (postId: string) => void;
+  onEditPost?: (post: PulsePost) => void;
+  onEditSquad?: (post: SquadPost) => void;
+  onOpenEditHistory?: (kind: 'post' | 'comment', id: string, title?: string) => void;
   onOpenPost?: (postId: string) => void;
   onOpenPostAnalytics?: (postId: string) => void;
   onOpenQuotedPost?: (quoted: NonNullable<PulsePost['quotedPost']>) => void;
@@ -155,6 +159,9 @@ export function ProfilePage({
   pinnedPostId = null,
   onTogglePinPost,
   onDeletePost,
+  onEditPost,
+  onEditSquad,
+  onOpenEditHistory,
   onOpenPost,
   onOpenPostAnalytics,
   onOpenQuotedPost,
@@ -218,6 +225,7 @@ export function ProfilePage({
     initialProfile.handle ? getCachedAchievementsSummary(initialProfile.handle) : null,
   );
   const [profileRepostedComments, setProfileRepostedComments] = useState<RepostedCommentItem[]>([]);
+  const [liveOrgAffiliates, setLiveOrgAffiliates] = useState<UserProfile[]>([]);
   const [remoteReplies, setRemoteReplies] = useState<ProfileReplyThread[] | null>(null);
   const [repliesLoading, setRepliesLoading] = useState(false);
   const [revealedRestricted, setRevealedRestricted] = useState(false);
@@ -424,6 +432,24 @@ export function ProfilePage({
   const avatarScale = 1 - 0.42 * collapseProgress;
   const avatarAlpha = Math.max(0, 1 - Math.max(0, collapseProgress - 0.72) / 0.28);
   const isOrg = Boolean(profile.subscriptionTier?.startsWith('org_'));
+  useEffect(() => {
+    const cleanHandle = (profile.handle || initialProfile.handle || '').trim().replace(/^@+/, '');
+    if (!isOrg || !cleanHandle) {
+      setLiveOrgAffiliates([]);
+      return;
+    }
+    let active = true;
+    void listProfileOrgAffiliates(cleanHandle)
+      .then((rows) => {
+        if (active) setLiveOrgAffiliates(rows);
+      })
+      .catch(() => {
+        if (active) setLiveOrgAffiliates([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOrg, profile.handle, initialProfile.handle]);
   const isGov = Boolean(profile.subscriptionTier === 'gov_school' || profile.isGov);
   const sealVariant: 'premium' | 'org' | 'gov' = isOrg ? 'org' : isGov ? 'gov' : 'premium';
 
@@ -1619,12 +1645,15 @@ export function ProfilePage({
         const orgAffiliates = isOrg
           ? Array.from(
               new Map(
-                posts
-                  .filter((p) => {
-                    const aff = (p.author.affiliatedOrg || '').trim().toLowerCase();
-                    return aff && (aff === profile.name.toLowerCase() || aff === profile.handle.toLowerCase());
-                  })
-                  .map((p) => [p.author.handle, p.author]),
+                [
+                  ...liveOrgAffiliates,
+                  ...posts
+                    .filter((p) => {
+                      const aff = (p.author.affiliatedOrg || '').trim().toLowerCase();
+                      return aff && (aff === profile.name.toLowerCase() || aff === profile.handle.toLowerCase());
+                    })
+                    .map((p) => p.author),
+                ].map((u) => [u.handle.toLowerCase(), u]),
               ).values(),
             )
           : [];
@@ -1706,6 +1735,8 @@ export function ProfilePage({
                   onPlaySpaceReplay={onPlaySpaceReplay}
                   onTogglePinPost={isSelf ? onTogglePinPost : undefined}
                   onDeletePost={isSelf ? onDeletePost : undefined}
+                  onEditPost={isSelf ? onEditPost : undefined}
+                  onOpenEditHistory={onOpenEditHistory ? (p) => onOpenEditHistory('post', p.id, 'Post edit history') : undefined}
                   onOpenMedia={onOpenMedia}
                   onToast={onToast}
                 />
@@ -1735,6 +1766,8 @@ export function ProfilePage({
                 onToggleJoin={onToggleJoinSquad}
                 onToggleBookmark={onToggleBookmarkSquad}
                 onDeletePost={isSelf ? onDeleteSquad : undefined}
+                onEditPost={isSelf ? onEditSquad : undefined}
+                onOpenEditHistory={onOpenEditHistory ? (s) => onOpenEditHistory('post', s.id, 'Squad post edit history') : undefined}
                 onOpenRepostMenu={onOpenSquadRepostMenu}
                 onOpenPostMarket={onOpenSquadMarket}
                 onOpenShareSheet={onOpenSquadShareSheet}
@@ -1853,6 +1886,8 @@ export function ProfilePage({
                 onPlaySpaceReplay={onPlaySpaceReplay}
                 onTogglePinPost={isSelf ? onTogglePinPost : undefined}
                 onDeletePost={isSelf ? onDeletePost : undefined}
+                onEditPost={isSelf ? onEditPost : undefined}
+                onOpenEditHistory={onOpenEditHistory ? (p) => onOpenEditHistory('post', p.id, 'Post edit history') : undefined}
                 onOpenMedia={onOpenMedia}
                 onToast={onToast}
               />
@@ -1892,6 +1927,8 @@ export function ProfilePage({
                     onPlaySpaceReplay={onPlaySpaceReplay}
                     onTogglePinPost={onTogglePinPost}
                     onDeletePost={onDeletePost}
+                    onEditPost={onEditPost}
+                    onOpenEditHistory={onOpenEditHistory ? (p) => onOpenEditHistory('post', p.id, 'Post edit history') : undefined}
                     onOpenMedia={onOpenMedia}
                     onToast={onToast}
                   />
@@ -2072,30 +2109,115 @@ export function ProfilePage({
                   </div>
                 </div>
 
-                {/* Optional intermediate parent comment */}
-                {item.parent_comment && item.parent_comment.body && (
+                {/* X-style dotted thread gap indicator when replies sit between parent post and parent comment */}
+                {(item.hidden_replies_count ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={openReply}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 11,
+                      padding: '2px 0 8px',
+                      background: 'transparent',
+                      border: 'none',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 38,
+                        flexShrink: 0,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                      }}
+                      aria-hidden="true"
+                    >
+                      <span style={{ width: 3.5, height: 3.5, borderRadius: '50%', background: 'var(--border-strong)' }} />
+                      <span style={{ width: 3.5, height: 3.5, borderRadius: '50%', background: 'var(--border-strong)' }} />
+                      <span style={{ width: 3.5, height: 3.5, borderRadius: '50%', background: 'var(--border-strong)' }} />
+                    </div>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                      {Array.isArray(item.hidden_reply_authors) && item.hidden_reply_authors.length > 0 && (
+                        <div style={{ display: 'inline-flex', alignItems: 'center' }}>
+                          {item.hidden_reply_authors.slice(0, 3).map((ha, hi) => (
+                            <span
+                              key={ha.id || ha.handle || hi}
+                              style={{
+                                marginLeft: hi === 0 ? 0 : -6,
+                                borderRadius: isTierOrg(ha.account_tier) ? 5 : '50%',
+                                border: '1.5px solid var(--bg-canvas)',
+                                display: 'inline-flex',
+                              }}
+                            >
+                              <Avatar
+                                initials={(ha.display_name || ha.handle || 'U').slice(0, 2).toUpperCase()}
+                                color="#3B3B44"
+                                src={ha.avatar_url || undefined}
+                                shape={isTierOrg(ha.account_tier) ? 'square' : 'circle'}
+                                size={18}
+                              />
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--brand)' }}>
+                        {item.hidden_replies_count === 1
+                          ? '1 more reply'
+                          : `${item.hidden_replies_count} more replies`}
+                      </span>
+                      <CaretRight size={12} weight="bold" color="var(--brand)" />
+                    </div>
+                  </button>
+                )}
+
+                {/* Optional intermediate parent comment (including deleted placeholder) */}
+                {item.parent_comment && (item.parent_comment.deleted || item.parent_comment.body) && (
                   <div style={{ display: 'flex', gap: 11 }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 38, flexShrink: 0 }}>
-                      <Avatar
-                        initials={(item.parent_comment.author?.display_name || item.parent_comment.author?.handle || 'U').slice(0, 2).toUpperCase()}
-                        color="#3B3B44"
-                        src={item.parent_comment.author?.avatar_url || undefined}
-                        shape={isTierOrg(item.parent_comment.author?.account_tier) ? 'square' : 'circle'}
-                        size={30}
-                      />
+                      {item.parent_comment.deleted ? (
+                        <div style={{ width: 30, height: 30, borderRadius: '50%', background: 'var(--bg-card)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-muted)', fontSize: 12 }}>
+                          —
+                        </div>
+                      ) : (
+                        <Avatar
+                          initials={(item.parent_comment.author?.display_name || item.parent_comment.author?.handle || 'U').slice(0, 2).toUpperCase()}
+                          color="#3B3B44"
+                          src={item.parent_comment.author?.avatar_url || undefined}
+                          shape={isTierOrg(item.parent_comment.author?.account_tier) ? 'square' : 'circle'}
+                          size={30}
+                        />
+                      )}
                       <div style={{ width: 2, flex: 1, minHeight: 14, background: 'var(--border-strong)', margin: '4px 0', borderRadius: 2 }} />
                     </div>
                     <div style={{ flex: 1, minWidth: 0, paddingBottom: 10 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
-                        <strong style={{ color: 'var(--ink-primary)' }}>
-                          {item.parent_comment.author?.display_name || item.parent_comment.author?.handle || 'User'}
-                        </strong>
-                        {isTierVerified(item.parent_comment.author?.account_tier) && <VerifiedSeal size={12} />}
-                        <span style={{ color: 'var(--ink-muted)', fontSize: 12 }}>@{item.parent_comment.author?.handle || 'user'}</span>
-                      </div>
-                      <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)', marginTop: 2, lineHeight: 1.38 }}>
-                        {item.parent_comment.body}
-                      </div>
+                      {item.parent_comment.deleted ? (
+                        <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', fontStyle: 'italic' }}>
+                          This reply was deleted.
+                        </div>
+                      ) : (
+                        <>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
+                            <strong style={{ color: 'var(--ink-primary)' }}>
+                              {item.parent_comment.author?.display_name || item.parent_comment.author?.handle || 'User'}
+                            </strong>
+                            {isTierVerified(item.parent_comment.author?.account_tier) && <VerifiedSeal size={12} />}
+                            <span style={{ color: 'var(--ink-muted)', fontSize: 12 }}>@{item.parent_comment.author?.handle || 'user'}</span>
+                          </div>
+                          {item.parent_comment_reply_to_handle && (
+                            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 1 }}>
+                              Replying to <span style={{ color: 'var(--brand)', fontWeight: 600 }}>@{item.parent_comment_reply_to_handle}</span>
+                            </div>
+                          )}
+                          <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)', marginTop: 2, lineHeight: 1.38 }}>
+                            {item.parent_comment.body}
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
                 )}

@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
@@ -30,6 +31,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,22 +39,32 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.core.KruzRustEngine
 import com.kruz.app.data.KruzSupabaseClient
+import com.kruz.app.model.CommunityItem
 import com.kruz.app.model.InspirationTrendItem
 import com.kruz.app.model.MonetizationStatusModel
 import com.kruz.app.model.PostDraftItem
 import com.kruz.app.model.PostMarketAssetItem
+import com.kruz.app.model.PostMediaItem
 import com.kruz.app.model.PulsePostItem
+import com.kruz.app.model.ReelCardItem
 import com.kruz.app.model.ScheduledPostItem
+import com.kruz.app.model.SquadThreadItem
 import com.kruz.app.model.SubscriptionTier
+import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAreaLineChart
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.KruzMediaImage
 import com.kruz.app.ui.components.KruzPosture
+import com.kruz.app.ui.components.KruzPulsePostCard
+import com.kruz.app.ui.components.KruzRichText
+import com.kruz.app.ui.components.KruzSquadPostCard
 import com.kruz.app.ui.components.KruzTwoPaneLayout
 import com.kruz.app.ui.components.KzCoinMark
 import com.kruz.app.ui.components.LocalKruzLayoutInfo
 import com.kruz.app.ui.components.PostMarketSheet
 import com.kruz.app.ui.components.VerifiedBadge
+import com.kruz.app.ui.components.fmtCardCount
 import com.kruz.app.ui.theme.LocalKruzPalette
 import kotlinx.coroutines.launch
 
@@ -134,7 +146,17 @@ private fun KruzBarChart(points: List<Float>, modifier: Modifier = Modifier) {
 fun CreatorStudioScreen(
     initialView: String = "home",
     currentTier: SubscriptionTier,
+    currentUserName: String = "",
+    currentUserHandle: String = "",
+    currentUserCampus: String = "ALL",
+    currentUserAvatarUrl: String? = null,
+    currentUserIsSquare: Boolean = false,
+    currentUserAffiliatedOrg: String? = null,
+    currentUserAffiliatedOrgAvatarUrl: String? = null,
     posts: List<PulsePostItem> = emptyList(),
+    squads: List<SquadThreadItem> = emptyList(),
+    communities: List<CommunityItem> = emptyList(),
+    reels: List<ReelCardItem> = emptyList(),
     followersCount: Int = 0,
     marketAssets: List<PostMarketAssetItem>,
     inspiration: List<InspirationTrendItem>,
@@ -206,10 +228,25 @@ fun CreatorStudioScreen(
                     if (tpArr != null) {
                         for (i in 0 until tpArr.length()) {
                             tpArr.optJSONObject(i)?.let { o ->
+                                val mediaArr = o.optJSONArray("media_json")
+                                val parsedMedia = buildList {
+                                    if (mediaArr != null) {
+                                        for (j in 0 until mediaArr.length()) {
+                                            val mo = mediaArr.optJSONObject(j) ?: continue
+                                            val mUrl = mo.optString("url").takeIf { it.isNotBlank() && it != "null" }
+                                                ?: mo.optString("thumbnail_url").takeIf { it.isNotBlank() && it != "null" }
+                                                ?: continue
+                                            val isVid = mo.optString("type").equals("video", ignoreCase = true) ||
+                                                Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(mUrl)
+                                            add(PostMediaItem(resId = null, url = mUrl, isVideo = isVid))
+                                        }
+                                    }
+                                }
+                                val fallbackMedia = o.optString("media_url").takeIf { it.isNotBlank() && it != "null" }
                                 add(
                                     com.kruz.app.model.TopPostAnalyticsItem(
                                         id = o.optString("id"),
-                                        kind = o.optString("kind", "pulse"),
+                                        kind = o.optString("kind", "pulse").lowercase(),
                                         title = o.optString("title").takeIf { it.isNotBlank() && it != "null" },
                                         body = o.optString("body", ""),
                                         views = o.optInt("views", o.optInt("impressions", 0)),
@@ -219,8 +256,21 @@ fun CreatorStudioScreen(
                                         bookmarks = o.optInt("bookmarks", 0),
                                         engagements = o.optInt("engagements", 0),
                                         engagementRate = o.optDouble("engagement_rate", 0.0),
-                                        mediaUrl = o.optString("media_url").takeIf { it.isNotBlank() && it != "null" },
+                                        mediaUrl = fallbackMedia,
                                         createdAt = o.optString("created_at", ""),
+                                        communitySlug = o.optString("community_slug").takeIf { it.isNotBlank() && it != "null" },
+                                        communityIconUrl = o.optString("community_icon_url").takeIf { it.isNotBlank() && it != "null" },
+                                        flair = o.optString("flair").takeIf { it.isNotBlank() && it != "null" },
+                                        flairColor = o.optString("flair_color").takeIf { it.isNotBlank() && it != "null" },
+                                        flairTextColor = o.optString("flair_text_color").takeIf { it.isNotBlank() && it != "null" },
+                                        soundTitle = o.optString("sound_title").takeIf { it.isNotBlank() && it != "null" },
+                                        campus = o.optString("campus").takeIf { it.isNotBlank() && it != "null" },
+                                        anonymousMask = o.optBoolean("anonymous_mask", false),
+                                        upvotes = o.optInt("upvotes_count", 0),
+                                        downvotes = o.optInt("downvotes_count", 0),
+                                        mediaItems = if (parsedMedia.isNotEmpty()) parsedMedia else fallbackMedia?.let { listOf(PostMediaItem(null, it, false)) } ?: emptyList(),
+                                        editedAt = o.optString("edited_at").takeIf { it.isNotBlank() && it != "null" },
+                                        editCount = o.optInt("edit_count", 0),
                                     ),
                                 )
                             }
@@ -928,43 +978,154 @@ fun CreatorStudioScreen(
                             }
                         } else {
                             items(remoteTopPosts, key = { "top-${it.id}" }) { tp ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(p.bgSubtle)
-                                        .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
-                                        .clickable(enabled = onOpenPostAnalytics != null) { onOpenPostAnalytics?.invoke(tp.id) }
-                                        .padding(14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(
-                                            tp.title?.takeIf { it.isNotBlank() } ?: tp.body.ifBlank { "(Media ${tp.kind})" },
-                                            color = p.inkPrimary,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            lineHeight = 19.sp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            "${tp.kind.replaceFirstChar { it.uppercase() }} · ${String.format("%,d", tp.views)} views · ${tp.engagements} eng (${String.format("%.1f%%", tp.engagementRate)})",
-                                            color = p.inkMuted,
-                                            fontSize = 11.5.sp,
-                                        )
+                                val selfName = currentUserName.ifBlank { currentUserHandle.ifBlank { "You" } }
+                                val selfInit = selfName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" }
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    when (tp.kind.lowercase()) {
+                                        "squad" -> {
+                                            val found = squads.firstOrNull { it.id == tp.id }
+                                            val sq = found?.copy(views = maxOf(found.views, tp.views)) ?: SquadThreadItem(
+                                                id = tp.id,
+                                                community = tp.communitySlug ?: "k/general",
+                                                communityMono = (tp.communitySlug ?: "k/kg").removePrefix("k/").take(2).uppercase().ifBlank { "KG" },
+                                                communityBg = 0xFF2C2C32,
+                                                communityAvatarUrl = tp.communityIconUrl,
+                                                author = if (tp.anonymousMask) "Anonymous" else currentUserHandle,
+                                                authorAvatarUrl = if (tp.anonymousMask) null else currentUserAvatarUrl,
+                                                authorIsSquare = !tp.anonymousMask && currentUserIsSquare,
+                                                authorVerified = !tp.anonymousMask && currentTier != SubscriptionTier.FREE,
+                                                authorIsGov = !tp.anonymousMask && currentTier.isGov,
+                                                campus = tp.campus ?: currentUserCampus,
+                                                timeAgo = tp.createdAt.take(10),
+                                                flair = tp.flair ?: if (tp.anonymousMask) "Anonymous" else "",
+                                                flairColor = tp.flairColor,
+                                                flairTextColor = tp.flairTextColor,
+                                                anonymousMask = tp.anonymousMask,
+                                                affiliatedOrg = if (tp.anonymousMask) null else currentUserAffiliatedOrg,
+                                                affiliatedOrgAvatarUrl = if (tp.anonymousMask) null else currentUserAffiliatedOrgAvatarUrl,
+                                                title = tp.title.orEmpty(),
+                                                body = tp.body,
+                                                mediaItems = tp.mediaItems,
+                                                score = tp.upvotes,
+                                                downvotes = tp.downvotes,
+                                                reposts = tp.reposts,
+                                                commentCount = tp.replies,
+                                                views = tp.views,
+                                                editedAt = tp.editedAt,
+                                                editCount = tp.editCount,
+                                            )
+                                            KruzSquadPostCard(
+                                                item = sq,
+                                                communities = communities,
+                                                currentUserHandle = currentUserHandle,
+                                                showJoinButton = false,
+                                                horizontalPadding = 0.dp,
+                                                onOpenPost = { onOpenPostAnalytics?.invoke(tp.id) },
+                                                onOpenPostAnalytics = onOpenPostAnalytics,
+                                            )
+                                        }
+                                        "reel" -> {
+                                            val found = reels.firstOrNull { it.id == tp.id }
+                                            val rl = found?.copy(views = maxOf(found.views, tp.views)) ?: ReelCardItem(
+                                                id = tp.id,
+                                                creatorName = selfName,
+                                                creatorHandle = currentUserHandle,
+                                                creatorInitials = selfInit,
+                                                creatorColor = 0xFF2E323B,
+                                                creatorAvatarUrl = currentUserAvatarUrl,
+                                                creatorVerified = currentTier != SubscriptionTier.FREE,
+                                                creatorIsOrg = currentTier.isOrg,
+                                                creatorIsGov = currentTier.isGov,
+                                                creatorIsSquare = currentUserIsSquare,
+                                                affiliatedOrg = currentUserAffiliatedOrg,
+                                                affiliatedOrgAvatarUrl = currentUserAffiliatedOrgAvatarUrl,
+                                                campus = tp.campus ?: currentUserCampus,
+                                                badge = "REEL",
+                                                caption = tp.body,
+                                                soundTitle = tp.soundTitle ?: "Original audio",
+                                                backdropHex = 0xFF141418,
+                                                posterUrl = tp.mediaUrl ?: tp.mediaItems.firstOrNull()?.url,
+                                                thumbnailUrl = tp.mediaUrl,
+                                                isLivePk = false,
+                                                likes = tp.likes,
+                                                shares = tp.reposts,
+                                                commentCount = tp.replies,
+                                                timeAgo = tp.createdAt.take(10),
+                                                views = tp.views,
+                                                editedAt = tp.editedAt,
+                                                editCount = tp.editCount,
+                                            )
+                                            KruzAnalyticsReelCard(
+                                                reel = rl,
+                                                viewsOverride = tp.views,
+                                                onClick = { onOpenPostAnalytics?.invoke(tp.id) },
+                                            )
+                                        }
+                                        else -> {
+                                            val found = posts.firstOrNull { it.id == tp.id }
+                                            val pulse = found?.copy(views = maxOf(found.views, tp.views)) ?: PulsePostItem(
+                                                id = tp.id,
+                                                authorName = selfName,
+                                                handle = currentUserHandle,
+                                                campus = tp.campus ?: currentUserCampus,
+                                                initials = selfInit,
+                                                accentHex = 0xFF2E323B,
+                                                avatarUrl = currentUserAvatarUrl,
+                                                isSquareAvatar = currentUserIsSquare,
+                                                verified = currentTier != SubscriptionTier.FREE,
+                                                isGov = currentTier.isGov,
+                                                affiliatedOrg = currentUserAffiliatedOrg,
+                                                affiliatedOrgAvatarUrl = currentUserAffiliatedOrgAvatarUrl,
+                                                timeAgo = tp.createdAt.take(10),
+                                                timestampFull = tp.createdAt,
+                                                body = tp.body,
+                                                mediaItems = tp.mediaItems,
+                                                views = tp.views,
+                                                likes = tp.likes,
+                                                reposts = tp.reposts,
+                                                bookmarks = tp.bookmarks,
+                                                editedAt = tp.editedAt,
+                                                editCount = tp.editCount,
+                                            )
+                                            KruzPulsePostCard(
+                                                post = pulse,
+                                                currentUserHandle = currentUserHandle,
+                                                horizontalPadding = 0.dp,
+                                                viewCountOverride = tp.views,
+                                                onOpenPost = { onOpenPostAnalytics?.invoke(tp.id) },
+                                                onOpenPostAnalytics = onOpenPostAnalytics,
+                                            )
+                                        }
                                     }
                                     Row(
                                         modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(p.bgCard)
-                                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(p.bgSubtle)
+                                            .border(1.dp, p.borderHairline, RoundedCornerShape(12.dp))
+                                            .clickable(enabled = onOpenPostAnalytics != null) { onOpenPostAnalytics?.invoke(tp.id) }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Icon(KruzIcons.ChartBar, contentDescription = null, tint = p.brand, modifier = Modifier.size(13.dp))
-                                        Text("Stats", color = p.inkPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "${fmtCardCount(tp.views)} views · ${fmtCardCount(tp.engagements)} eng (${String.format("%.1f%%", tp.engagementRate)})",
+                                            color = p.inkMuted,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(p.brand.copy(alpha = 0.12f))
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(KruzIcons.ViewsBars, contentDescription = null, tint = p.brand, modifier = Modifier.size(12.5.dp))
+                                            Text("View stats", color = p.brand, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
                             }
@@ -1619,6 +1780,144 @@ private fun StudioCompactRow(
                 )
             }
             Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(13.dp))
+        }
+    }
+}
+
+/** Dark vertical Reels stage card rendered in Account Analytics matching ReelsScreen. */
+@Composable
+private fun KruzAnalyticsReelCard(
+    reel: ReelCardItem,
+    viewsOverride: Int? = null,
+    onClick: () -> Unit,
+) {
+    val views = viewsOverride ?: reel.views
+    val cover = reel.thumbnailUrl?.takeIf { it.isNotBlank() } ?: reel.posterUrl?.takeIf { it.isNotBlank() }
+    val commentTotal = maxOf(reel.commentCount, reel.comments.size)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(290.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xFF141418))
+            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick),
+    ) {
+        if (!cover.isNullOrBlank()) {
+            KruzMediaImage(
+                resId = reel.posterRes,
+                url = cover,
+                contentDescription = reel.caption.ifBlank { "Reel" },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0x47000000), Color(0x12000000), Color(0xD9000000)),
+                    ),
+                ),
+        )
+        Text(
+            reel.badge.ifBlank { "REEL" },
+            color = Color.White,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(12.dp)
+                .clip(CircleShape)
+                .background(Color(0xB30C0C0E))
+                .padding(horizontal = 9.dp, vertical = 3.dp),
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 14.dp, end = 66.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                KruzAvatar(
+                    initials = reel.creatorInitials.ifBlank { "K" },
+                    colorHex = reel.creatorColor,
+                    drawableRes = reel.creatorAvatarRes,
+                    avatarUrl = reel.creatorAvatarUrl,
+                    size = 32.dp,
+                    isSquare = reel.creatorIsSquare && reel.creatorIsOrg,
+                )
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            reel.creatorName.ifBlank { "@${reel.creatorHandle}" },
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (reel.creatorVerified || reel.creatorIsOrg || reel.creatorIsGov) {
+                            VerifiedBadge(size = 12.5.dp, isOrg = reel.creatorIsOrg, isGov = reel.creatorIsGov)
+                        }
+                        if (!reel.affiliatedOrg.isNullOrBlank()) {
+                            KruzAffiliateBadge(orgName = reel.affiliatedOrg, avatarUrl = reel.affiliatedOrgAvatarUrl, size = 12.5.dp)
+                        }
+                    }
+                    Text(
+                        "@${reel.creatorHandle}${if (reel.campus.isNotBlank()) " · ${reel.campus}" else ""}",
+                        color = Color(0xCCFFFFFF),
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (reel.caption.isNotBlank()) {
+                KruzRichText(
+                    text = reel.caption,
+                    color = Color(0xF5FFFFFF),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0x990C0C0E))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(KruzIcons.MusicNotesFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                Text(reel.soundTitle.ifBlank { "Original audio" }, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 12.dp, bottom = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(KruzIcons.HeartFill, contentDescription = "Likes", tint = if (reel.liked) Color(0xFFFF5A36) else Color.White, modifier = Modifier.size(21.dp))
+                Text(fmtCardCount(reel.likes), color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, style = TextStyle(fontFeatureSettings = "tnum"))
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(KruzIcons.ChatCircleDotsFill, contentDescription = "Comments", tint = Color.White, modifier = Modifier.size(20.dp))
+                Text(fmtCardCount(commentTotal), color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, style = TextStyle(fontFeatureSettings = "tnum"))
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(KruzIcons.ShareFatFill, contentDescription = "Shares", tint = Color.White, modifier = Modifier.size(19.dp))
+                Text(fmtCardCount(reel.shares), color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, style = TextStyle(fontFeatureSettings = "tnum"))
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(KruzIcons.ViewsBars, contentDescription = "Views", tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(16.dp))
+                Text(fmtCardCount(views), color = Color.White.copy(alpha = 0.92f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, style = TextStyle(fontFeatureSettings = "tnum"))
+            }
         }
     }
 }

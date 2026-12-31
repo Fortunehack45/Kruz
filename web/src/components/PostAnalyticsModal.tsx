@@ -3,16 +3,17 @@ import {
   ArrowLeft,
   ArrowUp,
   BookmarkSimple,
-  ChartBar,
   ChatCircle,
   Heart,
+  MusicNotes,
   Repeat,
   X,
 } from '@phosphor-icons/react';
 import { fetchPostAnalytics } from '../services/kruzApi';
+import { fmtCompactCount } from '../utils/formatCount';
 import type { PostAnalyticsData } from '../types';
 import { Avatar } from './Avatar';
-import { VerifiedSeal } from './Icons';
+import { AffiliateBadge, VerifiedSeal, ViewsGlyph } from './Icons';
 
 interface PostAnalyticsModalProps {
   postId: string;
@@ -21,7 +22,8 @@ interface PostAnalyticsModalProps {
 }
 
 function fmtNum(n: number): string {
-  return Math.max(0, Math.round(n)).toLocaleString('en-US');
+  const safe = Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
+  return safe >= 10_000 ? fmtCompactCount(safe) : safe.toLocaleString('en-US');
 }
 
 function fmtDateShort(iso: string): string {
@@ -94,7 +96,7 @@ export function PostAnalyticsModal({ postId, onClose, onOpenPost }: PostAnalytic
         {label}
         <InfoBadge title={label} body={tip} />
       </span>
-      <strong style={{ fontSize: 24, fontWeight: 800, color: 'var(--ink-primary)', letterSpacing: '-0.02em' }}>
+      <strong style={{ fontSize: 22, fontWeight: 800, color: 'var(--ink-primary)', letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>
         {value}
       </strong>
     </div>
@@ -184,7 +186,7 @@ export function PostAnalyticsModal({ postId, onClose, onOpenPost }: PostAnalytic
 
           {!loading && (error || !data) && (
             <div style={{ padding: 36, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-              <ChartBar size={34} color="var(--ink-muted)" />
+              <ViewsGlyph size={34} color="var(--ink-muted)" />
               <div style={{ color: 'var(--ink-secondary)', fontSize: 14 }}>
                 {error || 'Post analytics are only available for your own posts.'}
               </div>
@@ -193,75 +195,192 @@ export function PostAnalyticsModal({ postId, onClose, onOpenPost }: PostAnalytic
 
           {!loading && data && (
             <>
-              <div style={{ fontSize: 19, fontWeight: 800, color: 'var(--ink-primary)', letterSpacing: '-0.02em' }}>
-                Post Analytics
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenPost?.(data.post.id, data.post.kind);
-                  onClose();
-                }}
-                style={{
-                  textAlign: 'left',
-                  padding: 14,
-                  borderRadius: 16,
-                  background: 'var(--bg-subtle)',
-                  border: '1px solid var(--border-hairline)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                  cursor: onOpenPost ? 'pointer' : 'default',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                  <Avatar
-                    initials={(data.post.author.display_name || data.post.author.handle || 'K').slice(0, 2).toUpperCase()}
-                    color="#2E323B"
-                    src={data.post.author.avatar_url || undefined}
-                    shape={data.post.author.avatar_shape === 'square' ? 'square' : 'circle'}
-                    size={22}
-                  />
-                  <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>{data.post.author.display_name}</strong>
-                  {(data.post.author.verified_since || (data.post.author.account_tier && data.post.author.account_tier !== 'free')) && (
-                    <VerifiedSeal size={13} variant={data.post.author.account_tier?.startsWith('org_') ? 'org' : data.post.author.account_tier === 'gov_school' ? 'gov' : 'premium'} />
+              {data.post.kind === 'reel' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenPost?.(data.post.id, data.post.kind);
+                    onClose();
+                  }}
+                  style={{
+                    position: 'relative',
+                    width: '100%',
+                    height: 220,
+                    borderRadius: 18,
+                    overflow: 'hidden',
+                    background: '#141418',
+                    border: '1px solid rgba(255,255,255,0.1)',
+                    textAlign: 'left',
+                    padding: 0,
+                    cursor: onOpenPost ? 'pointer' : 'default',
+                  }}
+                >
+                  {mediaThumb ? (
+                    /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(mediaThumb) ? (
+                      <video src={`${mediaThumb}#t=0.5`} muted playsInline preload="metadata" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }} />
+                    ) : (
+                      <img src={mediaThumb} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+                    )
+                  ) : (
+                    <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(160deg, #1E1E26 0%, #0C0C0E 100%)' }} />
                   )}
-                  <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                    @{data.post.author.handle} · {fmtDateShort(data.post.published_at)}
-                  </span>
-                </div>
-                {data.post.title && (
-                  <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--ink-primary)' }}>{data.post.title}</div>
-                )}
-                {data.post.flair && (
-                  <span
-                    style={{
-                      alignSelf: 'flex-start',
-                      padding: '2px 9px',
-                      borderRadius: 99,
-                      fontSize: 11,
-                      fontWeight: 700,
-                      background: data.post.flair_color || 'var(--bg-card)',
-                      color: data.post.flair_text_color || 'var(--ink-secondary)',
-                    }}
-                  >
-                    {data.post.flair}
-                  </span>
-                )}
-                {data.post.body && (
-                  <div style={{ fontSize: 14, color: 'var(--ink-primary)', lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                    {data.post.body}
+                  <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(0,0,0,0.28) 0%, rgba(0,0,0,0.08) 40%, rgba(0,0,0,0.84) 100%)' }} />
+                  <span style={{ position: 'absolute', top: 10, left: 10, padding: '2px 8px', borderRadius: 99, background: 'rgba(12,12,14,0.72)', color: '#fff', fontSize: 10, fontWeight: 800 }}>REEL</span>
+                  <div style={{ position: 'absolute', left: 12, right: 12, bottom: 12, display: 'flex', flexDirection: 'column', gap: 6, color: '#fff' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                      <Avatar
+                        initials={(data.post.author.display_name || data.post.author.handle || 'K').slice(0, 2).toUpperCase()}
+                        color="#2E323B"
+                        src={data.post.author.avatar_url || undefined}
+                        shape={data.post.author.avatar_shape === 'square' ? 'square' : 'circle'}
+                        size={28}
+                      />
+                      <strong style={{ fontSize: 13, color: '#fff' }}>{data.post.author.display_name}</strong>
+                      {(data.post.author.verified_since || (data.post.author.account_tier && data.post.author.account_tier !== 'free')) && (
+                        <VerifiedSeal size={12.5} variant={data.post.author.account_tier?.startsWith('org_') ? 'org' : data.post.author.account_tier === 'gov_school' ? 'gov' : 'premium'} />
+                      )}
+                      <span style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.78)' }}>@{data.post.author.handle}</span>
+                    </div>
+                    {data.post.body && data.post.body.trim().length > 0 && (
+                      <div style={{ fontSize: 13, lineHeight: 1.38, color: 'rgba(255,255,255,0.95)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                        {data.post.body}
+                      </div>
+                    )}
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, alignSelf: 'flex-start', padding: '3px 9px', borderRadius: 99, background: 'rgba(12,12,14,0.6)', fontSize: 11, fontWeight: 600, color: '#fff' }}>
+                      <MusicNotes size={11.5} weight="fill" />
+                      {data.post.sound_title || 'Original audio'}
+                    </span>
                   </div>
-                )}
-                {mediaThumb && (
-                  <img
-                    src={mediaThumb}
-                    alt=""
-                    style={{ width: '100%', maxHeight: 150, objectFit: 'cover', borderRadius: 12, marginTop: 2 }}
-                  />
-                )}
-              </button>
+                </button>
+              ) : data.post.kind === 'squad' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenPost?.(data.post.id, data.post.kind);
+                    onClose();
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    padding: 14,
+                    borderRadius: 18,
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-hairline)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    cursor: onOpenPost ? 'pointer' : 'default',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Avatar
+                      initials={(data.post.community_slug || 'KG').replace(/^k\//i, '').slice(0, 2).toUpperCase()}
+                      color="#2C2C32"
+                      src={data.post.community_icon_url || undefined}
+                      size={24}
+                    />
+                    <strong style={{ fontSize: 12.5, color: 'var(--ink-primary)' }}>
+                      {data.post.community_slug || 'k/general'} · {fmtDateShort(data.post.published_at)}
+                    </strong>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    {!data.post.anonymous_mask && (
+                      <Avatar
+                        initials={(data.post.author.display_name || data.post.author.handle || 'K').slice(0, 2).toUpperCase()}
+                        color="#2E323B"
+                        src={data.post.author.avatar_url || undefined}
+                        shape={data.post.author.avatar_shape === 'square' ? 'square' : 'circle'}
+                        size={18}
+                      />
+                    )}
+                    <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
+                      u/{data.post.anonymous_mask ? 'Anonymous' : data.post.author.handle}
+                    </span>
+                    {!data.post.anonymous_mask && (data.post.author.verified_since || (data.post.author.account_tier && data.post.author.account_tier !== 'free')) && (
+                      <VerifiedSeal size={12} variant={data.post.author.account_tier?.startsWith('org_') ? 'org' : data.post.author.account_tier === 'gov_school' ? 'gov' : 'premium'} />
+                    )}
+                    {data.post.flair && (
+                      <span
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: 99,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background: data.post.flair_color || 'var(--bg-card)',
+                          color: data.post.flair_text_color || 'var(--ink-secondary)',
+                        }}
+                      >
+                        {data.post.flair}
+                      </span>
+                    )}
+                  </div>
+                  {data.post.title && (
+                    <div style={{ fontSize: 16, fontWeight: 800, color: 'var(--ink-primary)', lineHeight: 1.3 }}>{data.post.title}</div>
+                  )}
+                  {data.post.body && (
+                    <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                      {data.post.body}
+                    </div>
+                  )}
+                  {mediaThumb && (
+                    <img src={mediaThumb} alt="" style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 12, marginTop: 2 }} />
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenPost?.(data.post.id, data.post.kind);
+                    onClose();
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    padding: 16,
+                    borderRadius: 20,
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-hairline)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                    cursor: onOpenPost ? 'pointer' : 'default',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <Avatar
+                      initials={(data.post.author.display_name || data.post.author.handle || 'K').slice(0, 2).toUpperCase()}
+                      color="#2E323B"
+                      src={data.post.author.avatar_url || undefined}
+                      shape={data.post.author.avatar_shape === 'square' ? 'square' : 'circle'}
+                      size={38}
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>{data.post.author.display_name}</strong>
+                        {(data.post.author.verified_since || (data.post.author.account_tier && data.post.author.account_tier !== 'free')) && (
+                          <VerifiedSeal size={13.5} variant={data.post.author.account_tier?.startsWith('org_') ? 'org' : data.post.author.account_tier === 'gov_school' ? 'gov' : 'premium'} />
+                        )}
+                        {data.post.author.affiliated_org && (
+                          <AffiliateBadge orgName={data.post.author.affiliated_org} avatarUrl={data.post.author.affiliated_org_avatar_url || undefined} size={13.5} />
+                        )}
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                        @{data.post.author.handle} · {fmtDateShort(data.post.published_at)}
+                      </div>
+                    </div>
+                  </div>
+                  {data.post.body && (
+                    <div style={{ fontSize: 14.5, color: 'var(--ink-primary)', lineHeight: 1.48, display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                      {data.post.body}
+                    </div>
+                  )}
+                  {mediaThumb && (
+                    <img
+                      src={mediaThumb}
+                      alt=""
+                      style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 14, marginTop: 2 }}
+                    />
+                  )}
+                </button>
+              )}
 
               <div
                 style={{

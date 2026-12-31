@@ -193,6 +193,8 @@ export interface PostReply {
   imageUrl?: string;
   mediaItems?: PostMediaItem[];
   views?: number;
+  editedAt?: string;
+  editCount?: number;
   replies?: PostReply[];
 }
 
@@ -267,6 +269,8 @@ export interface PulsePost {
   watchCompletions?: number;
   rewatches?: number;
   skips?: number;
+  editedAt?: string;
+  editCount?: number;
 }
 
 export interface SquadComment {
@@ -294,6 +298,8 @@ export interface SquadComment {
   quotes?: number;
   isOp?: boolean;
   anonymousMask?: boolean;
+  editedAt?: string;
+  editCount?: number;
   children?: SquadComment[];
 }
 
@@ -339,6 +345,8 @@ export interface SquadPost {
   views?: number;
   avgDwellMs?: number;
   skips?: number;
+  editedAt?: string;
+  editCount?: number;
 }
 
 export interface VibePeer {
@@ -387,6 +395,8 @@ export interface ReelComment {
   affiliatedOrgAvatarUrl?: string;
   isCreator?: boolean;
   likedByCreator?: boolean;
+  editedAt?: string;
+  editCount?: number;
   replies?: Omit<ReelComment, 'replies'>[];
 }
 
@@ -490,6 +500,8 @@ export interface ReelItem {
   watchCompletions?: number;
   rewatches?: number;
   skips?: number;
+  editedAt?: string;
+  editCount?: number;
 }
 
 export interface ChatReaction {
@@ -672,6 +684,9 @@ export interface ProfileReplyThread {
   reply_id: string;
   post_id: string;
   parent_comment_id?: string | null;
+  hidden_replies_count?: number;
+  parent_comment_reply_to_handle?: string | null;
+  hidden_reply_authors?: ProfileReplyAuthor[];
   created_at: string;
   body: string;
   media_url?: string | null;
@@ -713,9 +728,15 @@ export interface PostAnalyticsData {
     body: string;
     media_json?: Array<{ url?: string; thumbnail_url?: string; type?: string }>;
     community_slug?: string | null;
+    community_icon_url?: string | null;
     flair?: string | null;
     flair_color?: string | null;
     flair_text_color?: string | null;
+    sound_title?: string | null;
+    campus?: string | null;
+    anonymous_mask?: boolean;
+    edited_at?: string | null;
+    edit_count?: number;
     created_at: string;
     published_at: string;
     author: ProfileReplyAuthor;
@@ -967,6 +988,7 @@ export interface NotificationItem {
     | 'achievement'
     | 'draft_reminder'
     | 'scheduled_published'
+    | 'login_alert'
     | 'system';
   category: 'mention' | 'reply' | 'follow' | 'visit' | 'campus' | 'like' | 'vibe' | 'space' | 'chat' | 'wallet' | 'account' | 'social';
   actorName: string;
@@ -1238,4 +1260,52 @@ export interface ScheduledPostItem {
   scheduled_for: string;
   created_at: string;
   status: 'scheduled';
+}
+
+export interface EditHistoryVersion {
+  version_number: number;
+  body: string;
+  title?: string | null;
+  flair?: string | null;
+  flair_color?: string | null;
+  flair_text_color?: string | null;
+  sound_title?: string | null;
+  media_json?: PostMediaItem[];
+  media_url?: string | null;
+  created_at: string;
+  is_latest: boolean;
+  is_original: boolean;
+}
+
+export interface EditHistoryPayload {
+  ok: boolean;
+  post_id?: string;
+  comment_id?: string;
+  kind?: 'pulse' | 'squad' | 'reel' | 'comment';
+  edit_count: number;
+  edited_at?: string | null;
+  created_at?: string;
+  versions: EditHistoryVersion[];
+}
+
+export interface DeviceSessionItem {
+  id: string;
+  device_key: string;
+  platform: 'android' | 'ios' | 'web' | 'desktop' | 'unknown';
+  device_name: string;
+  os_name: string;
+  os_version: string;
+  browser_or_app: string;
+  app_version: string;
+  ip_address?: string | null;
+  location_label?: string | null;
+  status: 'active' | 'revoked';
+  verified_by_user: boolean;
+  verified_at?: string | null;
+  login_count: number;
+  created_at: string;
+  last_active_at: string;
+  revoked_at?: string | null;
+  revoked_reason?: string | null;
+  is_current?: boolean;
 }

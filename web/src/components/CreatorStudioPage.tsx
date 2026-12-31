@@ -9,8 +9,10 @@ import {
   Coins,
   Crown,
   Headset,
+  Heart,
   Lightbulb,
   MagnifyingGlass,
+  MusicNotes,
   NotePencil,
   Wallet,
   X,
@@ -22,17 +24,36 @@ import {
 } from '../engine/rustCore';
 import { supabase } from '../services/supabase';
 import { formatNgn, listMyCreatorSubscribers, upsertMyCreatorSubPlan } from '../services/monetizationApi';
-import type { InspirationItem, MonetizationStatus, PostMarketAsset, PulsePost, SubscriptionTier } from '../types';
+import type {
+  CommunityItem,
+  InspirationItem,
+  MonetizationStatus,
+  PostMarketAsset,
+  PostMediaItem,
+  PulsePost,
+  ReelItem,
+  SquadPost,
+  SubscriptionTier,
+  UserProfile,
+} from '../types';
+import { fmtCompactCount } from '../utils/formatCount';
 import { Avatar } from './Avatar';
-import { KzCoinMark, VerifiedSeal } from './Icons';
+import { AffiliateBadge, CommentFillGlyph, KzCoinMark, ShareFatFillGlyph, VerifiedSeal, ViewsGlyph } from './Icons';
 import { AreaLineChart, PostMarketSheet } from './PostMarketSheet';
+import { PulsePostCard } from './PulsePostCard';
+import { RichText } from './RichText';
+import { SquadPostCard } from './SquadPostCard';
 
 export type StudioView = 'home' | 'analytics' | 'market' | 'inspiration' | 'academy' | 'payouts' | 'subscriptions';
 
 interface CreatorStudioPageProps {
   initialView?: StudioView;
   currentTier: SubscriptionTier;
+  currentUser?: UserProfile;
   posts?: PulsePost[];
+  squads?: SquadPost[];
+  communities?: CommunityItem[];
+  reels?: ReelItem[];
   followersCount?: number;
   marketAssets: PostMarketAsset[];
   inspiration: InspirationItem[];
@@ -127,11 +148,162 @@ function BarSeriesChart({ points, height = 122 }: { points: number[]; height?: n
   );
 }
 
+function fmtAnalyticsRelTime(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const sec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+  if (sec < 60) return 'now';
+  if (sec < 3600) return `${Math.floor(sec / 60)}m`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h`;
+  const days = Math.floor(sec / 86400);
+  if (days < 7) return `${days}d`;
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function parseTopPostMedia(raw: unknown, fallbackUrl?: string | null): PostMediaItem[] {
+  if (Array.isArray(raw) && raw.length > 0) {
+    const out: PostMediaItem[] = [];
+    for (const m of raw) {
+      if (!m || typeof m !== 'object') continue;
+      const obj = m as Record<string, any>;
+      const url = String(obj.url || obj.thumbnail_url || '').trim();
+      if (!url) continue;
+      const type = String(obj.type || '').toLowerCase() === 'video' || /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(url) ? 'video' : 'image';
+      out.push({
+        url,
+        type,
+        thumbnailUrl: obj.thumbnail_url ? String(obj.thumbnail_url) : undefined,
+      });
+    }
+    if (out.length > 0) return out;
+  }
+  if (fallbackUrl) {
+    const type = /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(fallbackUrl) ? 'video' : 'image';
+    return [{ url: fallbackUrl, type }];
+  }
+  return [];
+}
+
+function AnalyticsReelCard({
+  reel,
+  viewsOverride,
+  onOpenStats,
+}: {
+  reel: ReelItem;
+  viewsOverride?: number;
+  onOpenStats?: () => void;
+}) {
+  const cover = reel.thumbnailUrl || reel.videoPosterUrl || '';
+  const hasVideoOnly = !cover && Boolean(reel.videoUrl);
+  const views = viewsOverride ?? reel.views ?? 0;
+  const commentTotal = Math.max(reel.commentCount ?? 0, reel.comments?.length ?? 0);
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onOpenStats}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenStats?.(); } }}
+      style={{
+        position: 'relative',
+        width: '100%',
+        height: 300,
+        borderRadius: 20,
+        overflow: 'hidden',
+        background: '#141418',
+        border: '1px solid rgba(255,255,255,0.08)',
+        cursor: onOpenStats ? 'pointer' : 'default',
+        textAlign: 'left',
+      }}
+    >
+      {cover ? (
+        /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(cover) ? (
+          <video src={`${cover}#t=0.5`} muted playsInline preload="metadata" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }} />
+        ) : (
+          <img src={cover} alt={reel.caption || 'Reel'} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+        )
+      ) : hasVideoOnly ? (
+        <video src={`${reel.videoUrl}#t=0.5`} muted playsInline preload="metadata" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }} />
+      ) : (
+        <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(160deg, #1E1E26 0%, #0C0C0E 100%)' }} />
+      )}
+      <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(0,0,0,0.28) 0%, rgba(0,0,0,0.05) 38%, rgba(0,0,0,0.82) 100%)' }} />
+
+      {/* Top-left REEL badge */}
+      <div style={{ position: 'absolute', top: 12, left: 12, display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 99, background: 'rgba(12,12,14,0.68)', color: '#fff', fontSize: 10.5, fontWeight: 800, letterSpacing: '0.04em' }}>
+        {reel.badgeText || 'REEL'}
+      </div>
+
+      {/* Bottom-left Creator + caption + sound */}
+      <div style={{ position: 'absolute', left: 14, right: 64, bottom: 14, display: 'flex', flexDirection: 'column', gap: 7, color: '#fff' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <Avatar
+            initials={reel.creator.initials || reel.creator.name.slice(0, 2).toUpperCase()}
+            color={reel.creator.accentColor || '#2E323B'}
+            src={reel.creator.avatarUrl}
+            shape={reel.creator.avatarShape}
+            size={32}
+          />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <strong style={{ fontSize: 13.5, fontWeight: 800, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {reel.creator.name}
+              </strong>
+              {reel.creator.verified && (
+                <VerifiedSeal size={12.5} variant={reel.creator.isGov ? 'gov' : reel.creator.avatarShape === 'square' ? 'org' : 'premium'} />
+              )}
+              {reel.creator.affiliatedOrg && (
+                <AffiliateBadge orgName={reel.creator.affiliatedOrg} avatarUrl={reel.creator.affiliatedOrgAvatarUrl} size={12.5} />
+              )}
+            </div>
+            <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.78)' }}>
+              @{reel.creator.handle}{reel.timeAgo ? ` · ${reel.timeAgo}` : ''}
+            </div>
+          </div>
+        </div>
+        {reel.caption.trim().length > 0 && (
+          <div style={{ fontSize: 13, lineHeight: 1.38, color: 'rgba(255,255,255,0.95)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+            <RichText text={reel.caption} />
+          </div>
+        )}
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, alignSelf: 'flex-start', padding: '4px 10px', borderRadius: 99, background: 'rgba(12,12,14,0.62)', fontSize: 11, fontWeight: 600, color: '#fff' }}>
+          <MusicNotes size={12} weight="fill" />
+          <span>{reel.soundTitle || 'Original audio'}</span>
+        </div>
+      </div>
+
+      {/* Right Action Rail (matches ReelsView) */}
+      <div style={{ position: 'absolute', right: 12, bottom: 14, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 11, color: '#fff' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+          <Heart size={22} weight="fill" color={reel.liked ? 'var(--brand)' : '#fff'} />
+          <span style={{ fontSize: 10.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{fmtCompactCount(reel.likes)}</span>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+          <CommentFillGlyph size={20} color="#fff" />
+          <span style={{ fontSize: 10.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{fmtCompactCount(commentTotal)}</span>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+          <ShareFatFillGlyph size={20} color="#fff" />
+          <span style={{ fontSize: 10.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{fmtCompactCount(reel.shares)}</span>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+          <ViewsGlyph size={16} color="rgba(255,255,255,0.92)" />
+          <span style={{ fontSize: 10.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{fmtCompactCount(views)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Airy X × Exes × Kruz Breathe Creator Studio, Account Analytics & Non-Cash KZ Post Market. */
 export function CreatorStudioPage({
   initialView = 'home',
   currentTier,
+  currentUser,
   posts = [],
+  squads = [],
+  communities = [],
+  reels = [],
   followersCount = 0,
   marketAssets,
   inspiration,
@@ -221,8 +393,23 @@ export function CreatorStudioPage({
     kind: string;
     title?: string | null;
     body: string;
+    community_slug?: string | null;
+    community_icon_url?: string | null;
+    flair?: string | null;
+    flair_color?: string | null;
+    flair_text_color?: string | null;
+    sound_title?: string | null;
+    campus?: string | null;
+    anonymous_mask?: boolean;
+    edited_at?: string | null;
+    edit_count?: number;
+    created_at?: string | null;
+    media_url?: string | null;
+    media_json?: PostMediaItem[];
     views: number;
     likes: number;
+    upvotes_count: number;
+    downvotes_count: number;
     replies: number;
     reposts: number;
     bookmarks: number;
@@ -254,11 +441,26 @@ export function CreatorStudioPage({
         setRemoteTopPosts(
           d.top_posts.map((tp: any) => ({
             id: String(tp.id || ''),
-            kind: String(tp.kind || 'pulse'),
+            kind: String(tp.kind || 'pulse').toLowerCase(),
             title: tp.title || null,
             body: String(tp.body || ''),
+            community_slug: tp.community_slug || null,
+            community_icon_url: tp.community_icon_url || null,
+            flair: tp.flair || null,
+            flair_color: tp.flair_color || null,
+            flair_text_color: tp.flair_text_color || null,
+            sound_title: tp.sound_title || null,
+            campus: tp.campus || null,
+            anonymous_mask: Boolean(tp.anonymous_mask),
+            edited_at: tp.edited_at || null,
+            edit_count: Number(tp.edit_count ?? 0),
+            created_at: tp.created_at || null,
+            media_url: tp.media_url || null,
+            media_json: parseTopPostMedia(tp.media_json, tp.media_url),
             views: Number(tp.views ?? tp.impressions ?? 0),
             likes: Number(tp.likes ?? 0),
+            upvotes_count: Number(tp.upvotes_count ?? 0),
+            downvotes_count: Number(tp.downvotes_count ?? 0),
             replies: Number(tp.replies ?? 0),
             reposts: Number(tp.reposts ?? 0),
             bookmarks: Number(tp.bookmarks ?? 0),
@@ -732,36 +934,174 @@ export function CreatorStudioPage({
                 Publish posts in this period to see your top performers.
               </div>
             ) : (
-              remoteTopPosts.map((tp) => (
-                <button
-                  key={tp.id}
-                  onClick={() => onOpenPostAnalytics?.(tp.id)}
-                  style={{
-                    width: '100%',
-                    textAlign: 'left',
-                    borderRadius: 16,
-                    background: 'var(--bg-subtle)',
-                    border: '1px solid var(--border-hairline)',
-                    padding: 14,
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 12,
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)', lineHeight: 1.38 }}>
-                      {(tp.title && tp.title.trim()) || tp.body || `(Media ${tp.kind})`}
+              remoteTopPosts.map((tp) => {
+                const selfAuthor: UserProfile = currentUser ?? {
+                  id: '',
+                  name: 'You',
+                  handle: '',
+                  campus: tp.campus || 'ALL',
+                  department: '',
+                  level: '',
+                  initials: 'K',
+                  accentColor: '#2E323B',
+                  avatarShape: currentTier.startsWith('org_') ? 'square' : 'circle',
+                  verified: currentTier !== 'free',
+                  isGov: currentTier === 'gov_school',
+                  kycVerified: false,
+                  bio: '',
+                  followers: followersCount,
+                  following: 0,
+                  subscriptionTier: currentTier,
+                };
+                const kind = tp.kind.toLowerCase();
+                let cardNode: React.ReactNode;
+                if (kind === 'squad') {
+                  const foundSq = squads.find((s) => s.id === tp.id);
+                  const sq: SquadPost = foundSq
+                    ? { ...foundSq, views: Math.max(foundSq.views ?? 0, tp.views) }
+                    : {
+                        id: tp.id,
+                        community: tp.community_slug || 'k/general',
+                        communityColor: '#2C2C32',
+                        communityAvatarUrl: tp.community_icon_url || undefined,
+                        author: tp.anonymous_mask ? 'Anonymous' : selfAuthor.handle,
+                        authorAvatarUrl: tp.anonymous_mask ? undefined : selfAuthor.avatarUrl,
+                        authorAvatarShape: tp.anonymous_mask ? 'circle' : selfAuthor.avatarShape,
+                        authorVerified: !tp.anonymous_mask && selfAuthor.verified,
+                        authorIsOrg: !tp.anonymous_mask && Boolean(selfAuthor.subscriptionTier?.startsWith('org_')),
+                        authorIsGov: !tp.anonymous_mask && Boolean(selfAuthor.isGov),
+                        affiliatedOrg: tp.anonymous_mask ? undefined : selfAuthor.affiliatedOrg,
+                        affiliatedOrgAvatarUrl: tp.anonymous_mask ? undefined : selfAuthor.affiliatedOrgAvatarUrl,
+                        campus: tp.campus || selfAuthor.campus,
+                        timeAgo: fmtAnalyticsRelTime(tp.created_at || undefined),
+                        flair: tp.flair || (tp.anonymous_mask ? 'Anonymous' : ''),
+                        flairColor: tp.flair_color || undefined,
+                        flairTextColor: tp.flair_text_color || undefined,
+                        anonymousMask: Boolean(tp.anonymous_mask),
+                        title: tp.title || '',
+                        body: tp.body,
+                        imageUrl: tp.media_json?.[0]?.type === 'image' ? tp.media_json[0].url : undefined,
+                        mediaItems: tp.media_json?.length ? tp.media_json : undefined,
+                        score: tp.upvotes_count,
+                        downvotes: tp.downvotes_count,
+                        reposts: tp.reposts,
+                        replyCount: tp.replies,
+                        comments: [],
+                        views: tp.views,
+                        editedAt: tp.edited_at || undefined,
+                        editCount: tp.edit_count ?? 0,
+                      };
+                  cardNode = (
+                    <div style={{ margin: '0 -14px' }}>
+                      <SquadPostCard
+                        post={sq}
+                        allSquads={squads}
+                        communities={communities}
+                        currentUserHandle={selfAuthor.handle}
+                        hideJoinButton
+                        onOpenPost={(id) => onOpenPostAnalytics?.(id)}
+                        onOpenPostAnalytics={onOpenPostAnalytics}
+                        onToast={onToast}
+                      />
                     </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>
-                      {tp.kind.charAt(0).toUpperCase() + tp.kind.slice(1)} · {tp.views.toLocaleString()} views · {tp.engagements} eng ({tp.engagement_rate.toFixed(1)}%)
+                  );
+                } else if (kind === 'reel') {
+                  const foundRl = reels.find((r) => r.id === tp.id);
+                  const rl: ReelItem = foundRl
+                    ? { ...foundRl, views: Math.max(foundRl.views ?? 0, tp.views) }
+                    : {
+                        id: tp.id,
+                        creator: selfAuthor,
+                        caption: tp.body,
+                        soundTitle: tp.sound_title || 'Original audio',
+                        videoPosterUrl: tp.media_json?.[0]?.thumbnailUrl || tp.media_url || '',
+                        videoUrl: tp.media_json?.find((m) => m.type === 'video')?.url,
+                        thumbnailUrl: tp.media_json?.[0]?.thumbnailUrl || (tp.media_json?.[0]?.type === 'image' ? tp.media_json[0].url : tp.media_url || undefined),
+                        badgeText: 'REEL',
+                        durationSec: 15,
+                        timeAgo: fmtAnalyticsRelTime(tp.created_at || undefined),
+                        likes: tp.likes,
+                        commentCount: tp.replies,
+                        comments: [],
+                        reposts: tp.reposts,
+                        shares: tp.reposts,
+                        views: tp.views,
+                        category: 'for-you',
+                        editedAt: tp.edited_at || undefined,
+                        editCount: tp.edit_count ?? 0,
+                      };
+                  cardNode = (
+                    <AnalyticsReelCard
+                      reel={rl}
+                      viewsOverride={tp.views}
+                      onOpenStats={() => onOpenPostAnalytics?.(tp.id)}
+                    />
+                  );
+                } else {
+                  const foundP = posts.find((p) => p.id === tp.id);
+                  const pulse: PulsePost = foundP
+                    ? { ...foundP, views: Math.max(foundP.views ?? 0, tp.views) }
+                    : {
+                        id: tp.id,
+                        author: selfAuthor,
+                        timeAgo: fmtAnalyticsRelTime(tp.created_at || undefined),
+                        timestampFull: tp.created_at || '',
+                        category: 'for-you',
+                        body: tp.body,
+                        imageUrl: tp.media_json?.[0]?.type === 'image' ? tp.media_json[0].url : undefined,
+                        mediaItems: tp.media_json?.length ? tp.media_json : undefined,
+                        views: tp.views,
+                        likes: tp.likes,
+                        reposts: tp.reposts,
+                        bookmarks: tp.bookmarks,
+                        replies: [],
+                        tags: [],
+                        editedAt: tp.edited_at || undefined,
+                        editCount: tp.edit_count ?? 0,
+                      };
+                  cardNode = (
+                    <div style={{ margin: '0 -14px' }}>
+                      <PulsePostCard
+                        post={pulse}
+                        allPosts={posts}
+                        currentUserHandle={selfAuthor.handle}
+                        onOpenPost={(id) => onOpenPostAnalytics?.(id)}
+                        onOpenPostAnalytics={onOpenPostAnalytics}
+                        onToast={onToast}
+                      />
                     </div>
+                  );
+                }
+                return (
+                  <div key={tp.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {cardNode}
+                    <button
+                      type="button"
+                      onClick={() => onOpenPostAnalytics?.(tp.id)}
+                      style={{
+                        width: '100%',
+                        borderRadius: 12,
+                        background: 'var(--bg-subtle)',
+                        border: '1px solid var(--border-hairline)',
+                        padding: '8px 12px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 10,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <span style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+                        {fmtCompactCount(tp.views)} views · {fmtCompactCount(tp.engagements)} eng ({tp.engagement_rate.toFixed(1)}%)
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 800, color: 'var(--brand)', background: 'rgba(255,90,54,0.12)', borderRadius: 99, padding: '3px 10px' }}>
+                        <ViewsGlyph size={12.5} color="var(--brand)" />
+                        View stats
+                      </span>
+                    </button>
                   </div>
-                  <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 800, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', borderRadius: 99, padding: '4px 10px' }}>
-                    Stats
-                  </span>
-                </button>
-              ))
+                );
+              })
             )}
           </>
         )}

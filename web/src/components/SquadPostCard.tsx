@@ -1,16 +1,18 @@
+import { memo } from 'react';
 import {
   BookmarkSimple,
-  ChartBar,
   ChatCircle,
   EyeSlash,
   Flag,
+  PencilSimple,
   Repeat,
   ShareFat,
   X,
 } from '@phosphor-icons/react';
 import type { CommunityItem, PostMediaItem, SquadComment, SquadPost } from '../types';
+import { fmtCompactCount } from '../utils/formatCount';
 import { Avatar } from './Avatar';
-import { AffiliateBadge, KzCoinMark, VerifiedSeal, VoteDownGlyph, VoteUpGlyph } from './Icons';
+import { AffiliateBadge, KzCoinMark, VerifiedSeal, ViewsGlyph, VoteDownGlyph, VoteUpGlyph } from './Icons';
 import { KruzMoreMenu, type KruzMenuAction } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
 import { RichText } from './RichText';
@@ -19,21 +21,9 @@ export function countSquadCommentsTree(c: SquadComment): number {
   return 1 + (c.children ? c.children.reduce((s, ch) => s + countSquadCommentsTree(ch), 0) : 0);
 }
 
-/** Reddit-style compact vote formatter: visual floor at 0, lowercase k, uppercase M, no trailing .0. */
+/** Reddit-style compact vote formatter: visual floor at 0, K/M/B safe. */
 export function formatVoteScore(score: number): string {
-  const n = Math.max(0, Math.floor(score));
-  if (n < 1_000) return String(n);
-  if (n < 100_000) {
-    const tenths = Math.floor(n / 100);
-    const whole = Math.floor(tenths / 10);
-    const frac = tenths % 10;
-    return frac === 0 ? `${whole}k` : `${whole}.${frac}k`;
-  }
-  if (n < 1_000_000) return `${Math.floor(n / 1_000)}k`;
-  const tenths = Math.floor(n / 100_000);
-  const whole = Math.floor(tenths / 10);
-  const frac = tenths % 10;
-  return frac === 0 ? `${whole}M` : `${whole}.${frac}M`;
+  return fmtCompactCount(score);
 }
 
 export interface SquadPostCardProps {
@@ -57,6 +47,8 @@ export interface SquadPostCardProps {
   onOpenPostAnalytics?: (postId: string) => void;
   onOpenShareSheet?: (post: SquadPost) => void;
   onUncrosspost?: (post: SquadPost) => void;
+  onEditPost?: (post: SquadPost) => void;
+  onOpenEditHistory?: (post: SquadPost) => void;
   onDeletePost?: (postId: string) => void;
   onOpenMedia?: (
     items: PostMediaItem[],
@@ -66,7 +58,7 @@ export interface SquadPostCardProps {
   onToast?: (msg: string) => void;
 }
 
-export function SquadPostCard({
+export const SquadPostCard = memo(function SquadPostCard({
   post,
   allSquads = [],
   communities = [],
@@ -87,6 +79,8 @@ export function SquadPostCard({
   onOpenPostAnalytics,
   onOpenShareSheet,
   onUncrosspost,
+  onEditPost,
+  onOpenEditHistory,
   onDeletePost,
   onOpenMedia,
   onToast,
@@ -118,6 +112,15 @@ export function SquadPostCard({
               label: post.bookmarked ? 'Remove bookmark' : 'Bookmark',
               icon: <BookmarkSimple size={17} weight={post.bookmarked ? 'fill' : 'regular'} />,
               onClick: () => onToggleBookmark(post.id),
+            },
+          ]
+        : []),
+      ...(isOwn && onEditPost
+        ? [
+            {
+              label: 'Edit post',
+              icon: <PencilSimple size={17} />,
+              onClick: () => onEditPost(post),
             },
           ]
         : []),
@@ -176,6 +179,29 @@ export function SquadPostCard({
           </span>
           <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             <strong style={{ color: 'var(--ink-primary)', fontWeight: 700 }}>{post.community}</strong> · {post.timeAgo}
+            {(post.editedAt || (post.editCount ?? 0) > 0) && (
+              <>
+                {' · '}
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenEditHistory?.(post);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      onOpenEditHistory?.(post);
+                    }
+                  }}
+                  style={{ color: 'var(--ink-muted)', textDecoration: 'underline', textDecorationStyle: 'dotted', cursor: 'pointer' }}
+                >
+                  Edited
+                </span>
+              </>
+            )}
           </span>
         </button>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -422,7 +448,7 @@ export function SquadPostCard({
 
           <button type="button" className="r-pill" onClick={() => onOpenPost?.(post.id)}>
             <ChatCircle size={14.5} weight="regular" />
-            {count}
+            {fmtCompactCount(count)}
           </button>
 
           <button
@@ -437,7 +463,7 @@ export function SquadPostCard({
             aria-label="Repost or quote"
           >
             <Repeat size={14} weight={post.reposted ? 'bold' : 'regular'} />
-            {post.reposts ?? 0}
+            {fmtCompactCount(post.reposts ?? 0)}
           </button>
 
           {onOpenPostMarket && (
@@ -461,8 +487,8 @@ export function SquadPostCard({
               style={{ gap: 3.5 }}
               aria-label="Post analytics"
             >
-              <ChartBar size={13.5} weight="bold" />
-              {formatVoteScore(post.views ?? 0)}
+              <ViewsGlyph size={14} />
+              {fmtCompactCount(post.views ?? 0)}
             </button>
           )}
         </div>
@@ -478,4 +504,4 @@ export function SquadPostCard({
       </div>
     </article>
   );
-}
+});

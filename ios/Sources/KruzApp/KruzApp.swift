@@ -224,6 +224,7 @@ public struct KruzRootView: View {
                         if isNew { showSplash = true }
                         authStage = nil
                         Task {
+                            _ = await KruzBackendClient.shared.registerLoginSession(isNewLogin: true)
                             await hydrateAndConnect()
                             if isNew, let sig = await KruzBackendClient.shared.fetchMyRankingSignals() {
                                 if !sig.interests.isEmpty {
@@ -466,6 +467,41 @@ public struct KruzRootView: View {
                             showNotifications = false
                             handleNotificationSelection(item)
                         },
+                        onOpenProfile: { handle in
+                            showNotifications = false
+                            openProfileFor(handle: handle)
+                        },
+                        onConfirmLoginSession: { sid in
+                            Task {
+                                let ok = await KruzBackendClient.shared.confirmLoginSession(sessionId: sid)
+                                if ok {
+                                    await MainActor.run {
+                                        for i in notifications.indices where notifications[i].loginSessionId == sid {
+                                            notifications[i].loginVerifiedByUser = true
+                                            notifications[i].loginResolvedStatus = "verified"
+                                        }
+                                        showToast("Marked as you")
+                                    }
+                                }
+                            }
+                        },
+                        onRevokeLoginSession: { sid in
+                            Task {
+                                let ok = await KruzBackendClient.shared.revokeDeviceSession(sessionId: sid)
+                                if ok {
+                                    await MainActor.run {
+                                        for i in notifications.indices where notifications[i].loginSessionId == sid {
+                                            notifications[i].loginResolvedStatus = "revoked"
+                                        }
+                                        showToast("Device signed out")
+                                    }
+                                }
+                            }
+                        },
+                        onOpenDevicesSettings: {
+                            showNotifications = false
+                            showSettings = true
+                        },
                         onOpenSettings: {
                             showNotifications = false
                             showSettings = true
@@ -602,7 +638,11 @@ public struct KruzRootView: View {
                     CreatorStudioView(
                         palette: palette,
                         currentTier: profile.tier,
+                        currentProfile: profile,
                         posts: posts.filter { $0.handle == profile.handle },
+                        squads: threads,
+                        communities: communities,
+                        reels: reels,
                         followersCount: profile.followersCount,
                         marketAssets: $marketAssets,
                         kzBalance: $kzBalance,

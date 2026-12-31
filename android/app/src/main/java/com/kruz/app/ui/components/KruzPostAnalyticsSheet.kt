@@ -117,7 +117,7 @@ fun KruzPostAnalyticsSheet(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Icon(KruzIcons.ChartBar, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(36.dp))
+                        Icon(KruzIcons.ViewsBars, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(36.dp))
                         Spacer(Modifier.height(12.dp))
                         Text(
                             errorMsg ?: "Post analytics are only available for your own posts.",
@@ -148,96 +148,223 @@ fun KruzPostAnalyticsSheet(
                             .padding(horizontal = 16.dp, vertical = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
-                        Text(
-                            "Post Analytics",
-                            color = p.inkPrimary,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.4).sp,
-                        )
-
-                        // Preview Card (mirrors X Post Analytics card)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(p.bgSubtle)
-                                .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
-                                .clickable(enabled = onOpenPost != null) {
-                                    onOpenPost?.invoke(m.postId)
-                                    onClose()
-                                }
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(9.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                KruzAvatar(
-                                    initials = m.authorName.take(2).uppercase(),
-                                    colorHex = 0xFF2E323B,
-                                    avatarUrl = m.authorAvatarUrl,
-                                    size = 22.dp,
-                                    isSquare = m.authorIsSquare,
-                                )
-                                Text(
-                                    m.authorName,
-                                    color = p.inkPrimary,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (m.authorVerified) {
-                                    VerifiedBadge(size = 13.dp, isOrg = m.authorIsSquare, isGov = m.authorIsGov)
-                                }
-                                Text(
-                                    "@${m.authorHandle}${if (dateLabel.isNotBlank()) " · $dateLabel" else ""}",
-                                    color = p.inkMuted,
-                                    fontSize = 12.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (!m.title.isNullOrBlank()) {
-                                Text(m.title, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (!m.flair.isNullOrBlank()) {
-                                val bg = parseHexColorOr(m.flairColor, p.bgCard)
-                                val fg = parseHexColorOr(m.flairTextColor, p.inkSecondary)
-                                Text(
-                                    m.flair,
-                                    color = fg,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(bg)
-                                        .padding(horizontal = 9.dp, vertical = 2.dp),
-                                )
-                            }
-                            if (m.body.isNotBlank()) {
-                                Text(
-                                    m.body,
-                                    color = p.inkPrimary,
-                                    fontSize = 14.5.sp,
-                                    lineHeight = 20.sp,
-                                    maxLines = 4,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (!m.mediaUrl.isNullOrBlank()) {
-                                KruzMediaImage(
-                                    resId = null,
-                                    url = m.mediaUrl,
-                                    contentDescription = "Post media",
-                                    contentScale = ContentScale.Crop,
+                        // Preview Card matching the post's respective page UI (Pulse / Squad / Reel)
+                        when (m.kind.lowercase()) {
+                            "reel" -> {
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(140.dp)
-                                        .clip(RoundedCornerShape(12.dp)),
-                                )
+                                        .height(230.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(Color(0xFF141418))
+                                        .clickable(enabled = onOpenPost != null) {
+                                            onOpenPost?.invoke(m.postId)
+                                            onClose()
+                                        },
+                                ) {
+                                    if (!m.mediaUrl.isNullOrBlank()) {
+                                        KruzMediaImage(
+                                            resId = null,
+                                            url = m.mediaUrl,
+                                            contentDescription = "Reel cover",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                    listOf(Color(0x40000000), Color(0x14000000), Color(0xD9000000)),
+                                                ),
+                                            ),
+                                    )
+                                    Text(
+                                        "REEL",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(12.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xB30C0C0E))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            KruzAvatar(
+                                                initials = m.authorName.take(2).uppercase(),
+                                                colorHex = 0xFF2E323B,
+                                                avatarUrl = m.authorAvatarUrl,
+                                                size = 28.dp,
+                                                isSquare = m.authorIsSquare,
+                                            )
+                                            Text(m.authorName, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (m.authorVerified) VerifiedBadge(size = 12.5.dp, isOrg = m.authorIsSquare, isGov = m.authorIsGov)
+                                            Text("@${m.authorHandle}", color = Color(0xCCFFFFFF), fontSize = 11.5.sp, maxLines = 1)
+                                        }
+                                        if (m.body.isNotBlank()) {
+                                            Text(m.body, color = Color(0xF2FFFFFF), fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0x990C0C0E))
+                                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Icon(KruzIcons.MusicNotesFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.5.dp))
+                                            Text(m.soundTitle ?: "Original audio", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                            "squad" -> {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(p.bgSubtle)
+                                        .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                        .clickable(enabled = onOpenPost != null) {
+                                            onOpenPost?.invoke(m.postId)
+                                            onClose()
+                                        }
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        KruzAvatar(
+                                            initials = (m.communitySlug ?: "KG").removePrefix("k/").take(2).uppercase().ifBlank { "KG" },
+                                            colorHex = 0xFF2C2C32,
+                                            avatarUrl = m.communityIconUrl,
+                                            size = 24.dp,
+                                        )
+                                        Text(
+                                            "${m.communitySlug ?: "k/general"}${if (dateLabel.isNotBlank()) " · $dateLabel" else ""}",
+                                            color = p.inkPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (!m.anonymousMask) {
+                                            KruzAvatar(
+                                                initials = m.authorName.take(2).uppercase(),
+                                                colorHex = 0xFF2E323B,
+                                                avatarUrl = m.authorAvatarUrl,
+                                                size = 18.dp,
+                                                isSquare = m.authorIsSquare,
+                                            )
+                                        }
+                                        Text(
+                                            "u/${if (m.anonymousMask) "Anonymous" else m.authorHandle}",
+                                            color = p.inkSecondary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        if (!m.anonymousMask && m.authorVerified) {
+                                            VerifiedBadge(size = 12.dp, isOrg = m.authorIsSquare, isGov = m.authorIsGov)
+                                        }
+                                        if (!m.flair.isNullOrBlank()) {
+                                            val bg = parseHexColorOr(m.flairColor, p.bgCard)
+                                            val fg = parseHexColorOr(m.flairTextColor, p.inkSecondary)
+                                            Text(
+                                                m.flair,
+                                                color = fg,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(bg)
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                    if (!m.title.isNullOrBlank()) {
+                                        Text(m.title, color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (m.body.isNotBlank()) {
+                                        Text(m.body, color = p.inkSecondary, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (!m.mediaUrl.isNullOrBlank()) {
+                                        KruzMediaImage(
+                                            resId = null,
+                                            url = m.mediaUrl,
+                                            contentDescription = "Post media",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(150.dp)
+                                                .clip(RoundedCornerShape(12.dp)),
+                                        )
+                                    }
+                                }
+                            }
+                            else -> {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(p.bgSubtle)
+                                        .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
+                                        .clickable(enabled = onOpenPost != null) {
+                                            onOpenPost?.invoke(m.postId)
+                                            onClose()
+                                        }
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        KruzAvatar(
+                                            initials = m.authorName.take(2).uppercase(),
+                                            colorHex = 0xFF2E323B,
+                                            avatarUrl = m.authorAvatarUrl,
+                                            size = 38.dp,
+                                            isSquare = m.authorIsSquare,
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(m.authorName, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                if (m.authorVerified) VerifiedBadge(size = 13.5.dp, isOrg = m.authorIsSquare, isGov = m.authorIsGov)
+                                                if (!m.authorAffiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = m.authorAffiliatedOrg, avatarUrl = m.authorAffiliatedOrgAvatarUrl, size = 13.5.dp)
+                                            }
+                                            Text(
+                                                "@${m.authorHandle}${if (dateLabel.isNotBlank()) " · $dateLabel" else ""}",
+                                                color = p.inkMuted,
+                                                fontSize = 12.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    if (m.body.isNotBlank()) {
+                                        Text(m.body, color = p.inkPrimary, fontSize = 14.5.sp, lineHeight = 20.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (!m.mediaUrl.isNullOrBlank()) {
+                                        KruzMediaImage(
+                                            resId = null,
+                                            url = m.mediaUrl,
+                                            contentDescription = "Post media",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(150.dp)
+                                                .clip(RoundedCornerShape(14.dp)),
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -429,10 +556,11 @@ private fun EngagementCounterPill(
     ) {
         Icon(icon, contentDescription = label, tint = p.inkSecondary, modifier = Modifier.size(18.dp))
         Text(
-            String.format(Locale.US, "%,d", value),
+            if (value >= 10_000) fmtCardCount(value) else String.format(Locale.US, "%,d", value),
             color = p.inkPrimary,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
         )
     }
 }
@@ -454,7 +582,14 @@ private fun PostMetricCell(
             Text(label, color = p.inkSecondary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
             AnalyticsInfoBadge()
         }
-        Text(value, color = p.inkPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp)
+        Text(
+            value,
+            color = p.inkPrimary,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.5).sp,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+        )
     }
 }
 

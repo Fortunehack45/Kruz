@@ -1,22 +1,22 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { StickyTopBar } from './components/StickyTopBar';
 import { HeroSection } from './components/HeroSection';
 import { WaitlistSection } from './components/WaitlistSection';
 import { FeaturePhoneSection } from './components/FeaturePhoneSection';
 import { DarkStorySection } from './components/DarkStorySection';
 import { BlogCommunitySection } from './components/BlogCommunitySection';
-import { BlogIndexView, BlogPostView } from './components/BlogView';
-import { HubDocumentPage } from './components/HubDocumentPage';
-import {
-  AboutUsPage,
-  ContactPage,
-  DownloadPage,
-  NewsroomPage,
-  SupportHubPage,
-} from './components/BrandSupportPages';
-import { CareersPage } from './components/CareersPage';
 import { YuboFooter } from './components/YuboFooter';
-import { NavDrawer } from './components/YuboModals';
+
+const BlogIndexView = lazy(() => import('./components/BlogView').then((m) => ({ default: m.BlogIndexView })));
+const BlogPostView = lazy(() => import('./components/BlogView').then((m) => ({ default: m.BlogPostView })));
+const HubDocumentPage = lazy(() => import('./components/HubDocumentPage').then((m) => ({ default: m.HubDocumentPage })));
+const AboutUsPage = lazy(() => import('./components/BrandSupportPages').then((m) => ({ default: m.AboutUsPage })));
+const ContactPage = lazy(() => import('./components/BrandSupportPages').then((m) => ({ default: m.ContactPage })));
+const DownloadPage = lazy(() => import('./components/BrandSupportPages').then((m) => ({ default: m.DownloadPage })));
+const NewsroomPage = lazy(() => import('./components/BrandSupportPages').then((m) => ({ default: m.NewsroomPage })));
+const SupportHubPage = lazy(() => import('./components/BrandSupportPages').then((m) => ({ default: m.SupportHubPage })));
+const CareersPage = lazy(() => import('./components/CareersPage').then((m) => ({ default: m.CareersPage })));
+const NavDrawer = lazy(() => import('./components/YuboModals').then((m) => ({ default: m.NavDrawer })));
 import { BLOG_ARTICLES, SUPPORTED_LANGUAGES } from './data/yuboData';
 import type { SupportedLanguage } from './data/yuboData';
 import { getArticleById } from './data/yuboLogic';
@@ -94,6 +94,11 @@ const PATH_PAGE_ALIASES: Record<string, { pageId: string; hubId?: HubId }> = {
   'help-center': { pageId: 'help-center', hubId: 'support' },
   faq: { pageId: 'faq', hubId: 'support' },
   careers: { pageId: 'careers' },
+  career: { pageId: 'careers' },
+  'career-page': { pageId: 'careers' },
+  'careers-page': { pageId: 'careers' },
+  jobs: { pageId: 'careers' },
+  'open-roles': { pageId: 'careers' },
   newsroom: { pageId: 'newsroom' },
 };
 
@@ -109,6 +114,14 @@ function readRouteFromLocation(): ActiveRoute {
   if (rawPath === 'careers') return { view: 'page', pageId: 'careers' };
   if (rawPath.startsWith('careers/')) {
     const roleSlug = decodeURIComponent(rawPath.slice(8)).trim();
+    return { view: 'page', pageId: 'careers', roleSlug: roleSlug || undefined };
+  }
+  if (rawPath.startsWith('career-page/')) {
+    const roleSlug = decodeURIComponent(rawPath.slice(12)).trim();
+    return { view: 'page', pageId: 'careers', roleSlug: roleSlug || undefined };
+  }
+  if (rawPath.startsWith('jobs/')) {
+    const roleSlug = decodeURIComponent(rawPath.slice(5)).trim();
     return { view: 'page', pageId: 'careers', roleSlug: roleSlug || undefined };
   }
   if (rawPath === 'download') return { view: 'download' };
@@ -362,6 +375,7 @@ export default function App() {
       />
 
       <main>
+        <Suspense fallback={<div className="min-h-[60vh] bg-[#0C0C0E]" aria-hidden="true" />}>
         {route.view === 'home' && (
           <>
             <HeroSection onOpenDownload={handleOpenDownload} onOpenWaitlist={handleOpenWaitlist} />
@@ -448,6 +462,7 @@ export default function App() {
             )}
           </>
         )}
+        </Suspense>
       </main>
 
       <YuboFooter
@@ -459,15 +474,19 @@ export default function App() {
         onGoHome={handleGoHome}
       />
 
-      <NavDrawer
-        isOpen={navOpen}
-        activePageId={route.view === 'page' ? route.pageId : undefined}
-        onClose={() => setNavOpen(false)}
-        onSelectBlog={handleOpenBlogIndex}
-        onSelectPage={handleOpenPage}
-        onOpenDownload={() => handleOpenDownload()}
-        onOpenWaitlist={handleOpenWaitlist}
-      />
+      {navOpen && (
+        <Suspense fallback={null}>
+          <NavDrawer
+            isOpen={navOpen}
+            activePageId={route.view === 'page' ? route.pageId : undefined}
+            onClose={() => setNavOpen(false)}
+            onSelectBlog={handleOpenBlogIndex}
+            onSelectPage={handleOpenPage}
+            onOpenDownload={() => handleOpenDownload()}
+            onOpenWaitlist={handleOpenWaitlist}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

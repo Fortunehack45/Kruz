@@ -153,39 +153,38 @@ struct ReelsView: View {
         case 0: return reels.filter { followedReels.contains($0.id) || rankingSignals.followingHandles.contains($0.creatorHandle.lowercased()) || $0.badge == "Following" }
         case 2: return reels.filter { $0.isLivePk }
         default:
-            return reels.sorted { a, b in
-                func score(_ r: ReelCardItem) -> Double {
-                    let aKey = r.creatorHandle.lowercased()
-                    let topics = inferPostTopics(topic: nil, community: nil, body: "\(r.caption) \(r.soundTitle)")
-                    let (overlap, tw) = computeTopicAffinityInputs(signals: rankingSignals, topics: topics)
-                    let aSig = rankingSignals.authorSignals[aKey]
-                    let aff = KruzRustEngine.computeAffinityV16(
-                        isFollowing: followedReels.contains(r.id) || rankingSignals.followingHandles.contains(aKey),
-                        campusMatch: !rankingSignals.campus.isEmpty && r.campus.caseInsensitiveCompare(rankingSignals.campus) == .orderedSame,
-                        interestOverlap: overlap,
-                        authorDwellSecs: Double(aSig?.dwellMs ?? 0) / 1000.0,
-                        authorSkips: Double(aSig?.skips ?? 0),
-                        authorEngagements: Double(aSig?.engagements ?? 0),
-                        topicWeight: tw
+            let scored = reels.map { r -> (ReelCardItem, Double) in
+                let aKey = r.creatorHandle.lowercased()
+                let topics = inferPostTopics(topic: nil, community: nil, body: "\(r.caption) \(r.soundTitle)")
+                let (overlap, tw) = computeTopicAffinityInputs(signals: rankingSignals, topics: topics)
+                let aSig = rankingSignals.authorSignals[aKey]
+                let aff = KruzRustEngine.computeAffinityV16(
+                    isFollowing: followedReels.contains(r.id) || rankingSignals.followingHandles.contains(aKey),
+                    campusMatch: !rankingSignals.campus.isEmpty && r.campus.caseInsensitiveCompare(rankingSignals.campus) == .orderedSame,
+                    interestOverlap: overlap,
+                    authorDwellSecs: Double(aSig?.dwellMs ?? 0) / 1000.0,
+                    authorSkips: Double(aSig?.skips ?? 0),
+                    authorEngagements: Double(aSig?.engagements ?? 0),
+                    topicWeight: tw
+                )
+                let avgWatchSecs = r.avgDwellMs > 0 ? Double(r.avgDwellMs) / 1000.0 : 6.0
+                let s = KruzRustEngine.rankReelV16(
+                    ReelRankInputV16(
+                        watchRatio: min(3.0, avgWatchSecs / 15.0),
+                        rewatches: Double(r.rewatches),
+                        avgWatchSecs: avgWatchSecs,
+                        likes: Double(r.likes),
+                        comments: Double(max(r.commentCount, r.comments.count)),
+                        shares: Double(r.shares),
+                        saves: r.bookmarked ? 1.0 : 0.0,
+                        skips: Double(r.skips),
+                        affinity: aff,
+                        ageHours: parseRelativeAgeHours(r.timeAgo)
                     )
-                    let avgWatchSecs = r.avgDwellMs > 0 ? Double(r.avgDwellMs) / 1000.0 : 6.0
-                    return KruzRustEngine.rankReelV16(
-                        ReelRankInputV16(
-                            watchRatio: min(3.0, avgWatchSecs / 15.0),
-                            rewatches: Double(r.rewatches),
-                            avgWatchSecs: avgWatchSecs,
-                            likes: Double(r.likes),
-                            comments: Double(max(r.commentCount, r.comments.count)),
-                            shares: Double(r.shares),
-                            saves: r.bookmarked ? 1.0 : 0.0,
-                            skips: Double(r.skips),
-                            affinity: aff,
-                            ageHours: parseRelativeAgeHours(r.timeAgo)
-                        )
-                    )
-                }
-                return score(a) > score(b)
+                )
+                return (r, s)
             }
+            return scored.sorted { $0.1 > $1.1 }.map { $0.0 }
         }
     }
 
@@ -513,9 +512,11 @@ struct ReelsView: View {
                     .buttonStyle(.plain)
                 }
 
-                Text(reel.caption)
-                    .font(.system(size: 13.5))
-                    .foregroundColor(.white.opacity(0.94))
+                if !reel.caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(reel.caption)
+                        .font(.system(size: 13.5))
+                        .foregroundColor(.white.opacity(0.94))
+                }
                 HStack(spacing: 12) {
                     Label(reel.soundTitle, systemImage: "music.note")
                         .font(.system(size: 12))
@@ -628,24 +629,22 @@ struct ReelsView: View {
                     let isSelfReel = !userHandle.isEmpty && reel.creatorHandle.caseInsensitiveCompare(userHandle) == .orderedSame
                     if isSelfReel, let cb = onOpenPostAnalytics {
                         Button { cb(reel.id) } label: {
-                            VStack(spacing: 2) {
-                                Image(systemName: "eye.fill")
-                                    .font(.system(size: 17))
-                                    .foregroundColor(.white.opacity(0.9))
-                                Text(fmt(reel.views))
+                            VStack(spacing: 3) {
+                                KruzViewsBarsIcon(size: 17, color: .white.opacity(0.92))
+                                Text(KruzFormat.compactCount(reel.views))
                                     .font(.system(size: 11, weight: .semibold))
-                                    .foregroundColor(.white.opacity(0.9))
+                                    .monospacedDigit()
+                                    .foregroundColor(.white.opacity(0.92))
                             }
                         }
                         .buttonStyle(.plain)
                     } else {
-                        VStack(spacing: 2) {
-                            Image(systemName: "eye.fill")
-                                .font(.system(size: 17))
-                                .foregroundColor(.white.opacity(0.9))
-                            Text(fmt(reel.views))
+                        VStack(spacing: 3) {
+                            KruzViewsBarsIcon(size: 17, color: .white.opacity(0.92))
+                            Text(KruzFormat.compactCount(reel.views))
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.9))
+                                .monospacedDigit()
+                                .foregroundColor(.white.opacity(0.92))
                         }
                     }
                 }

@@ -151,6 +151,7 @@ fun SettingsPrivacySheet(
         }
         add(SettingsCategory("dm_privacy", KruzIcons.ChatCircle, "Direct messages", "Choose who can message you & manage requests"))
         add(SettingsCategory("privacy", KruzIcons.LockSimpleFill, "Privacy & AI permissions", "Manage what AI agents can access · $aiEnabled/${aiSwitches.size} ON"))
+        add(SettingsCategory("devices", KruzIcons.ShieldCheckFill, "Devices & active sessions", "See logged-in devices & remotely sign out"))
         add(SettingsCategory("notifications", KruzIcons.Bell, "Notifications", notifSummary))
         add(SettingsCategory("display", KruzIcons.PaintBrush, "Display & data saver", "${themeMode.label} theme · Data Saver ${if (dataSaver) "ON" else "OFF"}"))
         add(SettingsCategory("about", KruzIcons.Info, "Additional resources", "About Kruz · Version ${KruzAppUpdater.currentVersionName} · Campus terms"))
@@ -165,6 +166,7 @@ fun SettingsPrivacySheet(
         "affiliates" -> "Organization affiliates"
         "dm_privacy" -> "Direct messages"
         "privacy" -> "Privacy & AI permissions"
+        "devices" -> "Devices & active sessions"
         "notifications" -> "Notifications"
         "display" -> "Display & data saver"
         "about" -> "Additional resources"
@@ -861,7 +863,7 @@ fun SettingsPrivacySheet(
                 var inviteHandle by remember { mutableStateOf("") }
                 var inviteBusy by remember { mutableStateOf(false) }
                 var statusMsg by remember { mutableStateOf<String?>(null) }
-                var affiliates by remember { mutableStateOf<List<Triple<String, String, String>>>(emptyList()) }
+                var affiliates by remember { mutableStateOf<List<com.kruz.app.model.KruzOrgAffiliateItem>>(emptyList()) }
 
                 suspend fun refreshAffiliates() {
                     KruzSupabaseClient.listOrgAffiliates().onSuccess { arr ->
@@ -871,7 +873,23 @@ fun SettingsPrivacySheet(
                                 val h = KruzSupabaseClient.optClean(obj, "handle") ?: ""
                                 val n = KruzSupabaseClient.optClean(obj, "display_name") ?: h
                                 val st = KruzSupabaseClient.optClean(obj, "status") ?: "pending"
-                                if (h.isNotBlank()) add(Triple(h, n, st))
+                                val av = KruzSupabaseClient.optClean(obj, "avatar_url")
+                                val tier = KruzSupabaseClient.optClean(obj, "account_tier").orEmpty()
+                                val sq = KruzSupabaseClient.optClean(obj, "avatar_shape") == "square" || tier.startsWith("org_")
+                                val gov = tier == "gov_school"
+                                if (h.isNotBlank()) {
+                                    add(
+                                        com.kruz.app.model.KruzOrgAffiliateItem(
+                                            handle = h,
+                                            displayName = n,
+                                            status = st,
+                                            avatarUrl = av,
+                                            isSquare = sq,
+                                            verified = tier.isNotBlank() && tier != "free",
+                                            isGov = gov,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }
@@ -981,19 +999,30 @@ fun SettingsPrivacySheet(
                             )
                         }
                     } else {
-                        items(affiliates, key = { it.first }) { (handle, name, status) ->
+                        items(affiliates, key = { it.handle }) { aff ->
+                            val isAffiliated = aff.status.equals("accepted", ignoreCase = true) || aff.status.equals("verified", ignoreCase = true)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
+                                KruzAvatar(
+                                    initials = aff.displayName.take(2).uppercase().ifBlank { "K" },
+                                    colorHex = 0xFF2E323B,
+                                    avatarUrl = aff.avatarUrl,
+                                    size = 38.dp,
+                                    isSquare = aff.isSquare,
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(name, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(aff.displayName, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        if (aff.verified) VerifiedBadge(size = 13.dp, isOrg = aff.isSquare, isGov = aff.isGov)
+                                    }
                                     Text(
-                                        "@$handle · ${if (status == "accepted") "Affiliated" else "Invite pending"}",
-                                        color = p.inkMuted,
+                                        "@${aff.handle} · ${if (isAffiliated) "Affiliated" else "Invite pending"}",
+                                        color = if (isAffiliated) p.emerald else p.inkMuted,
                                         fontSize = 12.sp,
                                     )
                                 }
@@ -1007,14 +1036,195 @@ fun SettingsPrivacySheet(
                                         .background(p.bgCard)
                                         .clickable {
                                             scope.launch {
-                                                KruzSupabaseClient.removeOrgAffiliate(handle).onSuccess {
-                                                    statusMsg = "Removed @$handle"
+                                                KruzSupabaseClient.removeOrgAffiliate(aff.handle).onSuccess {
+                                                    statusMsg = "Removed @${aff.handle}"
                                                     refreshAffiliates()
                                                 }
                                             }
                                         }
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            "devices" -> {
+                val scope = rememberCoroutineScope()
+                var loadingSessions by remember { mutableStateOf(true) }
+                var sessions by remember { mutableStateOf<List<com.kruz.app.model.KruzDeviceSessionItem>>(emptyList()) }
+                var busyId by remember { mutableStateOf<String?>(null) }
+
+                suspend fun refreshSessions() {
+                    loadingSessions = true
+                    KruzSupabaseClient.listMyDeviceSessions(ctx)
+                        .onSuccess { sessions = it }
+                        .onFailure { onToast(it.message ?: "Could not load sessions") }
+                    loadingSessions = false
+                }
+
+                LaunchedEffect(Unit) { refreshSessions() }
+
+                val currentSess = sessions.firstOrNull { it.isCurrent && it.status == "active" }
+                val otherActive = sessions.filter { !it.isCurrent && it.status == "active" }
+                val recentRevoked = sessions.filter { it.status == "revoked" }
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f).kruzImeNavPadding(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (loadingSessions && sessions.isEmpty()) {
+                        item {
+                            Text("Loading active devices...", color = p.inkMuted, fontSize = 13.5.sp)
+                        }
+                    }
+                    if (currentSess != null) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("THIS DEVICE", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(p.bgSubtle)
+                                        .border(1.dp, p.emerald.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(currentSess.deviceName, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "This device",
+                                            color = p.emerald,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.clip(CircleShape).background(p.emerald.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                    val sub = listOf("${currentSess.osName} ${currentSess.osVersion}".trim(), currentSess.appOrBrowser, currentSess.locationLabel, currentSess.ipAddress).filter { it.isNotBlank() }.joinToString(" · ")
+                                    if (sub.isNotBlank()) Text(sub, color = p.inkSecondary, fontSize = 12.5.sp)
+                                }
+                            }
+                        }
+                    }
+                    if (otherActive.isNotEmpty()) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("OTHER ACTIVE DEVICES (${otherActive.size})", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                                Text(
+                                    "Log out all others",
+                                    color = p.crimson,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable {
+                                        scope.launch {
+                                            KruzSupabaseClient.revokeAllOtherDeviceSessions(ctx)
+                                                .onSuccess {
+                                                    onToast("Signed out all other devices")
+                                                    refreshSessions()
+                                                }
+                                                .onFailure { onToast(it.message ?: "Failed to sign out devices") }
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        items(otherActive, key = { it.id }) { s ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(s.deviceName, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    val sub = listOf("${s.osName} ${s.osVersion}".trim(), s.appOrBrowser, s.locationLabel, s.ipAddress).filter { it.isNotBlank() }.joinToString(" · ")
+                                    if (sub.isNotBlank()) Text(sub, color = p.inkSecondary, fontSize = 12.sp)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (!s.verifiedByUser) {
+                                        Text(
+                                            "Yes, it was me",
+                                            color = p.inkPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(p.bgCard)
+                                                .clickable(enabled = busyId != s.id) {
+                                                    busyId = s.id
+                                                    scope.launch {
+                                                        KruzSupabaseClient.confirmLoginSession(s.id).onSuccess { refreshSessions() }
+                                                        busyId = null
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        )
+                                    } else {
+                                        Text("Verified", color = p.emerald, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 6.dp))
+                                    }
+                                    Text(
+                                        "Log out",
+                                        color = p.crimson,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(p.crimson.copy(alpha = 0.14f))
+                                            .clickable(enabled = busyId != s.id) {
+                                                busyId = s.id
+                                                scope.launch {
+                                                    KruzSupabaseClient.revokeDeviceSession(s.id).onSuccess {
+                                                        onToast("Signed out ${s.deviceName}")
+                                                        refreshSessions()
+                                                    }
+                                                    busyId = null
+                                                }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(p.crimson.copy(alpha = 0.12f))
+                                .clickable {
+                                    scope.launch {
+                                        KruzSupabaseClient.revokeAllOtherDeviceSessions(ctx)
+                                        onLogout()
+                                    }
+                                }
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Log out all devices (including this one)", color = p.crimson, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (recentRevoked.isNotEmpty()) {
+                        item {
+                            Text("RECENTLY SIGNED OUT", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                        }
+                        items(recentRevoked.take(8), key = { "rev-${it.id}" }) { s ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(s.deviceName, color = p.inkSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text("Signed out", color = p.inkMuted, fontSize = 12.sp)
                             }
                         }
                     }

@@ -50,7 +50,9 @@ import {
   RepostGlyph,
   ShareUpGlyph,
   VerifiedSeal,
+  ViewsGlyph,
 } from './Icons';
+import { fmtCompactCount } from '../utils/formatCount';
 import { EmbeddedSpaceCard } from './CreateSpaceModal';
 
 interface PulseFeedViewProps {
@@ -107,6 +109,9 @@ interface PulseFeedViewProps {
   onOpenShareSheet?: (post: PulsePost) => void;
   onQuotePost?: (post: PulsePost) => void;
   onDeletePost?: (postId: string) => void;
+  onEditPost?: (post: PulsePost) => void;
+  onEditReply?: (postId: string, reply: PostReply) => void;
+  onOpenEditHistory?: (kind: 'post' | 'comment', id: string, title?: string) => void;
   onQuickCreatePost?: (body: string) => void;
   onOpenFullComposer?: () => void;
   pinnedPostId?: string | null;
@@ -122,8 +127,7 @@ interface PulseFeedViewProps {
 }
 
 function fmt(n: number) {
-  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K`;
-  return String(n);
+  return fmtCompactCount(n);
 }
 
 function totalRepliesCount(replies: PostReply[]): number {
@@ -197,6 +201,9 @@ export function PulseFeedView({
   onOpenShareSheet,
   onQuotePost,
   onDeletePost,
+  onEditPost,
+  onEditReply,
+  onOpenEditHistory,
   pinnedPostId = null,
   onTogglePinPost,
   onOpenPremium,
@@ -213,6 +220,7 @@ export function PulseFeedView({
   const [replyImage, setReplyImage] = useState<string | null>(null);
   const [replyTarget, setReplyTarget] = useState<{ id: string; handle: string } | null>(null);
   const [focusedReplyId, setFocusedReplyId] = useState<string | null>(initialFocusedReplyId);
+  const [expandedAncestorsForId, setExpandedAncestorsForId] = useState<string | null>(null);
   const [expandedReplyIds, setExpandedReplyIds] = useState<Record<string, boolean>>({});
   const [highlightedReplyId, setHighlightedReplyId] = useState<string | null>(null);
   const [replySort, setReplySort] = useState<ReplySort>('relevant');
@@ -270,6 +278,15 @@ export function PulseFeedView({
       const isPinned = pinnedPostId === post.id;
       const curPerm = replyPermMap[post.id] || 'Everyone';
       return [
+        ...(onEditPost
+          ? [
+              {
+                label: 'Edit post',
+                icon: <PencilSimpleLine size={17} />,
+                onClick: () => onEditPost(post),
+              },
+            ]
+          : []),
         {
           label: isPinned ? 'Unpin from profile' : 'Pin to profile',
           icon: <PushPin size={17} weight={isPinned ? 'fill' : 'regular'} />,
@@ -341,6 +358,15 @@ export function PulseFeedView({
         (currentUser.handle && normHandle(reply.author.handle) === normHandle(currentUser.handle)),
     );
     return [
+      ...(isSelf && onEditReply
+        ? [
+            {
+              label: 'Edit reply',
+              icon: <PencilSimpleLine size={17} />,
+              onClick: () => onEditReply(postId, reply),
+            },
+          ]
+        : []),
       ...(isSelf && onDeleteReply
         ? [
             {
@@ -786,6 +812,18 @@ export function PulseFeedView({
                 {isRootAuthor && <span className="k-author-pill">Author</span>}
                 <span className="t-topic">@{reply.author.handle}</span>
                 <span className="t-time">· {reply.timeAgo}</span>
+                {(reply.editedAt || (reply.editCount ?? 0) > 0) && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenEditHistory?.('comment', reply.id, 'Reply edit history');
+                    }}
+                    style={{ fontSize: 11.5, color: 'var(--ink-muted)', textDecoration: 'underline', textUnderlineOffset: 2, padding: 0, background: 'transparent', border: 'none', cursor: 'pointer' }}
+                  >
+                    Edited
+                  </button>
+                )}
               </span>
               <KruzMoreMenu
                 items={buildReplyMenuItems(reply, activePost.id, focalReply?.id ?? null)}
@@ -1009,7 +1047,7 @@ export function PulseFeedView({
           onScroll={(e) => setThreadScrolled((e.currentTarget.scrollTop || 0) > 6)}
           style={{ paddingBottom: 24 }}
         >
-          {/* Ancestor chain with continuous vertical connecting rails when drilled into a reply */}
+          {/* Ancestor chain with continuous rails + X-style collapsed gap when 2+ replies sit above */}
           {focalReply && (
             <>
               {renderAncestor(
@@ -1028,24 +1066,125 @@ export function PulseFeedView({
                 () => onToggleRepost(activePost.id),
                 () => setReplyTarget(null),
               )}
-              {ancestorReplies.map((anc) =>
-                renderAncestor(
-                  anc.id,
-                  anc.author,
-                  anc.timeAgo,
-                  anc.body,
-                  anc.imageUrl,
-                  anc.likes,
-                  Boolean(anc.liked),
-                  anc.reposts ?? 0,
-                  Boolean(anc.reposted),
-                  totalRepliesCount(anc.replies ?? []),
-                  () => setFocusedReplyId(anc.id),
-                  () => onToggleReplyLike(activePost.id, anc.id),
-                  () => onToggleReplyRepost(activePost.id, anc.id),
-                  () => setReplyTarget({ id: anc.id, handle: anc.author.handle }),
-                ),
-              )}
+              {(() => {
+                const shouldCollapse = ancestorReplies.length >= 2 && expandedAncestorsForId !== focalReply.id;
+                if (shouldCollapse) {
+                  const hiddenAncestors = ancestorReplies.slice(0, -1);
+                  const immediateParent = ancestorReplies[ancestorReplies.length - 1];
+                  const uniqueAuthors = Array.from(new Map(hiddenAncestors.map((a) => [a.author.handle.toLowerCase(), a.author])).values()).slice(0, 3);
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedAncestorsForId(focalReply.id)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 11,
+                          padding: '4px 16px 10px',
+                          width: '100%',
+                          background: 'transparent',
+                          border: 'none',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: 38,
+                            flexShrink: 0,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: 4,
+                          }}
+                          aria-hidden="true"
+                        >
+                          <span style={{ width: 3.5, height: 3.5, borderRadius: '50%', background: 'var(--border-strong)' }} />
+                          <span style={{ width: 3.5, height: 3.5, borderRadius: '50%', background: 'var(--border-strong)' }} />
+                          <span style={{ width: 3.5, height: 3.5, borderRadius: '50%', background: 'var(--border-strong)' }} />
+                        </div>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                          <div style={{ display: 'inline-flex', alignItems: 'center' }}>
+                            {uniqueAuthors.map((u, ui) => (
+                              <span
+                                key={u.handle || ui}
+                                style={{
+                                  marginLeft: ui === 0 ? 0 : -6,
+                                  borderRadius: u.avatarShape === 'square' ? 5 : '50%',
+                                  border: '1.5px solid var(--bg-canvas)',
+                                  display: 'inline-flex',
+                                }}
+                              >
+                                <Avatar initials={u.initials} color={u.accentColor} src={u.avatarUrl} shape={u.avatarShape} size={18} />
+                              </span>
+                            ))}
+                          </div>
+                          <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--brand)' }}>
+                            Show {hiddenAncestors.length} earlier {hiddenAncestors.length === 1 ? 'reply' : 'replies'}
+                          </span>
+                        </div>
+                      </button>
+                      {renderAncestor(
+                        immediateParent.id,
+                        immediateParent.author,
+                        immediateParent.timeAgo,
+                        immediateParent.body,
+                        immediateParent.imageUrl,
+                        immediateParent.likes,
+                        Boolean(immediateParent.liked),
+                        immediateParent.reposts ?? 0,
+                        Boolean(immediateParent.reposted),
+                        totalRepliesCount(immediateParent.replies ?? []),
+                        () => setFocusedReplyId(immediateParent.id),
+                        () => onToggleReplyLike(activePost.id, immediateParent.id),
+                        () => onToggleReplyRepost(activePost.id, immediateParent.id),
+                        () => setReplyTarget({ id: immediateParent.id, handle: immediateParent.author.handle }),
+                      )}
+                    </>
+                  );
+                }
+                return (
+                  <>
+                    {ancestorReplies.length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedAncestorsForId(null)}
+                        style={{
+                          padding: '0 16px 6px 65px',
+                          background: 'transparent',
+                          border: 'none',
+                          cursor: 'pointer',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          color: 'var(--ink-muted)',
+                          textAlign: 'left',
+                        }}
+                      >
+                        Hide earlier replies
+                      </button>
+                    )}
+                    {ancestorReplies.map((anc) =>
+                      renderAncestor(
+                        anc.id,
+                        anc.author,
+                        anc.timeAgo,
+                        anc.body,
+                        anc.imageUrl,
+                        anc.likes,
+                        Boolean(anc.liked),
+                        anc.reposts ?? 0,
+                        Boolean(anc.reposted),
+                        totalRepliesCount(anc.replies ?? []),
+                        () => setFocusedReplyId(anc.id),
+                        () => onToggleReplyLike(activePost.id, anc.id),
+                        () => onToggleReplyRepost(activePost.id, anc.id),
+                        () => setReplyTarget({ id: anc.id, handle: anc.author.handle }),
+                      ),
+                    )}
+                  </>
+                );
+              })()}
             </>
           )}
 
@@ -1236,7 +1375,24 @@ export function PulseFeedView({
             {!focalReply && activePost.quotedPost && renderQuotedCard(activePost.quotedPost)}
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, color: 'var(--ink-muted)', paddingTop: 2 }}>
-              <span>{focalTime}</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span>{focalTime}</span>
+                {((focalReply ? (focalReply.editedAt || (focalReply.editCount ?? 0) > 0) : (activePost.editedAt || (activePost.editCount ?? 0) > 0))) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenEditHistory?.(
+                        focalReply ? 'comment' : 'post',
+                        focalReply ? focalReply.id : activePost.id,
+                        focalReply ? 'Reply edit history' : 'Post edit history',
+                      )
+                    }
+                    style={{ fontSize: 12, color: 'var(--ink-muted)', textDecoration: 'underline', textUnderlineOffset: 2, padding: 0, background: 'transparent', border: 'none', cursor: 'pointer' }}
+                  >
+                    · Edited
+                  </button>
+                )}
+              </span>
               {(!focalReply || focalViews > 0) && (() => {
                 const isSelfFocal = !focalReply && Boolean(currentUser.handle) && activePost.author.handle.toLowerCase() === currentUser.handle.replace(/^@+/, '').toLowerCase();
                 if (isSelfFocal && onOpenPostAnalytics) {
@@ -1244,15 +1400,15 @@ export function PulseFeedView({
                     <button
                       type="button"
                       onClick={() => onOpenPostAnalytics(activePost.id)}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5, color: 'var(--ink-muted)', padding: '2px 6px', borderRadius: 8 }}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5, color: 'var(--ink-muted)', padding: '2px 6px', borderRadius: 8, fontVariantNumeric: 'tabular-nums' }}
                     >
-                      <ChartBar size={14} weight="bold" color="var(--ink-secondary)" />
+                      <ViewsGlyph size={14} color="var(--ink-secondary)" />
                       <span><strong style={{ color: 'var(--ink-secondary)' }}>{fmt(focalViews)}</strong> {focalViews === 1 ? 'view' : 'views'}</span>
                     </button>
                   );
                 }
                 return (
-                  <span>
+                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>
                     <strong style={{ color: 'var(--ink-secondary)' }}>{fmt(focalViews)}</strong> {focalViews === 1 ? 'view' : 'views'}
                   </span>
                 );
@@ -1956,6 +2112,8 @@ export function PulseFeedView({
                   }}
                   onOpenPostMarket={onOpenPostMarket}
                   onOpenPostAnalytics={onOpenPostAnalytics}
+                  onEditPost={onEditPost}
+                  onOpenEditHistory={onOpenEditHistory ? (p) => onOpenEditHistory('post', p.id, 'Post edit history') : undefined}
                   onOpenShareSheet={onOpenShareSheet}
                   onVotePoll={onVotePoll}
                   currentUserId={currentUserId}

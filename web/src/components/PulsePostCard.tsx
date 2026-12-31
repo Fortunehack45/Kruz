@@ -1,7 +1,8 @@
 import { memo } from 'react';
-import { CaretRight, ChartBar, CheckCircle, Coins, Crown, EyeSlash, Flag, Globe, PushPin, Repeat, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
+import { CaretRight, CheckCircle, Coins, Crown, EyeSlash, Flag, Globe, PencilSimple, PushPin, Repeat, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
 import { EmbeddedSpaceCard } from './CreateSpaceModal';
 import type { AudioSpace, PostMediaItem, PostReply, PulsePost, RepostedCommentItem, UserProfile } from '../types';
+import { fmtCompactCount } from '../utils/formatCount';
 import { Avatar } from './Avatar';
 import {
   AffiliateBadge,
@@ -12,6 +13,7 @@ import {
   RepostGlyph,
   ShareUpGlyph,
   VerifiedSeal,
+  ViewsGlyph,
 } from './Icons';
 import { KruzMoreMenu, type KruzMenuAction } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
@@ -19,8 +21,7 @@ import { InlinePostTombstone, resolveTombstoneReason } from './PostTombstone';
 import { RichText } from './RichText';
 
 function fmtCount(n: number) {
-  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K`;
-  return String(n);
+  return fmtCompactCount(n);
 }
 
 export function totalPulseRepliesCount(replies: PostReply[]): number {
@@ -147,6 +148,8 @@ export interface PulsePostCardProps {
   onOpenShareSheet?: (post: PulsePost) => void;
   onVotePoll?: (postId: string, optionId: string) => void;
   onTogglePinPost?: (postId: string) => void;
+  onEditPost?: (post: PulsePost) => void;
+  onOpenEditHistory?: (post: PulsePost) => void;
   onDeletePost?: (postId: string) => void;
   currentUserId?: string | null;
   activeSpaceId?: string | null;
@@ -203,6 +206,8 @@ export const PulsePostCard = memo(function PulsePostCard({
   onOpenShareSheet,
   onVotePoll,
   onTogglePinPost,
+  onEditPost,
+  onOpenEditHistory,
   onDeletePost,
   currentUserId,
   activeSpaceId,
@@ -235,6 +240,15 @@ export const PulsePostCard = memo(function PulsePostCard({
                     onTogglePinPost(post.id);
                     onToast?.(isPinned ? 'Unpinned' : 'Pinned to profile');
                   },
+                },
+              ]
+            : []),
+          ...(onEditPost
+            ? [
+                {
+                  label: 'Edit post',
+                  icon: <PencilSimple size={17} />,
+                  onClick: () => onEditPost(post),
                 },
               ]
             : []),
@@ -361,6 +375,29 @@ export const PulsePostCard = memo(function PulsePostCard({
               </div>
               <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
                 @{post.author.handle} · {post.timeAgo}
+                {(post.editedAt || (post.editCount ?? 0) > 0) && (
+                  <>
+                    {' · '}
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenEditHistory?.(post);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.stopPropagation();
+                          e.preventDefault();
+                          onOpenEditHistory?.(post);
+                        }
+                      }}
+                      style={{ color: 'var(--ink-muted)', textDecoration: 'underline', textDecorationStyle: 'dotted', cursor: 'pointer' }}
+                    >
+                      Edited
+                    </span>
+                  </>
+                )}
               </div>
             </button>
             <KruzMoreMenu items={resolvedMenuItems} iconSize={19} ariaLabel="Post options" />
@@ -517,7 +554,7 @@ export const PulsePostCard = memo(function PulsePostCard({
             <div className="k-footer-left">
               <button type="button" className="x-action" onClick={() => onOpenPost?.(post.id)} aria-label="Reply">
                 <ReplyGlyph size={18} />
-                {replyCount > 0 && <span>{replyCount}</span>}
+                {replyCount > 0 && <span>{fmtCount(replyCount)}</span>}
               </button>
               <button
                 type="button"
@@ -549,7 +586,7 @@ export const PulsePostCard = memo(function PulsePostCard({
                 style={{ cursor: isOwn && onOpenPostAnalytics ? 'pointer' : 'default' }}
                 aria-label={isOwn && onOpenPostAnalytics ? `View analytics (${post.views} views)` : `${post.views} views`}
               >
-                <ChartBar size={17} />
+                <ViewsGlyph size={16} />
                 <span>{fmtCount(post.views)}</span>
               </button>
             </div>
@@ -666,6 +703,29 @@ export const PulsePostCard = memo(function PulsePostCard({
                       </div>
                       <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
                         @{part.author.handle} · {part.timeAgo}
+                        {(part.editedAt || (part.editCount ?? 0) > 0) && (
+                          <>
+                            {' · '}
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenEditHistory?.(part);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.stopPropagation();
+                                  e.preventDefault();
+                                  onOpenEditHistory?.(part);
+                                }
+                              }}
+                              style={{ color: 'var(--ink-muted)', textDecoration: 'underline', textDecorationStyle: 'dotted', cursor: 'pointer' }}
+                            >
+                              Edited
+                            </span>
+                          </>
+                        )}
                       </div>
                     </button>
                     {idx === 0 && <KruzMoreMenu items={resolvedMenuItems} iconSize={19} ariaLabel="Post options" />}
@@ -735,7 +795,7 @@ export const PulsePostCard = memo(function PulsePostCard({
                     <div className="k-footer-left">
                       <button type="button" className="x-action" onClick={() => onOpenPost?.(part.id)} aria-label="Reply">
                         <ReplyGlyph size={18} />
-                        {partReplyCount > 0 && <span>{partReplyCount}</span>}
+                        {partReplyCount > 0 && <span>{fmtCount(partReplyCount)}</span>}
                       </button>
                       <button
                         type="button"
@@ -767,7 +827,7 @@ export const PulsePostCard = memo(function PulsePostCard({
                         style={{ cursor: isOwn && onOpenPostAnalytics ? 'pointer' : 'default' }}
                         aria-label={isOwn && onOpenPostAnalytics ? `View analytics (${part.views} views)` : `${part.views} views`}
                       >
-                        <ChartBar size={17} />
+                        <ViewsGlyph size={16} />
                         <span>{fmtCount(part.views)}</span>
                       </button>
                     </div>

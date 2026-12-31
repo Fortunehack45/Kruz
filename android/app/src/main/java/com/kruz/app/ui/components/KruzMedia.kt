@@ -4,8 +4,11 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.LruCache
 import androidx.annotation.DrawableRes
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -244,26 +247,31 @@ private fun decodeScaledVideoFrame(mmr: android.media.MediaMetadataRetriever, ca
     return scaled
 }
 
-private fun downloadUrlToFile(url: String, target: java.io.File, maxRedirects: Int = 3): Boolean {
-    var currentUrl = url
-    repeat(maxRedirects + 1) {
-        var conn: HttpURLConnection? = null
-        try {
-            conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8_000
-                readTimeout = 10_000
-                instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "KruzApp/1.0 (https://app.kruzsocial.xyz)")
-            }
-            val code = conn.responseCode
-            if (code in listOf(301, 302, 303, 307, 308)) {
-                val loc = conn.getHeaderField("Location")?.trim().orEmpty()
-                if (loc.isBlank()) return false
-                currentUrl = URL(URL(currentUrl), loc).toString()
-                return@repeat
-            }
-            if (code !in 200..299) return false
-            val cType = conn.contentType.orEmpty().lowercase()
+private val sharedKruzMediaOkHttp: OkHttpClient by lazy {
+    val dispatcher = Dispatcher().apply {
+        maxRequests = 64
+        maxRequestsPerHost = 16
+    }
+    OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+        .dispatcher(dispatcher)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .retryOnConnectionFailure(true)
+        .build()
+}
+
+private fun downloadUrlToFile(url: String, target: java.io.File): Boolean {
+    return try {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "KruzApp/1.0 (https://app.kruzsocial.xyz)")
+            .build()
+        sharedKruzMediaOkHttp.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return false
+            val cType = resp.header("Content-Type").orEmpty().lowercase()
             if (
                 cType.startsWith("video/") ||
                 cType.startsWith("text/") ||
@@ -271,14 +279,12 @@ private fun downloadUrlToFile(url: String, target: java.io.File, maxRedirects: I
             ) {
                 return false
             }
-            return conn.inputStream.use { streamToFileBounded(it, target) }
-        } catch (_: Throwable) {
-            return false
-        } finally {
-            runCatching { conn?.disconnect() }
+            val body = resp.body ?: return false
+            body.byteStream().use { streamToFileBounded(it, target) }
         }
+    } catch (_: Throwable) {
+        false
     }
-    return false
 }
 
 @Composable

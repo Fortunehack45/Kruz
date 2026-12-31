@@ -239,6 +239,11 @@ const PATH_TO_META_KEY: Record<string, string> = {
   'help-center': 'help-center',
   faq: 'faq',
   careers: 'careers',
+  career: 'careers',
+  'career-page': 'careers',
+  'careers-page': 'careers',
+  jobs: 'careers',
+  'open-roles': 'careers',
   newsroom: 'newsroom',
   blog: 'blog',
   download: 'download',
@@ -253,15 +258,25 @@ const PATH_TO_META_KEY: Record<string, string> = {
 export function resolveStaticMetaByPath(pathname: string): PageMetaEntry {
   const clean = String(pathname || '').replace(/^\/+|\/+$/g, '').toLowerCase();
   if (clean.startsWith('blog/')) return PAGE_META_MAP.blog;
-  if (clean.startsWith('careers/')) return PAGE_META_MAP.careers;
+  if (
+    clean.startsWith('careers/') ||
+    clean.startsWith('career-page/') ||
+    clean.startsWith('jobs/')
+  ) {
+    return PAGE_META_MAP.careers;
+  }
   const key = PATH_TO_META_KEY[clean] || 'home';
   return PAGE_META_MAP[key] || DEFAULT_PAGE_META;
 }
 
-export function resolveAbsoluteImageUrl(img: string): string {
+export function resolveAbsoluteImageUrl(img: string, originOverride?: string): string {
   const trimmed = String(img || '').trim();
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `${SITE_ORIGIN}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+  const origin = (originOverride && /^https?:\/\/[^/]+$/i.test(originOverride.trim())
+    ? originOverride.trim()
+    : SITE_ORIGIN
+  ).replace(/\/+$/, '');
+  return `${origin}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
 }
 
 export function escapeHtmlAttr(str: string): string {
@@ -272,9 +287,17 @@ export function escapeHtmlAttr(str: string): string {
     .replace(/>/g, '&gt;');
 }
 
-export function injectMetaIntoHtml(html: string, meta: PageMetaEntry): string {
-  const fullUrl = `${SITE_ORIGIN}${meta.path.startsWith('/') ? meta.path : `/${meta.path}`}`;
-  const imageUrl = resolveAbsoluteImageUrl(meta.image);
+export function injectMetaIntoHtml(
+  html: string,
+  meta: PageMetaEntry,
+  originOverride?: string,
+): string {
+  const origin = (originOverride && /^https?:\/\/[^/]+$/i.test(originOverride.trim())
+    ? originOverride.trim()
+    : SITE_ORIGIN
+  ).replace(/\/+$/, '');
+  const fullUrl = `${origin}${meta.path.startsWith('/') ? meta.path : `/${meta.path}`}`;
+  const imageUrl = resolveAbsoluteImageUrl(meta.image, origin);
   const title = escapeHtmlAttr(meta.title);
   const desc = escapeHtmlAttr(meta.description);
   const alt = escapeHtmlAttr(meta.alt || meta.title);

@@ -1,5 +1,6 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { attachRtcSignaling, getIceServers } from './rtcSignaling.mjs';
 import {
   computeAffinityV16,
@@ -15,6 +16,7 @@ import {
 import {
   callSupabaseRpc,
   callSupabaseRpcService,
+  callSupabaseRpcWithToken,
   createAuthUserAdmin,
   fetchCommunityForOg,
   fetchGroupForOg,
@@ -175,13 +177,114 @@ function resolveCorsHeaders(req) {
   };
 }
 
-function sendJson(req, res, status, payload) {
+function sendJson(req, res, status, payload, extraHeaders = {}) {
   if (res.headersSent || res.writableEnded) return;
-  res.writeHead(status, {
+  const raw = Buffer.from(JSON.stringify(payload), 'utf8');
+  const cors = resolveCorsHeaders(req);
+  const varyParts = new Set(
+    String(cors.Vary || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
-    ...resolveCorsHeaders(req),
-  });
-  res.end(JSON.stringify(payload));
+    ...cors,
+    ...extraHeaders,
+  };
+  const acceptEnc = String(req.headers['accept-encoding'] || '').toLowerCase();
+  let body = raw;
+  if (raw.length >= 1024) {
+    varyParts.add('Accept-Encoding');
+    if (acceptEnc.includes('br')) {
+      body = zlib.brotliCompressSync(raw, {
+        params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+      });
+      headers['Content-Encoding'] = 'br';
+    } else if (acceptEnc.includes('gzip')) {
+      body = zlib.gzipSync(raw, { level: 5 });
+      headers['Content-Encoding'] = 'gzip';
+    }
+  }
+  if (varyParts.size > 0) {
+    headers.Vary = Array.from(varyParts).join(', ');
+  }
+  headers['Content-Length'] = body.length;
+  res.writeHead(status, headers);
+  res.end(body);
+}
+
+function parseUserAgentSummary(uaRaw) {
+  const ua = String(uaRaw || '');
+  let osName = '';
+  let osVersion = '';
+  let browser = '';
+  let platform = 'web';
+
+  if (/android/i.test(ua)) {
+    platform = 'android';
+    osName = 'Android';
+    const m = ua.match(/Android\s+([\d.]+)/i);
+    if (m) osVersion = m[1];
+  } else if (/iPhone|iPad|iPod/i.test(ua)) {
+    platform = 'ios';
+    osName = /iPad/i.test(ua) ? 'iPadOS' : 'iOS';
+    const m = ua.match(/OS\s+([\d_]+)/i);
+    if (m) osVersion = m[1].replace(/_/g, '.');
+  } else if (/Windows NT/i.test(ua)) {
+    osName = 'Windows';
+    const m = ua.match(/Windows NT\s+([\d.]+)/i);
+    if (m) osVersion = m[1] === '10.0' ? '10/11' : m[1];
+  } else if (/Mac OS X/i.test(ua)) {
+    osName = 'macOS';
+    const m = ua.match(/Mac OS X\s+([\d_]+)/i);
+    if (m) osVersion = m[1].replace(/_/g, '.');
+  } else if (/Linux/i.test(ua)) {
+    osName = 'Linux';
+  }
+
+  if (/Edg\//i.test(ua)) {
+    const m = ua.match(/Edg\/(\d+)/i);
+    browser = m ? `Edge ${m[1]}` : 'Edge';
+  } else if (/OPR\/|Opera/i.test(ua)) {
+    const m = ua.match(/(?:OPR|Opera)\/(\d+)/i);
+    browser = m ? `Opera ${m[1]}` : 'Opera';
+  } else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) {
+    const m = ua.match(/Chrome\/(\d+)/i);
+    browser = m ? `Chrome ${m[1]}` : 'Chrome';
+  } else if (/Firefox\//i.test(ua)) {
+    const m = ua.match(/Firefox\/(\d+)/i);
+    browser = m ? `Firefox ${m[1]}` : 'Firefox';
+  } else if (/Safari\//i.test(ua) && !/Chrome/i.test(ua)) {
+    const m = ua.match(/Version\/([\d.]+)/i);
+    browser = m ? `Safari ${m[1]}` : 'Safari';
+  }
+
+  return { osName, osVersion, browser, platform };
+}
+
+function resolveApproxLocationFromHeaders(req) {
+  const city = String(
+    req.headers['cf-ipcity'] ||
+      req.headers['x-vercel-ip-city'] ||
+      req.headers['x-city'] ||
+      '',
+  ).trim();
+  const region = String(
+    req.headers['x-vercel-ip-country-region'] ||
+      req.headers['cf-region'] ||
+      '',
+  ).trim();
+  const country = String(
+    req.headers['cf-ipcountry'] ||
+      req.headers['x-vercel-ip-country'] ||
+      req.headers['x-country'] ||
+      '',
+  ).trim();
+  const cleanCountry = country && country.toUpperCase() !== 'XX' ? country : '';
+  const safeCity = city ? decodeURIComponent(city) : '';
+  const parts = [safeCity, region && region !== safeCity ? region : '', cleanCountry].filter(Boolean);
+  return parts.join(', ') || null;
 }
 
 function sendPng(res, buf) {
@@ -2407,6 +2510,46 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (req.method === 'POST' && url.pathname === '/v1/auth/register-session') {
+      const authHeader = String(req.headers.authorization || '');
+      const user = await verifyBearerUser(authHeader);
+      if (!user) {
+        return sendJson(req, res, 401, { ok: false, error: 'Authentication required' });
+      }
+      const body = await readJsonBody(req);
+      const uaRaw = String(body.user_agent || req.headers['user-agent'] || '').slice(0, 360);
+      const parsedUa = parseUserAgentSummary(uaRaw);
+      const rawIp = getClientIp(req);
+      const ipAddress = rawIp && rawIp !== 'unknown' && !/^(127\.|::1$|::ffff:127\.)/.test(rawIp) ? rawIp : null;
+      const locationLabel =
+        String(body.location_label || '').trim() ||
+        resolveApproxLocationFromHeaders(req) ||
+        null;
+      const isNewLogin = body.is_new_login !== false;
+
+      const rpc = await callSupabaseRpcWithToken(
+        'register_login_session',
+        {
+          p_device_key: String(body.device_key || '').trim(),
+          p_platform: String(body.platform || parsedUa.platform || 'unknown').trim().toLowerCase(),
+          p_device_name: String(body.device_name || `${parsedUa.browser || 'Kruz'} on ${parsedUa.osName || 'device'}`).trim(),
+          p_os_name: String(body.os_name || parsedUa.osName || '').trim(),
+          p_os_version: String(body.os_version || parsedUa.osVersion || '').trim(),
+          p_browser_or_app: String(body.browser_or_app || parsedUa.browser || '').trim(),
+          p_app_version: String(body.app_version || '').trim(),
+          p_ip_address: ipAddress,
+          p_location_label: locationLabel,
+          p_user_agent: uaRaw || null,
+          p_is_new_login: isNewLogin,
+        },
+        authHeader,
+      );
+      if (rpc.ok && isNewLogin) {
+        void drainPushOutboxNow().catch(() => {});
+      }
+      return sendRpcResult(req, res, rpc, 'Could not register login session.');
+    }
+
     if (req.method === 'GET' && url.pathname === '/v1/auth/check-handle') {
       const rawHandle = url.searchParams.get('handle') || '';
       const emailParam = url.searchParams.get('email') || null;
@@ -2424,7 +2567,7 @@ const server = http.createServer(async (req, res) => {
       if (!rpc.ok || !rpc.data) {
         return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not load waitlist stats' });
       }
-      return sendJson(req, res, 200, { ok: true, ...rpc.data });
+      return sendJson(req, res, 200, { ok: true, ...rpc.data }, { 'Cache-Control': 'public, max-age=30, stale-while-revalidate=60' });
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/waitlist/check') {
@@ -2562,7 +2705,7 @@ const server = http.createServer(async (req, res) => {
       if (!rpc.ok) {
         return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not load blog posts', posts: [] });
       }
-      return sendJson(req, res, 200, { ok: true, posts: Array.isArray(rpc.data) ? rpc.data : [] });
+      return sendJson(req, res, 200, { ok: true, posts: Array.isArray(rpc.data) ? rpc.data : [] }, { 'Cache-Control': 'public, max-age=30, stale-while-revalidate=60' });
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/blog/post') {
@@ -2572,7 +2715,7 @@ const server = http.createServer(async (req, res) => {
       if (!rpc.ok || !rpc.data) {
         return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not load article.' });
       }
-      return sendJson(req, res, rpc.data.ok === false ? 404 : 200, rpc.data);
+      return sendJson(req, res, rpc.data.ok === false ? 404 : 200, rpc.data, rpc.data.ok === false ? {} : { 'Cache-Control': 'public, max-age=30, stale-while-revalidate=60' });
     }
 
     // ─── v87 Public Careers (Job Postings & Applications) Routes ──────────────

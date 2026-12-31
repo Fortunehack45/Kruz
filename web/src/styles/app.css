@@ -879,16 +879,41 @@ img { display: block; }
 .x-poll-row.winner .x-poll-bar { background: rgba(255, 90, 54, 0.28); }
 .x-poll-row > span { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 7px; }
 
-/* Clean 4-action spacious footer row */
+/* Clean 4-action spacious footer row (overflow-safe down to 320px) */
 .k-card-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
   margin-top: 14px;
   padding-top: 2px;
 }
-.k-footer-left { display: inline-flex; align-items: center; gap: 20px; }
-.k-footer-right { display: inline-flex; align-items: center; gap: 14px; }
+.k-footer-left {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: clamp(8px, 3vw, 18px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.k-footer-left::-webkit-scrollbar { display: none; }
+.k-footer-left .x-action {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.k-footer-right {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.k-card, .r-post {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
 
 .x-quote { margin: 4px 0 10px; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--border-hairline); background: var(--bg-subtle); }
 .x-cashtag-bar {
@@ -1593,9 +1618,10 @@ img { display: block; }
 }
 .r-pill:active { filter: brightness(1.12); transform: scale(0.96); }
 .r-vote-pill {
-  width: 82px;
+  width: auto;
   min-width: 82px;
-  max-width: 82px;
+  max-width: none;
+  padding: 0 4px;
   flex-shrink: 0;
   height: 32px;
   border-radius: 999px;
@@ -1605,20 +1631,38 @@ img { display: block; }
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  overflow: hidden;
+  gap: 2px;
+  overflow: visible;
 }
 .r-vote-pill.up { background: var(--upvote); color: #FFFFFF; }
 .r-vote-pill.down { background: var(--downvote); color: #FFFFFF; }
 .r-vote-btn { width: 25px; height: 32px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; color: inherit; }
 .r-vote-btn:active { opacity: 0.78; }
 .r-vote-count {
-  flex: 1;
+  flex: 1 0 auto;
+  min-width: 20px;
+  padding: 0 2px;
   text-align: center;
   font-size: 12.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  overflow: hidden;
+}
+.notif-avatar-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.notif-avatar-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
 .r-comment-children { margin-left: 4px; padding-left: 12px; border-left: 1.5px solid rgba(255, 255, 255, 0.16); margin-top: 8px; }
 

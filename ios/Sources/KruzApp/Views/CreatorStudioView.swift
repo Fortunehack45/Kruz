@@ -5,7 +5,11 @@ import SwiftUI
 struct CreatorStudioView: View {
     let palette: KruzPalette
     let currentTier: SubscriptionTier
+    var currentProfile: KruzUserProfile? = nil
     let posts: [PulsePostItem]
+    var squads: [SquadThreadItem] = []
+    var communities: [CommunityItem] = []
+    var reels: [ReelCardItem] = []
     let followersCount: Int
     @Binding var marketAssets: [PostMarketAssetItem]
     @Binding var kzBalance: Double
@@ -36,7 +40,11 @@ struct CreatorStudioView: View {
     init(
         palette: KruzPalette,
         currentTier: SubscriptionTier,
+        currentProfile: KruzUserProfile? = nil,
         posts: [PulsePostItem],
+        squads: [SquadThreadItem] = [],
+        communities: [CommunityItem] = [],
+        reels: [ReelCardItem] = [],
         followersCount: Int,
         marketAssets: Binding<[PostMarketAssetItem]>,
         kzBalance: Binding<Double>,
@@ -55,7 +63,11 @@ struct CreatorStudioView: View {
     ) {
         self.palette = palette
         self.currentTier = currentTier
+        self.currentProfile = currentProfile
         self.posts = posts
+        self.squads = squads
+        self.communities = communities
+        self.reels = reels
         self.followersCount = followersCount
         self._marketAssets = marketAssets
         self._kzBalance = kzBalance
@@ -236,9 +248,9 @@ struct CreatorStudioView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Top posts")
-                    .font(.system(size: 14, weight: .heavy))
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Top performing posts")
+                    .font(.system(size: 15, weight: .heavy))
                     .foregroundColor(palette.inkPrimary)
                 if topPosts.isEmpty {
                     Text("No posts in this period yet.")
@@ -247,42 +259,231 @@ struct CreatorStudioView: View {
                         .padding(.vertical, 8)
                 } else {
                     ForEach(topPosts) { tp in
-                        Button {
-                            dismiss()
-                            onOpenPostAnalytics?(tp.id)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(tp.kind.uppercased())
-                                        .font(.system(size: 10, weight: .heavy))
-                                        .foregroundColor(palette.brand)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(palette.brand.opacity(0.12)))
-                                    Spacer()
-                                    Text("\(tp.views) views")
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundColor(palette.inkPrimary)
+                        let selfName = (currentProfile?.displayName.isEmpty == false ? currentProfile?.displayName : nil) ?? (currentProfile?.handle.isEmpty == false ? currentProfile?.handle : nil) ?? "You"
+                        let selfHandle = currentProfile?.handle ?? ""
+                        let selfInit = String(selfName.prefix(2)).uppercased()
+                        VStack(spacing: 6) {
+                            if tp.kind.lowercased() == "squad" {
+                                let found = squads.first(where: { $0.id == tp.id })
+                                let slug = found?.community ?? tp.communitySlug ?? "k/general"
+                                let commAvatar = found?.communityAvatarUrl ?? tp.communityIconUrl ?? communities.first(where: { $0.slug.caseInsensitiveCompare(slug) == .orderedSame })?.avatarUrl
+                                let titleVal = found?.title ?? (tp.title ?? "")
+                                let bodyVal = found?.body ?? tp.body
+                                let flairVal = found?.flair ?? (tp.flair ?? "")
+                                let isAnon = found?.anonymousMask ?? tp.anonymousMask
+                                let coverUrl = found?.effectiveMedia.first?.url ?? tp.mediaUrl
+                                Button {
+                                    dismiss()
+                                    onOpenPostAnalytics?(tp.id)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        HStack(spacing: 8) {
+                                            KruzAvatar(initials: String(slug.replacingOccurrences(of: "k/", with: "").prefix(2)).uppercased(), colorHex: 0x2C2C32, avatarUrl: commAvatar, size: 24)
+                                            Text("\(slug) · \(found?.timeAgo ?? String(tp.createdAt.prefix(10)))")
+                                                .font(.system(size: 12.5, weight: .bold))
+                                                .foregroundColor(palette.inkPrimary)
+                                            Spacer()
+                                        }
+                                        HStack(spacing: 6) {
+                                            if !isAnon {
+                                                KruzAvatar(initials: selfInit, colorHex: 0x2E323B, avatarUrl: currentProfile?.avatarUrl, size: 18, isSquare: currentProfile?.isSquareAvatar ?? false)
+                                            }
+                                            Text("u/\(isAnon ? "Anonymous" : selfHandle)")
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                                .foregroundColor(palette.inkSecondary)
+                                            if !isAnon && currentTier != .free {
+                                                KruzVerifiedBadge(size: 12, isOrg: currentTier.isOrg, isGov: currentTier.isGov, palette: palette)
+                                            }
+                                            if !flairVal.isEmpty {
+                                                Text(flairVal)
+                                                    .font(.system(size: 10.5, weight: .bold))
+                                                    .foregroundColor(palette.inkSecondary)
+                                                    .padding(.horizontal, 8).padding(.vertical, 2)
+                                                    .background(Capsule().fill(palette.bgCard))
+                                            }
+                                        }
+                                        if !titleVal.isEmpty {
+                                            Text(titleVal)
+                                                .font(.system(size: 16, weight: .bold))
+                                                .foregroundColor(palette.inkPrimary)
+                                                .multilineTextAlignment(.leading)
+                                        }
+                                        if !bodyVal.isEmpty {
+                                            Text(bodyVal)
+                                                .font(.system(size: 13.5))
+                                                .foregroundColor(palette.inkSecondary)
+                                                .lineLimit(3)
+                                                .multilineTextAlignment(.leading)
+                                        }
+                                        if let coverUrl, !coverUrl.isEmpty {
+                                            KruzMediaFrame(imageName: nil, urlString: coverUrl, isVideo: false)
+                                        }
+                                        HStack(spacing: 6) {
+                                            Text("↑ \(KruzFormat.compactCount(found?.score ?? tp.upvotes)) ↓")
+                                                .font(.system(size: 12, weight: .bold)).monospacedDigit()
+                                                .padding(.horizontal, 10).frame(height: 30)
+                                                .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "bubble.left")
+                                                Text(KruzFormat.compactCount(found?.commentCount ?? tp.replies)).monospacedDigit()
+                                            }
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .padding(.horizontal, 10).frame(height: 30)
+                                            .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                                            HStack(spacing: 4) {
+                                                KruzViewsBarsIcon(size: 12.5, color: palette.inkSecondary)
+                                                Text(KruzFormat.compactCount(tp.views)).monospacedDigit()
+                                            }
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .padding(.horizontal, 9).frame(height: 30)
+                                            .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                                            Spacer()
+                                        }
+                                        .foregroundColor(palette.inkSecondary)
+                                    }
+                                    .padding(14)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle))
+                                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(palette.borderHairline, lineWidth: 1))
                                 }
-                                Text((tp.title?.isEmpty == false ? tp.title : nil) ?? (tp.body.isEmpty ? "Post" : tp.body))
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundColor(palette.inkPrimary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                HStack(spacing: 14) {
-                                    Text("\(tp.likes) likes")
-                                    Text("\(tp.replies) replies")
-                                    Text("\(tp.reposts) reposts")
-                                    Text("\(tp.bookmarks) saved")
+                                .buttonStyle(.plain)
+                            } else if tp.kind.lowercased() == "reel" {
+                                let found = reels.first(where: { $0.id == tp.id })
+                                let cover = found?.thumbnailUrl ?? found?.posterUrl ?? tp.mediaUrl
+                                let cap = found?.caption ?? tp.body
+                                let snd = found?.soundTitle ?? tp.soundTitle ?? "Original audio"
+                                Button {
+                                    dismiss()
+                                    onOpenPostAnalytics?(tp.id)
+                                } label: {
+                                    ZStack(alignment: .bottomLeading) {
+                                        Color(hex: 0x141418)
+                                        if let cover, !cover.isEmpty, let u = URL(string: cover) {
+                                            AsyncImage(url: u) { img in
+                                                img.resizable().scaledToFill()
+                                            } placeholder: { Color(hex: 0x141418) }
+                                        }
+                                        LinearGradient(colors: [.black.opacity(0.28), .clear, .black.opacity(0.84)], startPoint: .top, endPoint: .bottom)
+                                        VStack {
+                                            HStack {
+                                                Text(found?.badge ?? "REEL")
+                                                    .font(.system(size: 10, weight: .heavy))
+                                                    .foregroundColor(.white)
+                                                    .padding(.horizontal, 8).padding(.vertical, 3)
+                                                    .background(Capsule().fill(Color.black.opacity(0.68)))
+                                                Spacer()
+                                            }
+                                            Spacer()
+                                        }
+                                        .padding(12)
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            HStack(spacing: 7) {
+                                                KruzAvatar(initials: selfInit, colorHex: 0x2E323B, avatarUrl: currentProfile?.avatarUrl, size: 28, isSquare: currentProfile?.isSquareAvatar ?? false)
+                                                Text(selfName).font(.system(size: 13.5, weight: .bold)).foregroundColor(.white)
+                                                if currentTier != .free {
+                                                    KruzVerifiedBadge(size: 12, isOrg: currentTier.isOrg, isGov: currentTier.isGov, palette: palette)
+                                                }
+                                                Text("@\(selfHandle)").font(.system(size: 11.5)).foregroundColor(.white.opacity(0.78))
+                                            }
+                                            if !cap.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                                Text(cap).font(.system(size: 13)).foregroundColor(.white.opacity(0.95)).lineLimit(2).multilineTextAlignment(.leading)
+                                            }
+                                            Label(snd, systemImage: "music.note")
+                                                .font(.system(size: 11, weight: .semibold)).foregroundColor(.white)
+                                                .padding(.horizontal, 9).padding(.vertical, 4)
+                                                .background(Capsule().fill(Color.black.opacity(0.6)))
+                                        }
+                                        .padding(.leading, 14).padding(.trailing, 64).padding(.bottom, 14)
+                                        VStack(spacing: 10) {
+                                            VStack(spacing: 2) {
+                                                Image(systemName: "heart.fill").font(.system(size: 20)).foregroundColor(.white)
+                                                Text(KruzFormat.compactCount(found?.likes ?? tp.likes)).font(.system(size: 10.5, weight: .bold)).monospacedDigit().foregroundColor(.white)
+                                            }
+                                            VStack(spacing: 2) {
+                                                Image(systemName: "ellipsis.bubble.fill").font(.system(size: 19)).foregroundColor(.white)
+                                                Text(KruzFormat.compactCount(found?.commentCount ?? tp.replies)).font(.system(size: 10.5, weight: .bold)).monospacedDigit().foregroundColor(.white)
+                                            }
+                                            VStack(spacing: 2) {
+                                                KruzViewsBarsIcon(size: 15, color: .white.opacity(0.92))
+                                                Text(KruzFormat.compactCount(tp.views)).font(.system(size: 10.5, weight: .bold)).monospacedDigit().foregroundColor(.white.opacity(0.92))
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                                        .padding(.trailing, 12).padding(.bottom, 14)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 270)
+                                    .clipShape(RoundedRectangle(cornerRadius: 20))
+                                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.08), lineWidth: 1))
                                 }
-                                .font(.system(size: 11.5))
-                                .foregroundColor(palette.inkMuted)
+                                .buttonStyle(.plain)
+                            } else {
+                                let found = posts.first(where: { $0.id == tp.id })
+                                let pulse = found ?? PulsePostItem(
+                                    id: tp.id,
+                                    authorId: currentProfile?.id ?? "",
+                                    authorName: selfName,
+                                    handle: selfHandle,
+                                    campus: tp.campus ?? (currentProfile?.campus ?? "ALL"),
+                                    initials: selfInit,
+                                    avatarUrl: currentProfile?.avatarUrl,
+                                    isSquareAvatar: currentProfile?.isSquareAvatar ?? false,
+                                    accentHex: 0x2E323B,
+                                    verified: currentTier != .free,
+                                    isOrg: currentTier.isOrg,
+                                    isGov: currentTier.isGov,
+                                    affiliatedOrg: currentProfile?.affiliatedOrg,
+                                    affiliatedOrgAvatarUrl: currentProfile?.affiliatedOrgAvatarUrl,
+                                    timeAgo: String(tp.createdAt.prefix(10)),
+                                    timestampFull: tp.createdAt,
+                                    createdAtIso: tp.createdAt,
+                                    category: "for-you",
+                                    body: tp.body,
+                                    mediaItems: tp.mediaItems,
+                                    edited: tp.editedAt != nil,
+                                    views: tp.views,
+                                    likes: tp.likes,
+                                    reposts: tp.reposts,
+                                    bookmarks: tp.bookmarks,
+                                    editedAt: tp.editedAt,
+                                    editCount: tp.editCount
+                                )
+                                KruzPulsePostCard(
+                                    palette: palette,
+                                    post: pulse,
+                                    viewCountOverride: tp.views,
+                                    currentUserHandle: selfHandle,
+                                    onOpenPost: { _ in dismiss(); onOpenPostAnalytics?(tp.id) },
+                                    onOpenPostAnalytics: { pid in dismiss(); onOpenPostAnalytics?(pid) }
+                                )
+                                .padding(.horizontal, -14)
                             }
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+
+                            Button {
+                                dismiss()
+                                onOpenPostAnalytics?(tp.id)
+                            } label: {
+                                HStack {
+                                    Text("\(KruzFormat.compactCount(tp.views)) views · \(KruzFormat.compactCount(tp.engagements)) eng (\(String(format: "%.1f%%", tp.engagementRate)))")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .monospacedDigit()
+                                        .foregroundColor(palette.inkMuted)
+                                    Spacer()
+                                    HStack(spacing: 4) {
+                                        KruzViewsBarsIcon(size: 12, color: palette.brand)
+                                        Text("View stats")
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .foregroundColor(palette.brand)
+                                    }
+                                    .padding(.horizontal, 10).padding(.vertical, 4)
+                                    .background(Capsule().fill(palette.brand.opacity(0.12)))
+                                }
+                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgSubtle))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.borderHairline, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -458,9 +659,16 @@ struct CreatorStudioView: View {
             if let tpArr = res["top_posts"] as? [[String: Any]] {
                 topPosts = tpArr.compactMap { row in
                     guard let id = row["id"] as? String else { return nil }
+                    let mArr = row["media_json"] as? [[String: Any]] ?? []
+                    let parsedMedia: [PostMediaItem] = mArr.compactMap { mo in
+                        guard let u = (mo["url"] as? String) ?? (mo["thumbnail_url"] as? String), !u.isEmpty else { return nil }
+                        let t = ((mo["type"] as? String) ?? "").lowercased()
+                        return PostMediaItem(imageName: "", url: u, isVideo: t == "video")
+                    }
+                    let fallbackUrl = row["media_url"] as? String
                     return TopPostAnalyticsItem(
                         id: id,
-                        kind: (row["kind"] as? String) ?? "pulse",
+                        kind: ((row["kind"] as? String) ?? "pulse").lowercased(),
                         title: row["title"] as? String,
                         body: (row["body"] as? String) ?? "",
                         views: intVal(row, "views", fallback: intVal(row, "impressions")),
@@ -469,7 +677,22 @@ struct CreatorStudioView: View {
                         reposts: intVal(row, "reposts"),
                         bookmarks: intVal(row, "bookmarks"),
                         engagements: intVal(row, "engagements"),
-                        createdAt: (row["created_at"] as? String) ?? ""
+                        engagementRate: doubleVal(row, "engagement_rate"),
+                        createdAt: (row["created_at"] as? String) ?? "",
+                        communitySlug: row["community_slug"] as? String,
+                        communityIconUrl: row["community_icon_url"] as? String,
+                        flair: row["flair"] as? String,
+                        flairColor: row["flair_color"] as? String,
+                        flairTextColor: row["flair_text_color"] as? String,
+                        soundTitle: row["sound_title"] as? String,
+                        campus: row["campus"] as? String,
+                        anonymousMask: (row["anonymous_mask"] as? Bool) ?? false,
+                        upvotes: intVal(row, "upvotes_count"),
+                        downvotes: intVal(row, "downvotes_count"),
+                        mediaUrl: fallbackUrl,
+                        mediaItems: parsedMedia.isEmpty ? (fallbackUrl.map { [PostMediaItem(imageName: "", url: $0, isVideo: false)] } ?? []) : parsedMedia,
+                        editedAt: row["edited_at"] as? String,
+                        editCount: intVal(row, "edit_count")
                     )
                 }
             } else {

@@ -15,9 +15,9 @@ import {
   Check,
   Coins,
   Export,
-  Eye,
   Heart,
   MusicNotes,
+  PencilSimple,
   PencilSimpleLine,
   Play,
   Plus,
@@ -25,8 +25,9 @@ import {
   X,
 } from '@phosphor-icons/react';
 import type { ReelItem, UserProfile } from '../types';
+import { fmtCompactCount } from '../utils/formatCount';
 import { Avatar } from './Avatar';
-import { AffiliateBadge, CommentFillGlyph, KzCoinMark, ShareFatFillGlyph, VerifiedSeal } from './Icons';
+import { AffiliateBadge, CommentFillGlyph, KzCoinMark, ShareFatFillGlyph, VerifiedSeal, ViewsGlyph } from './Icons';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
 import { useDraggableSheet } from './useDraggableSheet';
 import { getCreatorMonetizationPublic } from '../services/monetizationApi';
@@ -62,13 +63,19 @@ interface ReelsViewProps {
   onTipCreator?: (reel: ReelItem) => void;
   onOpenShareSheet?: (reel: ReelItem) => void;
   onOpenRepostNote?: (reel: ReelItem) => void;
+  onOpenProfile?: (handle: string) => void;
+  onSearchHashtag?: (tag: string) => void;
+  onOpenCommunity?: (slug: string) => void;
+  onEditReel?: (reel: ReelItem) => void;
+  onEditComment?: (reelId: string, comment: import('../types').ReelComment) => void;
+  onOpenEditHistory?: (reel: ReelItem) => void;
+  onOpenCommentEditHistory?: (comment: import('../types').ReelComment) => void;
   onDeleteReel?: (id: string) => void;
   onToast: (msg: string) => void;
 }
 
 function fmt(n: number) {
-  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K`;
-  return String(n);
+  return fmtCompactCount(n);
 }
 
 export function ReelsView({
@@ -98,6 +105,13 @@ export function ReelsView({
   onTipCreator,
   onOpenShareSheet,
   onOpenRepostNote,
+  onOpenProfile,
+  onSearchHashtag,
+  onOpenCommunity,
+  onEditReel,
+  onEditComment,
+  onOpenEditHistory,
+  onOpenCommentEditHistory,
   onDeleteReel,
   onToast,
 }: ReelsViewProps) {
@@ -392,6 +406,16 @@ export function ReelsView({
                   </div>
                   <div className="tt-comment-meta" style={{ flexWrap: 'wrap', gap: 10 }}>
                     <span>{c.timeAgo}</span>
+                    {(c.editedAt || (c.editCount ?? 0) > 0) && onOpenCommentEditHistory && (
+                      <button
+                        type="button"
+                        className="tt-comment-reply-btn"
+                        style={{ textDecoration: 'underline', textUnderlineOffset: 2 }}
+                        onClick={() => onOpenCommentEditHistory(c)}
+                      >
+                        Edited
+                      </button>
+                    )}
                     <button
                       className="tt-comment-reply-btn"
                       onClick={() => setReplyTo({ id: c.id, user: c.user })}
@@ -430,6 +454,15 @@ export function ReelsView({
                         aria-label="Share comment"
                       >
                         <Export size={13} />
+                      </button>
+                    )}
+                    {isSelfComment && onEditComment && (
+                      <button
+                        type="button"
+                        className="tt-comment-reply-btn"
+                        onClick={() => onEditComment(targetReel.id, c)}
+                      >
+                        Edit
                       </button>
                     )}
                     {isSelfComment && onDeleteComment && (
@@ -550,6 +583,17 @@ export function ReelsView({
                                 aria-label="Share reply"
                               >
                                 <Export size={12.5} />
+                              </button>
+                            )}
+                            {Boolean(
+                              (currentUserId && r.authorId && r.authorId === currentUserId) ||
+                                (currentUser.handle && r.user.toLowerCase() === currentUser.handle.toLowerCase()),
+                            ) && onEditComment && (
+                              <button
+                                className="tt-comment-reply-btn"
+                                onClick={() => onEditComment(targetReel.id, r)}
+                              >
+                                Edit
                               </button>
                             )}
                             {Boolean(
@@ -870,6 +914,17 @@ export function ReelsView({
                   <ShareFatFillGlyph size={26} color={Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? '#FF4F04' : '#FFFFFF'} />
                   {fmt(reel.shares + (Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? 1 : 0))}
                 </button>
+                {isSelfReel && onEditReel && (
+                  <button
+                    type="button"
+                    className="tk-rail-btn"
+                    onClick={() => onEditReel(reel)}
+                    aria-label="Edit reel"
+                  >
+                    <PencilSimple size={24} weight="fill" color="#FFFFFF" />
+                    Edit
+                  </button>
+                )}
                 {((reel.views ?? 0) > 0 || isSelfReel) && (
                   isSelfReel && onOpenPostAnalytics ? (
                     <button
@@ -878,12 +933,12 @@ export function ReelsView({
                       onClick={() => onOpenPostAnalytics(reel.id)}
                       aria-label={`View reel analytics (${reel.views ?? 0} views)`}
                     >
-                      <Eye size={20} weight="fill" color="#FFFFFF" />
+                      <ViewsGlyph size={20} color="#FFFFFF" />
                       {fmt(reel.views ?? 0)}
                     </button>
                   ) : (
                     <div className="tk-rail-btn" style={{ pointerEvents: 'none', opacity: 0.88 }} aria-label={`${reel.views} views`}>
-                      <Eye size={20} weight="fill" color="#FFFFFF" />
+                      <ViewsGlyph size={20} color="#FFFFFF" />
                       {fmt(reel.views ?? 0)}
                     </div>
                   )
@@ -1001,10 +1056,26 @@ export function ReelsView({
                   <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: 'rgba(12,12,14,0.62)', color: '#FFFFFF' }}>
                     {reel.creator.campus}
                   </span>
+                  {(reel.editedAt || (reel.editCount ?? 0) > 0) && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onOpenEditHistory?.(reel); }}
+                      style={{ fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,0.78)', textDecoration: 'underline', textDecorationStyle: 'dotted', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+                    >
+                      Edited
+                    </button>
+                  )}
                 </div>
-                <p style={{ margin: '0 0 9px', fontSize: 13.5, lineHeight: 1.4 }}>
-                  <RichText text={reel.caption} onHashtagClick={(t) => onToast(`#${t}`)} />
-                </p>
+                {reel.caption.trim().length > 0 && (
+                  <p style={{ margin: '0 0 9px', fontSize: 13.5, lineHeight: 1.4 }} onClick={(e) => e.stopPropagation()}>
+                    <RichText
+                      text={reel.caption}
+                      onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
+                      onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
+                      onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast(s))}
+                    />
+                  </p>
+                )}
                 <div className="reel-sound-pill">
                   <MusicNotes size={13} weight="fill" />
                   <span>{reel.soundTitle}</span>
@@ -1141,9 +1212,14 @@ export function ReelsView({
             {(desktopPanelReel.commentCount ?? desktopPanelReel.comments.length).toLocaleString()} comments
           </span>
         </div>
-        {desktopPanelReel.caption && (
+        {desktopPanelReel.caption.trim().length > 0 && (
           <div style={{ padding: '10px 16px', fontSize: 13.5, lineHeight: 1.42, color: 'var(--ink-secondary)', borderBottom: '1px solid var(--border-hairline)' }}>
-            <RichText text={desktopPanelReel.caption} onHashtagClick={(t) => onToast(`#${t}`)} />
+            <RichText
+              text={desktopPanelReel.caption}
+              onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
+              onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
+              onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast(s))}
+            />
           </div>
         )}
         {renderCommentItemsAndComposer(desktopPanelReel)}

@@ -8,6 +8,7 @@
 interface KruzWasmExports {
   memory: WebAssembly.Memory;
   kruz_engine_version: () => number;
+  kruz_scratch_capacity?: () => number;
   kruz_scratch_f64_ptr: () => number;
   kruz_kz_spot_price_f64: (supply: number, heatScore: number, ageHours: number) => number;
   kruz_kz_buy_shares_f64: (supply: number, spendKz: number, heatScore: number, ageHours: number, feeFrac: number) => number;
@@ -127,7 +128,7 @@ const KZ_K = 0.045;
 const KZ_K_DIV_21 = KZ_K / 2.1;
 const KZ_FLOOR = 0.1;
 const NEG_LN2_DIV_24 = -Math.LN2 / 24;
-const SCRATCH_SLOTS = 4096;
+const SCRATCH_SLOTS = 8192;
 
 function sanitizeFinite(x: number): number {
   return Number.isFinite(x) ? x : 0;
@@ -214,10 +215,9 @@ export function initRustCore(): Promise<boolean> {
       const res = await fetch('/wasm/kruz_core.wasm');
       let instance: WebAssembly.Instance;
       try {
-        instance = (await WebAssembly.instantiateStreaming(res, {})).instance;
+        instance = (await WebAssembly.instantiateStreaming(res.clone(), {})).instance;
       } catch {
-        const res2 = await fetch('/wasm/kruz_core.wasm');
-        instance = (await WebAssembly.instantiate(await res2.arrayBuffer(), {})).instance;
+        instance = (await WebAssembly.instantiate(await res.arrayBuffer(), {})).instance;
       }
       wasmExports = instance.exports as unknown as KruzWasmExports;
       if (typeof wasmExports.kruz_scratch_f64_ptr === 'function') {

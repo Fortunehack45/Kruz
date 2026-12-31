@@ -9,6 +9,7 @@ import {
 interface ServerlessRequest {
   url?: string;
   query?: Record<string, string | string[] | undefined>;
+  headers?: Record<string, string | string[] | undefined>;
 }
 
 interface ServerlessResponse {
@@ -103,17 +104,78 @@ async function resolveDynamicMeta(pathname: string): Promise<PageMetaEntry> {
   return base;
 }
 
-function readIndexTemplate(): string {
-  const candidates = [
-    path.resolve(process.cwd(), 'dist', 'index.html'),
-    path.resolve(process.cwd(), 'index.html'),
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) {
-      return fs.readFileSync(p, 'utf8');
+let cachedBuiltIndexHtml: string | null = null;
+
+const MINIMAL_FALLBACK_HTML =
+  '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>Kruz</title><meta name="description" content="" /><meta property="og:site_name" content="Kruz" /><meta property="og:url" content="https://kruzsocial.xyz/" /><meta property="og:title" content="Kruz" /><meta property="og:description" content="" /><meta property="og:type" content="website" /><meta property="og:image" content="https://kruzsocial.xyz/assets/og/home.png" /><meta property="og:image:secure_url" content="https://kruzsocial.xyz/assets/og/home.png" /><meta property="og:image:alt" content="Kruz" /><meta name="twitter:card" content="summary_large_image" /><meta name="twitter:title" content="Kruz" /><meta name="twitter:description" content="" /><meta name="twitter:image" content="https://kruzsocial.xyz/assets/og/home.png" /><meta name="twitter:image:alt" content="Kruz" /></head><body><div id="root"></div></body></html>';
+
+function getHeaderValue(req: ServerlessRequest, name: string): string {
+  const headers = req.headers;
+  if (!headers) return '';
+  const raw = headers[name] ?? headers[name.toLowerCase()];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return String(value || '').split(',')[0].trim();
+}
+
+function resolveRequestOrigin(req: ServerlessRequest): string | undefined {
+  const host = getHeaderValue(req, 'x-forwarded-host') || getHeaderValue(req, 'host');
+  if (!host || !/^[a-z0-9.-]+(:\d+)?$/i.test(host)) return undefined;
+  const protoRaw = getHeaderValue(req, 'x-forwarded-proto').toLowerCase();
+  const proto = protoRaw === 'http' || protoRaw === 'https' ? protoRaw : 'https';
+  return `${proto}://${host}`;
+}
+
+function isBuiltSpaHtml(html: string): boolean {
+  return html.includes('<div id="root">') && !html.includes('/src/main.tsx');
+}
+
+async function loadBuiltIndexTemplate(req: ServerlessRequest): Promise<string> {
+  if (cachedBuiltIndexHtml) return cachedBuiltIndexHtml;
+
+  const distIndexPath = path.resolve(process.cwd(), 'dist', 'index.html');
+  try {
+    if (fs.existsSync(distIndexPath)) {
+      const diskHtml = fs.readFileSync(distIndexPath, 'utf8');
+      if (isBuiltSpaHtml(diskHtml)) {
+        cachedBuiltIndexHtml = diskHtml;
+        return diskHtml;
+      }
+    }
+  } catch {
+    // Fall through to origin fetch
+  }
+
+  const headerHost = getHeaderValue(req, 'x-forwarded-host') || getHeaderValue(req, 'host');
+  const candidateHosts = Array.from(
+    new Set(
+      [
+        headerHost,
+        String(process.env.VERCEL_URL || '').trim(),
+        'kruzsocial.xyz',
+      ].filter((h) => h && /^[a-z0-9.-]+(:\d+)?$/i.test(h)),
+    ),
+  );
+
+  for (const host of candidateHosts) {
+    try {
+      const protoRaw = getHeaderValue(req, 'x-forwarded-proto').toLowerCase();
+      const scheme = host === headerHost && protoRaw === 'http' ? 'http' : 'https';
+      const resp = await fetch(`${scheme}://${host}/index.html`, {
+        signal: AbortSignal.timeout(3500),
+      });
+      if (resp.ok) {
+        const fetchedHtml = await resp.text();
+        if (isBuiltSpaHtml(fetchedHtml)) {
+          cachedBuiltIndexHtml = fetchedHtml;
+          return fetchedHtml;
+        }
+      }
+    } catch {
+      // Try next host
     }
   }
-  return '<!doctype html><html><head><title>Kruz</title></head><body><div id="root"></div></body></html>';
+
+  return MINIMAL_FALLBACK_HTML;
 }
 
 export default async function handler(req: ServerlessRequest, res: ServerlessResponse): Promise<void> {
@@ -123,8 +185,19 @@ export default async function handler(req: ServerlessRequest, res: ServerlessRes
     ? `/${String(pathFromQuery).replace(/^\/+/, '')}`
     : (req.url || '/').split('?')[0];
 
-  const meta = await resolveDynamicMeta(pathname);
-  const html = injectMetaIntoHtml(readIndexTemplate(), meta);
+  const requestOrigin = resolveRequestOrigin(req);
+
+  let html: string;
+  try {
+    const [meta, template] = await Promise.all([
+      resolveDynamicMeta(pathname),
+      loadBuiltIndexTemplate(req),
+    ]);
+    html = injectMetaIntoHtml(template, meta, requestOrigin);
+  } catch {
+    const safeMeta = resolveStaticMetaByPath(pathname);
+    html = injectMetaIntoHtml(MINIMAL_FALLBACK_HTML, safeMeta, requestOrigin);
+  }
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');

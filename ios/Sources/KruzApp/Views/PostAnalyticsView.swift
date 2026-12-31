@@ -30,9 +30,7 @@ struct PostAnalyticsView: View {
                     analyticsBody(model)
                 } else {
                     VStack(spacing: 12) {
-                        Image(systemName: "chart.bar.xaxis")
-                            .font(.system(size: 34))
-                            .foregroundColor(palette.inkMuted)
+                        KruzViewsBarsIcon(size: 30, color: palette.inkMuted)
                         Text("Post activity unavailable")
                             .font(.system(size: 17, weight: .heavy))
                             .foregroundColor(palette.inkPrimary)
@@ -72,54 +70,145 @@ struct PostAnalyticsView: View {
 
     private func analyticsBody(_ model: PostAnalyticsModel) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 9) {
-                    KruzAvatar(
-                        initials: KruzSupabaseDataService.initials(from: model.author.displayName),
-                        colorHex: 0x2E323B,
-                        avatarUrl: model.author.avatarUrl,
-                        size: 34,
-                        isSquare: model.author.isSquare
-                    )
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 4) {
+            if model.kind.lowercased() == "reel" {
+                ZStack(alignment: .bottomLeading) {
+                    Color(hex: 0x141418)
+                    if let mUrl = model.mediaUrl, !mUrl.isEmpty, let u = URL(string: mUrl) {
+                        AsyncImage(url: u) { img in
+                            img.resizable().scaledToFill()
+                        } placeholder: { Color(hex: 0x141418) }
+                    }
+                    LinearGradient(colors: [.black.opacity(0.28), .clear, .black.opacity(0.84)], startPoint: .top, endPoint: .bottom)
+                    VStack {
+                        HStack {
+                            Text("REEL")
+                                .font(.system(size: 10, weight: .heavy))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Capsule().fill(Color.black.opacity(0.68)))
+                            Spacer()
+                        }
+                        Spacer()
+                    }
+                    .padding(12)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 7) {
+                            KruzAvatar(
+                                initials: KruzSupabaseDataService.initials(from: model.author.displayName),
+                                colorHex: 0x2E323B,
+                                avatarUrl: model.author.avatarUrl,
+                                size: 28,
+                                isSquare: model.author.isSquare
+                            )
                             Text(model.author.displayName.isEmpty ? model.author.handle : model.author.displayName)
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundColor(palette.inkPrimary)
+                                .font(.system(size: 13.5, weight: .bold)).foregroundColor(.white)
                             if model.author.isVerified {
                                 KruzVerifiedBadge(size: 12, isOrg: model.author.isOrg, isGov: model.author.isGov, palette: palette)
                             }
+                            Text("@\(model.author.handle)").font(.system(size: 11.5)).foregroundColor(.white.opacity(0.78))
                         }
-                        Text("@\(model.author.handle)\(shortDate(model.publishedAt.isEmpty ? model.createdAt : model.publishedAt))")
-                            .font(.system(size: 12))
-                            .foregroundColor(palette.inkMuted)
+                        if !model.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(model.body).font(.system(size: 13)).foregroundColor(.white.opacity(0.95)).lineLimit(2)
+                        }
+                        Label(model.soundTitle ?? "Original audio", systemImage: "music.note")
+                            .font(.system(size: 11, weight: .semibold)).foregroundColor(.white)
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(Capsule().fill(Color.black.opacity(0.6)))
                     }
-                    Spacer()
-                    if let slug = model.communitySlug, !slug.isEmpty {
-                        Text(slug)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(palette.brand)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(palette.brand.opacity(0.12)))
+                    .padding(14)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 220)
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
+            } else if model.kind.lowercased() == "squad" {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        let slug = model.communitySlug ?? "k/general"
+                        KruzAvatar(initials: String(slug.replacingOccurrences(of: "k/", with: "").prefix(2)).uppercased(), colorHex: 0x2C2C32, avatarUrl: model.communityIconUrl, size: 24)
+                        Text("\(slug)\(shortDate(model.publishedAt.isEmpty ? model.createdAt : model.publishedAt))")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(palette.inkPrimary)
+                        Spacer()
+                    }
+                    HStack(spacing: 6) {
+                        if !model.anonymousMask {
+                            KruzAvatar(
+                                initials: KruzSupabaseDataService.initials(from: model.author.displayName),
+                                colorHex: 0x2E323B,
+                                avatarUrl: model.author.avatarUrl,
+                                size: 18,
+                                isSquare: model.author.isSquare
+                            )
+                        }
+                        Text("u/\(model.anonymousMask ? "Anonymous" : model.author.handle)")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(palette.inkSecondary)
+                        if !model.anonymousMask && model.author.isVerified {
+                            KruzVerifiedBadge(size: 12, isOrg: model.author.isOrg, isGov: model.author.isGov, palette: palette)
+                        }
+                        if let flair = model.flair, !flair.isEmpty {
+                            Text(flair)
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundColor(palette.inkSecondary)
+                                .padding(.horizontal, 8).padding(.vertical, 2)
+                                .background(Capsule().fill(palette.bgCard))
+                        }
+                    }
+                    if let title = model.title, !title.isEmpty {
+                        Text(title).font(.system(size: 16, weight: .bold)).foregroundColor(palette.inkPrimary)
+                    }
+                    if !model.body.isEmpty {
+                        Text(model.body).font(.system(size: 13.5)).foregroundColor(palette.inkSecondary).lineLimit(3)
+                    }
+                    if let mUrl = model.mediaUrl, !mUrl.isEmpty {
+                        KruzMediaFrame(imageName: nil, urlString: mUrl, isVideo: false)
                     }
                 }
-                if let title = model.title, !title.isEmpty {
-                    Text(title)
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(palette.inkPrimary)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 18).fill(palette.bgSubtle))
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(palette.borderHairline, lineWidth: 1))
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        KruzAvatar(
+                            initials: KruzSupabaseDataService.initials(from: model.author.displayName),
+                            colorHex: 0x2E323B,
+                            avatarUrl: model.author.avatarUrl,
+                            size: 38,
+                            isSquare: model.author.isSquare
+                        )
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 4) {
+                                Text(model.author.displayName.isEmpty ? model.author.handle : model.author.displayName)
+                                    .font(.system(size: 14.5, weight: .bold))
+                                    .foregroundColor(palette.inkPrimary)
+                                if model.author.isVerified {
+                                    KruzVerifiedBadge(size: 13, isOrg: model.author.isOrg, isGov: model.author.isGov, palette: palette)
+                                }
+                            }
+                            Text("@\(model.author.handle)\(shortDate(model.publishedAt.isEmpty ? model.createdAt : model.publishedAt))")
+                                .font(.system(size: 12.5))
+                                .foregroundColor(palette.inkMuted)
+                        }
+                        Spacer()
+                    }
+                    if !model.body.isEmpty {
+                        Text(model.body)
+                            .font(.system(size: 14.5))
+                            .foregroundColor(palette.inkPrimary)
+                            .lineLimit(4)
+                    }
+                    if let mUrl = model.mediaUrl, !mUrl.isEmpty {
+                        KruzMediaFrame(imageName: nil, urlString: mUrl, isVideo: false)
+                    }
                 }
-                if !model.body.isEmpty {
-                    Text(model.body)
-                        .font(.system(size: 14))
-                        .foregroundColor(palette.inkSecondary)
-                        .lineLimit(4)
-                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle))
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(palette.borderHairline, lineWidth: 1))
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.borderHairline, lineWidth: 1))
 
             HStack(spacing: 0) {
                 summaryChip(icon: model.kind == "squad" ? "arrowshape.up.fill" : "heart", value: model.kind == "squad" ? model.score : model.likes, label: model.kind == "squad" ? "Score" : "Likes")

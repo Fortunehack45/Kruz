@@ -387,6 +387,31 @@ function isJwtLike(token) {
   return s.startsWith('eyJ') && s.split('.').length === 3;
 }
 
+export async function callSupabaseRpcWithToken(fnName, params, userBearerToken, { timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+  if (!isSupabaseConfigured()) {
+    return { ok: false, status: 503, error: 'Supabase not configured on server' };
+  }
+  const key = getAnonKey() || getServiceKey();
+  const tok = String(userBearerToken || '').replace(/^Bearer\s+/i, '').trim();
+  const res = await fetch(`${getSupabaseUrl()}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: key,
+      Authorization: `Bearer ${tok || key}`,
+    },
+    body: JSON.stringify(params || {}),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  const error = !res.ok
+    ? (data && typeof data === 'object' ? (data.message || data.error || data.hint || data.details) : String(data || '')) || `Supabase RPC ${fnName} failed (${res.status})`
+    : undefined;
+  return { ok: res.ok, status: res.status, data, ...(error ? { error } : {}) };
+}
+
 export async function callSupabaseRpcService(fnName, params, { timeoutMs = FETCH_TIMEOUT_MS } = {}) {
   if (!hasServiceRoleKey()) {
     return { ok: false, configured: false, status: 503, error: 'SUPABASE_SERVICE_ROLE_KEY not configured on server' };

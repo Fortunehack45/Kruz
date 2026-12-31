@@ -126,6 +126,10 @@ struct NotificationsView: View {
     let palette: KruzPalette
     @Binding var notifications: [NotificationItem]
     let onSelectNotification: (NotificationItem) -> Void
+    var onOpenProfile: ((String) -> Void)? = nil
+    var onConfirmLoginSession: ((String) -> Void)? = nil
+    var onRevokeLoginSession: ((String) -> Void)? = nil
+    var onOpenDevicesSettings: (() -> Void)? = nil
     let onOpenSettings: () -> Void
     let onBack: () -> Void
 
@@ -330,28 +334,26 @@ struct NotificationsView: View {
         let isExpanded = expandedGroups.contains(group.key)
 
         return VStack(spacing: 0) {
-            Button {
-                markGroupRead(group)
-                if group.isSingleTarget {
-                    if layoutMode.isTabletOrWide { selectedNotificationId = group.latest.id }
-                    else { onSelectNotification(group.latest) }
-                } else {
-                    if isExpanded { expandedGroups.remove(group.key) }
-                    else { expandedGroups.insert(group.key) }
-                }
-            } label: {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: iconForType(group.type))
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundColor(badgeColorForType(group.type))
-                        .frame(width: 32, alignment: .center)
-                        .padding(.top, 4)
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: iconForType(group.type))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(badgeColorForType(group.type))
+                    .frame(width: 32, alignment: .center)
+                    .padding(.top, 4)
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        let overlapStack = shown.count > 4
-                        let showExpandLink = !group.isSingleTarget && (!["follow", "profile_visit"].contains(group.type) || group.uniqueActors.count > 2)
-                        HStack(spacing: overlapStack ? -6 : 5) {
-                            ForEach(shown) { actor in
+                VStack(alignment: .leading, spacing: 6) {
+                    let overlapStack = shown.count > 4
+                    let showExpandLink = !group.isSingleTarget && (!["follow", "profile_visit"].contains(group.type) || group.uniqueActors.count > 2)
+                    HStack(spacing: overlapStack ? -6 : 5) {
+                        ForEach(shown) { actor in
+                            let cleanHandle = actor.actorHandle.trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+                            Button {
+                                if !cleanHandle.isEmpty {
+                                    onOpenProfile?(cleanHandle)
+                                } else {
+                                    onSelectNotification(actor)
+                                }
+                            } label: {
                                 if overlapStack {
                                     KruzAvatar(
                                         initials: actor.actorInitials,
@@ -376,50 +378,61 @@ struct NotificationsView: View {
                                     )
                                 }
                             }
-                            if overflow > 0 {
-                                Text("+\(overflow)")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(palette.inkSecondary)
-                                    .padding(.horizontal, 7)
-                                    .frame(height: 22)
-                                    .background(Capsule().fill(palette.bgCard))
-                                    .padding(.leading, 6)
-                            }
+                            .buttonStyle(.plain)
                         }
-
-                        HStack(spacing: 4) {
-                            Text("\(group.headline) ·\u{00A0}\(group.latest.timeAgo)")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundColor(palette.inkPrimary)
-                                .lineLimit(2)
-                            if primary.actorVerified {
-                                KruzVerifiedBadge(size: 12, isOrg: primary.actorIsSquare, isGov: primary.actorIsGov, palette: palette)
-                            }
-                        }
-
-                        if !group.preview.isEmpty && ["like", "comment_like", "story_like", "repost", "community_post"].contains(group.type) {
-                            Text(group.preview)
-                                .font(.system(size: 13))
-                                .foregroundColor(palette.inkMuted)
-                                .lineLimit(2)
-                        }
-
-                        if showExpandLink {
-                            Text(isExpanded ? "Hide details" : "Show all \(group.items.count)")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(palette.brand)
+                        if overflow > 0 {
+                            Text("+\(overflow)")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(palette.inkSecondary)
+                                .padding(.horizontal, 7)
+                                .frame(height: 22)
+                                .background(Capsule().fill(palette.bgCard))
+                                .padding(.leading, 6)
                         }
                     }
-                    Spacer()
-                    if group.unread {
-                        Circle().fill(palette.brand).frame(width: 8, height: 8).padding(.top, 6)
+
+                    HStack(spacing: 4) {
+                        Text("\(group.headline) ·\u{00A0}\(group.latest.timeAgo)")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(palette.inkPrimary)
+                            .lineLimit(2)
+                        if primary.actorVerified {
+                            KruzVerifiedBadge(size: 12, isOrg: primary.actorIsSquare, isGov: primary.actorIsGov, palette: palette)
+                        }
+                    }
+
+                    if !group.preview.isEmpty && ["like", "comment_like", "story_like", "repost", "community_post"].contains(group.type) {
+                        Text(group.preview)
+                            .font(.system(size: 13))
+                            .foregroundColor(palette.inkMuted)
+                            .lineLimit(2)
+                    }
+
+                    if showExpandLink {
+                        Text(isExpanded ? "Hide details" : "Show all \(group.items.count)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(palette.brand)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(group.unread ? palette.brand.opacity(0.06) : palette.bgCanvas)
+                Spacer()
+                if group.unread {
+                    Circle().fill(palette.brand).frame(width: 8, height: 8).padding(.top, 6)
+                }
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(group.unread ? palette.brand.opacity(0.06) : palette.bgCanvas)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                markGroupRead(group)
+                if group.isSingleTarget {
+                    if layoutMode.isTabletOrWide { selectedNotificationId = group.latest.id }
+                    else { onSelectNotification(group.latest) }
+                } else {
+                    if isExpanded { expandedGroups.remove(group.key) }
+                    else { expandedGroups.insert(group.key) }
+                }
+            }
 
             if isExpanded && !group.isSingleTarget {
                 VStack(spacing: 0) {
@@ -434,28 +447,106 @@ struct NotificationsView: View {
         }
     }
 
+    @ViewBuilder
     private func rowView(_ n: NotificationItem, compact: Bool = false) -> some View {
-        let useGutter = !compact && ["suggested_post", "suggested", "post", "like", "comment_like", "story_like", "follow"].contains(n.type.lowercased())
-        return Button {
-            if let idx = notifications.firstIndex(where: { $0.id == n.id }) {
-                notifications[idx].read = true
-            }
-            Task { _ = await KruzBackendClient.shared.markNotificationsRead(notificationId: n.id) }
-            if layoutMode.isTabletOrWide {
-                selectedNotificationId = n.id
-            } else {
-                onSelectNotification(n)
-            }
-        } label: {
-            VStack(spacing: 0) {
-                HStack(alignment: .top, spacing: useGutter ? 10 : 12) {
-                    if useGutter {
-                        Image(systemName: iconForType(n.type))
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(badgeColorForType(n.type))
-                            .frame(width: 32, alignment: .center)
-                            .padding(.top, 5)
+        if n.type.lowercased() == "login_alert" {
+            let sid = n.loginSessionId ?? ""
+            let devName = n.loginDeviceName ?? "Unknown device"
+            let details = [n.loginOsLabel, n.loginAppBrowser, n.loginLocation, n.loginIp]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 10) {
+                    Image(systemName: "shield.lefthalf.filled")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(palette.brand)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(palette.brand.opacity(0.14)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(n.title.isEmpty ? "New login detected" : n.title)
+                            .font(.system(size: 14.5, weight: .bold))
+                            .foregroundColor(palette.inkPrimary)
+                        Text(n.timeAgo)
+                            .font(.system(size: 12))
+                            .foregroundColor(palette.inkMuted)
                     }
+                    Spacer()
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(devName)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(palette.inkPrimary)
+                    if !details.isEmpty {
+                        Text(details)
+                            .font(.system(size: 12.5))
+                            .foregroundColor(palette.inkSecondary)
+                    } else if !n.body.isEmpty {
+                        Text(n.body)
+                            .font(.system(size: 12.5))
+                            .foregroundColor(palette.inkSecondary)
+                    }
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgSubtle))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.borderHairline, lineWidth: 1))
+
+                if n.loginResolvedStatus == "revoked" {
+                    Text("Device signed out")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(palette.crimson)
+                } else if n.loginVerifiedByUser || n.loginResolvedStatus == "verified" {
+                    Text("Confirmed as you")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(palette.emerald)
+                } else if !sid.isEmpty {
+                    HStack(spacing: 8) {
+                        Button("Yes, it was me") { onConfirmLoginSession?(sid) }
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(palette.inkPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(palette.bgCard))
+                        Button("Log out device") { onRevokeLoginSession?(sid) }
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(palette.crimson)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(palette.crimson.opacity(0.14)))
+                        Spacer()
+                        Button("Manage") { onOpenDevicesSettings?() }
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(palette.brand)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(n.read ? palette.bgCanvas : palette.brand.opacity(0.06))
+            .contentShape(Rectangle())
+            .onTapGesture { onOpenDevicesSettings?() }
+            Rectangle().fill(palette.borderHairline).frame(height: 1)
+        } else {
+        let useGutter = !compact && ["suggested_post", "suggested", "post", "like", "comment_like", "story_like", "follow"].contains(n.type.lowercased())
+        let cleanActorHandle = n.actorHandle.trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: useGutter ? 10 : 12) {
+                if useGutter {
+                    Image(systemName: iconForType(n.type))
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(badgeColorForType(n.type))
+                        .frame(width: 32, alignment: .center)
+                        .padding(.top, 5)
+                }
+                Button {
+                    if !cleanActorHandle.isEmpty {
+                        onOpenProfile?(cleanActorHandle)
+                    } else {
+                        onSelectNotification(n)
+                    }
+                } label: {
                     ZStack(alignment: .bottomTrailing) {
                         KruzAvatar(
                             initials: n.actorInitials,
@@ -474,41 +565,54 @@ struct NotificationsView: View {
                                 .offset(x: 2, y: 2)
                         }
                     }
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 4) {
-                            Text(n.actorName.isEmpty ? n.title : "\(n.actorName) \(n.title)")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundColor(palette.inkPrimary)
-                                .lineLimit(2)
-                            if n.actorVerified {
-                                KruzVerifiedBadge(size: 12, isOrg: n.actorIsSquare, isGov: n.actorIsGov, palette: palette)
-                            }
-                        }
-                        if !n.body.isEmpty {
-                            Text(n.body)
-                                .font(.system(size: 13))
-                                .foregroundColor(palette.inkSecondary)
-                                .lineLimit(2)
-                        }
-                        Text(n.timeAgo)
-                            .font(.system(size: 11.5))
-                            .foregroundColor(palette.inkMuted)
-                    }
-                    Spacer()
-                    if !compact && !n.read {
-                        Circle().fill(palette.brand).frame(width: 8, height: 8).padding(.top, 6)
-                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, compact ? 10 : 12)
-                .background(compact ? Color.clear : (n.read ? palette.bgCanvas : palette.brand.opacity(0.06)))
-                if !compact {
-                    Rectangle().fill(palette.borderHairline).frame(height: 1)
+                .buttonStyle(.plain)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 4) {
+                        Text(n.actorName.isEmpty ? n.title : "\(n.actorName) \(n.title)")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(palette.inkPrimary)
+                            .lineLimit(2)
+                        if n.actorVerified {
+                            KruzVerifiedBadge(size: 12, isOrg: n.actorIsSquare, isGov: n.actorIsGov, palette: palette)
+                        }
+                    }
+                    if !n.body.isEmpty {
+                        Text(n.body)
+                            .font(.system(size: 13))
+                            .foregroundColor(palette.inkSecondary)
+                            .lineLimit(2)
+                    }
+                    Text(n.timeAgo)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(palette.inkMuted)
+                }
+                Spacer()
+                if !compact && !n.read {
+                    Circle().fill(palette.brand).frame(width: 8, height: 8).padding(.top, 6)
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, compact ? 10 : 12)
+            .background(compact ? Color.clear : (n.read ? palette.bgCanvas : palette.brand.opacity(0.06)))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if let idx = notifications.firstIndex(where: { $0.id == n.id }) {
+                    notifications[idx].read = true
+                }
+                Task { _ = await KruzBackendClient.shared.markNotificationsRead(notificationId: n.id) }
+                if layoutMode.isTabletOrWide {
+                    selectedNotificationId = n.id
+                } else {
+                    onSelectNotification(n)
+                }
+            }
+            if !compact {
+                Rectangle().fill(palette.borderHairline).frame(height: 1)
+            }
         }
-        .buttonStyle(.plain)
+        }
     }
 
     private func iconForType(_ type: String) -> String {

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const wasmPath = path.resolve(__dirname, '..', 'wasm', 'kruz_core.wasm');
 
-const SCRATCH_SLOTS = 4096;
+const SCRATCH_SLOTS = 8192;
 
 let exportsObj = null;
 let scratchPtr = 0;
@@ -49,7 +49,7 @@ export function isWasmLoaded() {
 }
 
 export function getEngineVersion() {
-  return exportsObj ? exportsObj.kruz_engine_version() : 160;
+  return exportsObj ? exportsObj.kruz_engine_version() : 170;
 }
 
 export function computeAffinityV16({

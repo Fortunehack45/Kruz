@@ -643,15 +643,17 @@ fun ReelsScreen(
                                         }
                                         Text(reel.campus, color = Color(0xFF9CA3AF), fontSize = 11.5.sp)
                                     }
-                                    KruzRichText(
-                                        text = reel.caption,
-                                        color = Color(0xFFF5F5F7),
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 19.sp,
-                                        onMentionClick = onOpenProfile,
-                                        onHashtagClick = { onSearchHashtag("#$it") },
-                                        onCommunityClick = onOpenCommunity,
-                                    )
+                                    if (reel.caption.isNotBlank()) {
+                                        KruzRichText(
+                                            text = reel.caption,
+                                            color = Color(0xFFF5F5F7),
+                                            fontSize = 13.5.sp,
+                                            lineHeight = 19.sp,
+                                            onMentionClick = onOpenProfile,
+                                            onHashtagClick = { onSearchHashtag("#$it") },
+                                            onCommunityClick = onOpenCommunity,
+                                        )
+                                    }
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(
@@ -686,8 +688,8 @@ fun ReelsScreen(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 modifier = if (canOpenReelStats) Modifier.clickable { onOpenPostAnalytics?.invoke(reel.id) } else Modifier,
                                             ) {
-                                                Icon(KruzIcons.Eye, contentDescription = if (canOpenReelStats) "Reel analytics ($reelViewsDisplay views)" else "$reelViewsDisplay views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(18.dp))
-                                                Text(fmtReel(reelViewsDisplay), color = Color.White.copy(alpha = 0.9f), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                                Icon(KruzIcons.ViewsBars, contentDescription = if (canOpenReelStats) "Reel analytics ($reelViewsDisplay views)" else "$reelViewsDisplay views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(17.dp))
+                                                Text(com.kruz.app.ui.components.fmtCardCount(reelViewsDisplay), color = Color.White.copy(alpha = 0.9f), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                                             }
                                         }
                                     }
@@ -842,15 +844,17 @@ fun ReelsScreen(
                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
-                    KruzRichText(
-                        text = reel.caption,
-                        color = Color(0xFFF5F5F7),
-                        fontSize = 13.5.sp,
-                        lineHeight = 19.sp,
-                        onMentionClick = onOpenProfile,
-                        onHashtagClick = { onSearchHashtag("#$it") },
-                        onCommunityClick = onOpenCommunity,
-                    )
+                    if (reel.caption.isNotBlank()) {
+                        KruzRichText(
+                            text = reel.caption,
+                            color = Color(0xFFF5F5F7),
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            onMentionClick = onOpenProfile,
+                            onHashtagClick = { onSearchHashtag("#$it") },
+                            onCommunityClick = onOpenCommunity,
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
@@ -957,8 +961,8 @@ fun ReelsScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = if (canOpenReelStats) Modifier.clickable { onOpenPostAnalytics?.invoke(reel.id) } else Modifier,
                         ) {
-                            Icon(KruzIcons.Eye, contentDescription = if (canOpenReelStats) "Reel analytics ($reelViewsDisplayFull views)" else "$reelViewsDisplayFull views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(20.dp))
-                            Text(fmtReel(reelViewsDisplayFull), color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(KruzIcons.ViewsBars, contentDescription = if (canOpenReelStats) "Reel analytics ($reelViewsDisplayFull views)" else "$reelViewsDisplayFull views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(19.dp))
+                            Text(com.kruz.app.ui.components.fmtCardCount(reelViewsDisplayFull), color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                         }
                     }
                     KruzSpinningAudioDisc(

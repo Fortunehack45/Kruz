@@ -62,7 +62,10 @@ struct SettingsPrivacyView: View {
                 }
 
                 // Notifications (16-Key Prefs)
-                Section("Notifications & Privacy") {
+                Section("Security & Privacy") {
+                    NavigationLink("Devices & Active Sessions") {
+                        devicesSessionsView
+                    }
                     NavigationLink("Direct Messages") {
                         dmPrivacyView
                     }
@@ -169,14 +172,22 @@ struct SettingsPrivacyView: View {
             } footer: {
                 Text("Only Premium or higher accounts not already affiliated with another organization can receive an affiliate badge. Each user can hold one affiliation at a time.")
             }
-            Section("Current Affiliates") {
+            Section("Current Affiliates (\(affiliates.count))") {
                 if affiliates.isEmpty {
                     Text("No affiliates yet.").foregroundColor(.secondary)
                 } else {
                     ForEach(Array(affiliates.enumerated()), id: \.offset) { _, aff in
                         let h = (aff["handle"] as? String) ?? "user"
+                        let dName = (aff["display_name"] as? String) ?? h
+                        let st = ((aff["status"] as? String) ?? "pending").lowercased()
+                        let isAffiliated = st == "accepted" || st == "verified"
                         HStack {
-                            Text("@\(h)")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(dName).font(.system(size: 14, weight: .bold))
+                                Text("@\(h) · \(isAffiliated ? "Affiliated" : "Invite pending")")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(isAffiliated ? palette.emerald : .secondary)
+                            }
                             Spacer()
                             Button("Remove", role: .destructive) {
                                 Task {
@@ -194,6 +205,13 @@ struct SettingsPrivacyView: View {
         .task {
             affiliates = await KruzBackendClient.shared.listOrgAffiliates()
         }
+    }
+
+    private var devicesSessionsView: some View {
+        DevicesSessionsSettingsSubView(palette: palette, onLogout: {
+            dismiss()
+            onLogout()
+        }, onToast: onToast)
     }
 
     private var notificationsPrefsView: some View {

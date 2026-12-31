@@ -37,12 +37,7 @@ struct KruzPulsePostCard: View, Equatable {
     }
 
     private func fmt(_ n: Int) -> String {
-        if n >= 1000 {
-            let v = Double(n) / 1000.0
-            let s = String(format: "%.1f", v)
-            return s.hasSuffix(".0") ? "\(Int(v))K" : "\(s)K"
-        }
-        return "\(n)"
+        KruzFormat.compactCount(n)
     }
 
     private func totalReplies(_ replies: [PulseReplyItem]) -> Int {
@@ -247,59 +242,78 @@ struct KruzPulsePostCard: View, Equatable {
                     }
 
                     // Exact 5-slot action bar + KZ Market chip
-                    HStack {
-                        Button { onOpenPost(post.id) } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "bubble.left")
-                                let rc = totalReplies(post.replies)
-                                if rc > 0 { Text("\(rc)") }
+                    HStack(spacing: 10) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 14) {
+                                Button { onOpenPost(post.id) } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "bubble.left")
+                                        let rc = totalReplies(post.replies)
+                                        if rc > 0 {
+                                            Text(KruzFormat.compactCount(rc))
+                                                .monospacedDigit()
+                                                .lineLimit(1)
+                                                .fixedSize(horizontal: true, vertical: false)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+
+                                Button { onOpenRepostMenu(post) } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "arrow.2.squarepath")
+                                        Text(KruzFormat.compactCount(post.reposts))
+                                            .monospacedDigit()
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    .foregroundColor(post.reposted ? palette.emerald : palette.inkSecondary)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    onToggleLike(post, nil)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: post.liked ? "heart.fill" : "heart")
+                                        Text(KruzFormat.compactCount(post.likes))
+                                            .monospacedDigit()
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    .foregroundColor(post.liked ? palette.coral : palette.inkSecondary)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    if isMine, let cb = onOpenPostAnalytics {
+                                        cb(post.id)
+                                    } else {
+                                        onOpenPost(post.id)
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        KruzViewsBarsIcon(size: 13.5, color: palette.inkSecondary)
+                                        Text(KruzFormat.compactCount(viewCountOverride ?? post.views))
+                                            .monospacedDigit()
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    .foregroundColor(palette.inkSecondary)
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
-                        .buttonStyle(.plain)
-                        Spacer()
-                        Button { onOpenRepostMenu(post) } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.2.squarepath")
-                                Text(fmt(post.reposts))
-                            }
-                            .foregroundColor(post.reposted ? palette.emerald : palette.inkSecondary)
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                        Button {
-                            onToggleLike(post, nil)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: post.liked ? "heart.fill" : "heart")
-                                Text(fmt(post.likes))
-                            }
-                            .foregroundColor(post.liked ? palette.coral : palette.inkSecondary)
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                        Button {
-                            if isMine, let cb = onOpenPostAnalytics {
-                                cb(post.id)
-                            } else {
-                                onOpenPost(post.id)
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "chart.bar")
-                                Text(fmt(viewCountOverride ?? post.views))
-                            }
-                            .foregroundColor(palette.inkSecondary)
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                        Button { onOpenPostMarket(post) } label: {
-                            Text("KZ")
-                                .font(.system(size: 10.5, weight: .heavy))
-                                .foregroundColor(palette.brand)
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
                         HStack(spacing: 12) {
+                            Button { onOpenPostMarket(post) } label: {
+                                Text("KZ")
+                                    .font(.system(size: 10.5, weight: .heavy))
+                                    .foregroundColor(palette.brand)
+                            }
+                            .buttonStyle(.plain)
+
                             Button {
                                 onToggleBookmark(post)
                             } label: {
@@ -676,5 +690,32 @@ struct KruzRepostedCommentCard: View {
             .padding(.horizontal, 14)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Minimal X-style 3-bar analytics icon (no outer frame, no baseline axis).
+public struct KruzViewsBarsIcon: View {
+    public var size: CGFloat = 14
+    public var color: Color = .secondary
+
+    public init(size: CGFloat = 14, color: Color = .secondary) {
+        self.size = size
+        self.color = color
+    }
+
+    public var body: some View {
+        HStack(alignment: .bottom, spacing: max(1.6, size * 0.16)) {
+            Capsule(style: .continuous)
+                .fill(color)
+                .frame(width: max(1.5, size * 0.15), height: size * 0.48)
+            Capsule(style: .continuous)
+                .fill(color)
+                .frame(width: max(1.5, size * 0.15), height: size * 0.96)
+            Capsule(style: .continuous)
+                .fill(color)
+                .frame(width: max(1.5, size * 0.15), height: size * 0.68)
+        }
+        .frame(height: size, alignment: .bottom)
+        .accessibilityHidden(true)
     }
 }

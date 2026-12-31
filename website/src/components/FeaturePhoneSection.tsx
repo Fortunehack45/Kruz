@@ -1,7 +1,10 @@
-import React from 'react';
-import { AppPhonePreview } from './AppPhonePreview';
+import React, { Suspense, lazy } from 'react';
 import { AppleIcon, GooglePlayColorIcon } from './YuboGraphics';
 import { useScrollReveal } from '../utils/useScrollReveal';
+
+const AppPhonePreview = lazy(() =>
+  import('./AppPhonePreview').then((m) => ({ default: m.AppPhonePreview })),
+);
 
 interface FeaturePhoneSectionProps {
   onOpenDownload: (platform?: 'ios' | 'android') => void;
@@ -93,8 +96,14 @@ export function FeaturePhoneSection({ onOpenDownload }: FeaturePhoneSectionProps
                 </div>
               </div>
 
-              {/* Actual Kruz Web App UI (Demo Data) */}
-              <AppPhonePreview />
+              {/* Actual Kruz Web App UI (Demo Data) — lazy loaded on scroll */}
+              {isVisible ? (
+                <Suspense fallback={<div className="flex-1 bg-[#0C0C0E]" aria-hidden="true" />}>
+                  <AppPhonePreview />
+                </Suspense>
+              ) : (
+                <div className="flex-1 bg-[#0C0C0E]" aria-hidden="true" />
+              )}
 
               {/* Home indicator bar */}
               <div className="pb-2 pt-0.5 flex justify-center shrink-0 bg-[#0C0C0E]" aria-hidden="true">

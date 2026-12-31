@@ -943,6 +943,64 @@ struct ComposeView: View {
                 TextField("Write a caption for your reel...", text: $reelCaption, axis: .vertical)
                     .padding(12)
                     .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                    .onChange(of: reelCaption) { _, newVal in refreshMentions(from: newVal) }
+
+                if !mentionSuggestions.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(mentionSuggestions, id: \.handle) { m in
+                            Button {
+                                insertMention(m.handle)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    KruzAvatar(
+                                        initials: String(m.name.prefix(2)).uppercased(),
+                                        colorHex: 0x2E323B,
+                                        avatarUrl: m.avatarUrl,
+                                        size: 30,
+                                        isSquare: m.isSquare
+                                    )
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(m.name).font(.system(size: 13.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                        Text("@\(m.handle)").font(.system(size: 12)).foregroundColor(palette.inkMuted)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgSubtle))
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        let sep = (!reelCaption.isEmpty && !reelCaption.hasSuffix(" ")) ? " " : ""
+                        reelCaption += "\(sep)@"
+                    } label: {
+                        Text("@ Mention")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(palette.inkPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(palette.bgSubtle))
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        let sep = (!reelCaption.isEmpty && !reelCaption.hasSuffix(" ")) ? " " : ""
+                        reelCaption += "\(sep)#"
+                    } label: {
+                        Text("# Hashtag")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(palette.inkPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(palette.bgSubtle))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
 
                 Picker("Sound", selection: $reelSound) {
                     ForEach(reelSounds, id: \.self) { s in Text(s).tag(s) }
@@ -1022,10 +1080,20 @@ struct ComposeView: View {
     }
 
     private func insertMention(_ handle: String) {
-        var text = threadItems[safeActiveIdx].text
-        if let atIdx = text.lastIndex(of: "@") {
-            text = String(text[..<atIdx]) + "@\(handle) "
-            threadItems[safeActiveIdx].text = text
+        if mode == "Reel" {
+            if let atIdx = reelCaption.lastIndex(of: "@") {
+                reelCaption = String(reelCaption[..<atIdx]) + "@\(handle) "
+            }
+        } else if mode == "Squad" {
+            if let atIdx = squadBody.lastIndex(of: "@") {
+                squadBody = String(squadBody[..<atIdx]) + "@\(handle) "
+            }
+        } else {
+            var text = threadItems[safeActiveIdx].text
+            if let atIdx = text.lastIndex(of: "@") {
+                text = String(text[..<atIdx]) + "@\(handle) "
+                threadItems[safeActiveIdx].text = text
+            }
         }
         mentionSuggestions = []
     }

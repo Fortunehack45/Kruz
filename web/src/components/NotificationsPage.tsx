@@ -158,6 +158,10 @@ interface NotificationsPageProps {
   onMarkAllRead: () => void;
   onMarkNotificationsRead?: (ids: string[]) => void;
   onSelectNotification: (item: NotificationItem) => void;
+  onOpenProfile?: (handle: string) => void;
+  onConfirmLoginSession?: (sessionId: string) => Promise<void> | void;
+  onRevokeLoginSession?: (sessionId: string) => Promise<void> | void;
+  onOpenSecurityDevices?: () => void;
   onOpenSettings?: () => void;
   onBack: () => void;
 }
@@ -201,6 +205,7 @@ function getTypeStyle(type: string, iconSize = 10): { bg: string; icon: ReactNod
     achievement: { bg: '#F59E0B', icon: <Trophy size={iconSize} weight="fill" color="currentColor" /> },
     draft_reminder: { bg: '#FF5A36', icon: <NotePencil size={iconSize} weight="fill" color="currentColor" /> },
     scheduled_published: { bg: '#22C55E', icon: <CalendarBlank size={iconSize} weight="fill" color="currentColor" /> },
+    login_alert: { bg: '#FF4F04', icon: <ShieldCheck size={iconSize} weight="fill" color="currentColor" /> },
     system: { bg: '#64748B', icon: <Bell size={iconSize} weight="fill" color="currentColor" /> },
   };
   return map[type] || map.system;
@@ -221,11 +226,26 @@ export function NotificationsPage({
   onMarkAllRead,
   onMarkNotificationsRead,
   onSelectNotification,
+  onOpenProfile,
+  onConfirmLoginSession,
+  onRevokeLoginSession,
+  onOpenSecurityDevices,
   onOpenSettings,
   onBack,
 }: NotificationsPageProps) {
   const [filter, setFilter] = useState<NotifFilter>('all');
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const [busySessionId, setBusySessionId] = useState<string | null>(null);
+  const [localResolutions, setLocalResolutions] = useState<Record<string, 'confirmed' | 'revoked'>>({});
+
+  const openActorProfile = (e: React.MouseEvent, actor: NotificationItem) => {
+    const clean = (actor.actorHandle || '').trim().replace(/^@+/, '');
+    const isSystem = ['verification', 'affiliate', 'achievement', 'kz_reward', 'login_alert', 'system'].includes(actor.type);
+    if (!onOpenProfile || !clean || isSystem) return;
+    e.stopPropagation();
+    if (!actor.read && onMarkNotificationsRead) onMarkNotificationsRead([actor.id]);
+    onOpenProfile(clean);
+  };
 
   const filtered = useMemo(() => notifications.filter((n) => {
     if (filter === 'all') return true;
@@ -251,7 +271,137 @@ export function NotificationsPage({
   };
 
   const renderSingleRow = (n: NotificationItem, compact = false) => {
+    if (n.type === 'login_alert' && !compact) {
+      const meta = (n.metadata && typeof n.metadata === 'object') ? n.metadata : {};
+      const sessionId = meta.session_id ? String(meta.session_id) : '';
+      const deviceName = String(meta.device_name || n.body || 'New device');
+      const osLabel = [meta.os_name, meta.os_version].filter(Boolean).join(' ');
+      const browserOrApp = String(meta.browser_or_app || '');
+      const locOrIp = [meta.location_label, meta.ip_address].filter(Boolean).join(' · ');
+      const resolution = (sessionId && localResolutions[sessionId]) || String(meta.resolution || 'pending');
+      const isBusy = Boolean(sessionId && busySessionId === sessionId);
+
+      return (
+        <div
+          key={n.id}
+          className={`notif-row ${!n.read ? 'unread' : ''}`}
+          style={{ alignItems: 'flex-start', flexDirection: 'column', gap: 10, cursor: 'default' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, width: '100%' }}>
+            <span
+              className="notif-avatar-wrap"
+              style={{
+                width: 42,
+                height: 42,
+                borderRadius: '50%',
+                background: 'rgba(255,79,4,0.16)',
+                color: '#FF4F04',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <ShieldCheck size={22} weight="fill" />
+            </span>
+            <div className="notif-copy" style={{ gap: 3 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <strong style={{ color: 'var(--ink-primary)', fontSize: 14.5 }}>
+                  {n.title || 'New login to your Kruz account'}
+                </strong>
+                {!n.read && <span className="notif-unread-dot" />}
+              </div>
+              <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)' }}>{deviceName}</div>
+              {(osLabel || browserOrApp || locOrIp) && (
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                  {[osLabel, browserOrApp, locOrIp].filter(Boolean).join(' · ')}
+                </div>
+              )}
+              <div className="notif-time">{n.timeAgo}</div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingLeft: 54 }}>
+            {resolution === 'confirmed' ? (
+              <span style={{ fontSize: 12, fontWeight: 700, padding: '5px 11px', borderRadius: 99, background: 'rgba(16,185,129,0.14)', color: 'var(--emerald)' }}>
+                Verified by you
+              </span>
+            ) : resolution === 'revoked' ? (
+              <span style={{ fontSize: 12, fontWeight: 700, padding: '5px 11px', borderRadius: 99, background: 'rgba(239,68,68,0.14)', color: 'var(--crimson)' }}>
+                Device logged out
+              </span>
+            ) : sessionId ? (
+              <>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={async () => {
+                    if (!onConfirmLoginSession) return;
+                    setBusySessionId(sessionId);
+                    try {
+                      await onConfirmLoginSession(sessionId);
+                      setLocalResolutions((prev) => ({ ...prev, [sessionId]: 'confirmed' }));
+                    } finally {
+                      setBusySessionId(null);
+                    }
+                  }}
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    padding: '6px 13px',
+                    borderRadius: 99,
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border-hairline)',
+                    color: 'var(--ink-primary)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Yes, it was me
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={async () => {
+                    if (!onRevokeLoginSession) return;
+                    setBusySessionId(sessionId);
+                    try {
+                      await onRevokeLoginSession(sessionId);
+                      setLocalResolutions((prev) => ({ ...prev, [sessionId]: 'revoked' }));
+                    } finally {
+                      setBusySessionId(null);
+                    }
+                  }}
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    padding: '6px 13px',
+                    borderRadius: 99,
+                    background: 'rgba(239,68,68,0.14)',
+                    border: '1px solid rgba(239,68,68,0.32)',
+                    color: 'var(--crimson)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Log out device
+                </button>
+              </>
+            ) : null}
+            {onOpenSecurityDevices && (
+              <button
+                type="button"
+                onClick={onOpenSecurityDevices}
+                style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--brand)', background: 'none', border: 'none', padding: '4px 6px', cursor: 'pointer' }}
+              >
+                Manage devices
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     const isSystemAlert = n.type === 'verification' || n.type === 'affiliate' || n.type === 'system';
+    const canOpenActor = !isSystemAlert && Boolean(onOpenProfile && (n.actorHandle || '').trim());
     const isFollowGeneric = n.type === 'follow' && n.title.trim().toLowerCase() === 'new follower';
     const cleanTitle = isFollowGeneric
       ? ''
@@ -262,26 +412,53 @@ export function NotificationsPage({
     const cfg = getTypeStyle(n.type, 19);
 
     return (
-      <button
+      <div
         key={n.id}
+        role="button"
+        tabIndex={0}
         className={`notif-row ${!compact && !n.read ? 'unread' : ''} ${compact ? 'compact' : ''}`}
         onClick={() => onSelectNotification(n)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelectNotification(n);
+          }
+        }}
       >
         {useGutter && (
           <span className="notif-gutter-icon" style={{ color: cfg.bg }}>
             {cfg.icon}
           </span>
         )}
-        <div className="notif-avatar-wrap">
-          <Avatar
-            initials={n.actorInitials}
-            color={n.actorColor}
-            src={n.actorAvatarUrl}
-            shape={n.actorIsSquare ? 'square' : 'circle'}
-            size={compact ? 34 : useGutter ? 36 : 42}
-          />
-          {!useGutter && <TypeBadge type={n.type} />}
-        </div>
+        {canOpenActor ? (
+          <button
+            type="button"
+            className="notif-avatar-btn notif-avatar-wrap"
+            style={{ borderRadius: n.actorIsSquare ? '9px' : '50%' }}
+            onClick={(e) => openActorProfile(e, n)}
+            aria-label={`View @${n.actorHandle}'s profile`}
+          >
+            <Avatar
+              initials={n.actorInitials}
+              color={n.actorColor}
+              src={n.actorAvatarUrl}
+              shape={n.actorIsSquare ? 'square' : 'circle'}
+              size={compact ? 34 : useGutter ? 36 : 42}
+            />
+            {!useGutter && <TypeBadge type={n.type} />}
+          </button>
+        ) : (
+          <div className="notif-avatar-wrap">
+            <Avatar
+              initials={n.actorInitials}
+              color={n.actorColor}
+              src={n.actorAvatarUrl}
+              shape={n.actorIsSquare ? 'square' : 'circle'}
+              size={compact ? 34 : useGutter ? 36 : 42}
+            />
+            {!useGutter && <TypeBadge type={n.type} />}
+          </div>
+        )}
 
         <div className="notif-copy">
           <div className="notif-line" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
@@ -303,7 +480,7 @@ export function NotificationsPage({
         </div>
 
         {!compact && !n.read && <span className="notif-unread-dot" />}
-      </button>
+      </div>
     );
   };
 
@@ -320,23 +497,54 @@ export function NotificationsPage({
 
     return (
       <div key={`${section}:${g.key}`} className={`notif-group-block ${g.unread ? 'unread' : ''}`}>
-        <button className="notif-row notif-grouped-row" onClick={() => handleGroupClick(g)}>
+        <div
+          role="button"
+          tabIndex={0}
+          className="notif-row notif-grouped-row"
+          onClick={() => handleGroupClick(g)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              handleGroupClick(g);
+            }
+          }}
+        >
           <span className="notif-gutter-icon" style={{ color: cfg.bg }}>
             {cfg.icon}
           </span>
           <div className="notif-copy" style={{ gap: 6 }}>
             <div className={`notif-avatar-stack ${shownActors.length > 4 ? 'tight' : ''}`}>
-              {shownActors.map((actor) => (
-                <span key={actor.id} className="notif-stack-item" style={{ borderRadius: actor.actorIsSquare ? '9.18px' : '50%' }}>
-                  <Avatar
-                    initials={actor.actorInitials}
-                    color={actor.actorColor}
-                    src={actor.actorAvatarUrl}
-                    shape={actor.actorIsSquare ? 'square' : 'circle'}
-                    size={32}
-                  />
-                </span>
-              ))}
+              {shownActors.map((actor) => {
+                const canTap = Boolean(onOpenProfile && (actor.actorHandle || '').trim());
+                return canTap ? (
+                  <button
+                    key={actor.id}
+                    type="button"
+                    className="notif-stack-item notif-avatar-btn"
+                    style={{ borderRadius: actor.actorIsSquare ? '9.18px' : '50%' }}
+                    onClick={(e) => openActorProfile(e, actor)}
+                    aria-label={`View @${actor.actorHandle}'s profile`}
+                  >
+                    <Avatar
+                      initials={actor.actorInitials}
+                      color={actor.actorColor}
+                      src={actor.actorAvatarUrl}
+                      shape={actor.actorIsSquare ? 'square' : 'circle'}
+                      size={32}
+                    />
+                  </button>
+                ) : (
+                  <span key={actor.id} className="notif-stack-item" style={{ borderRadius: actor.actorIsSquare ? '9.18px' : '50%' }}>
+                    <Avatar
+                      initials={actor.actorInitials}
+                      color={actor.actorColor}
+                      src={actor.actorAvatarUrl}
+                      shape={actor.actorIsSquare ? 'square' : 'circle'}
+                      size={32}
+                    />
+                  </span>
+                );
+              })}
               {overflow > 0 && <span className="notif-stack-more">+{overflow}</span>}
             </div>
             <div className="notif-line" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
@@ -360,7 +568,7 @@ export function NotificationsPage({
             )}
           </div>
           {g.unread && <span className="notif-unread-dot" />}
-        </button>
+        </div>
         {expanded && showExpandLink && (
           <div className="notif-group-expanded">
             {g.items.map((child) => renderSingleRow(child, true))}

@@ -557,14 +557,58 @@ fun ProfileScreen(
             .fold(onSuccess = { if (it) "available" else "taken" }, onFailure = { "current" })
     }
 
-    val orgAffiliates = remember(subscriptionTier, allPosts, userName, handle) {
-        if (!subscriptionTier.isOrg) emptyList()
-        else allPosts
-            .filter { pItem ->
-                val aff = pItem.affiliatedOrg?.trim().orEmpty()
-                aff.isNotBlank() && (aff.equals(userName, ignoreCase = true) || aff.equals(handle, ignoreCase = true))
+    var liveOrgAffiliates by remember(handle, subscriptionTier) { mutableStateOf<List<com.kruz.app.model.KruzOrgAffiliateItem>>(emptyList()) }
+    LaunchedEffect(handle, subscriptionTier) {
+        val clean = handle.trim().removePrefix("@")
+        if (!subscriptionTier.isOrg || clean.isBlank()) {
+            liveOrgAffiliates = emptyList()
+            return@LaunchedEffect
+        }
+        KruzSupabaseClient.listProfileOrgAffiliates(clean).onSuccess { arr ->
+            liveOrgAffiliates = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val h = KruzSupabaseClient.optClean(obj, "handle") ?: continue
+                    val n = KruzSupabaseClient.optClean(obj, "display_name") ?: h
+                    val av = KruzSupabaseClient.optClean(obj, "avatar_url")
+                    val tier = KruzSupabaseClient.optClean(obj, "account_tier").orEmpty()
+                    add(
+                        com.kruz.app.model.KruzOrgAffiliateItem(
+                            handle = h,
+                            displayName = n,
+                            status = "verified",
+                            avatarUrl = av,
+                            isSquare = KruzSupabaseClient.optClean(obj, "avatar_shape") == "square" || tier.startsWith("org_"),
+                            verified = tier.isNotBlank() && tier != "free",
+                            isGov = tier == "gov_school",
+                        ),
+                    )
+                }
             }
-            .distinctBy { it.handle }
+        }
+    }
+    val orgAffiliates = remember(subscriptionTier, liveOrgAffiliates, allPosts, userName, handle) {
+        if (!subscriptionTier.isOrg) emptyList()
+        else {
+            val fromLive = liveOrgAffiliates
+            val fromPosts = allPosts
+                .filter { pItem ->
+                    val aff = pItem.affiliatedOrg?.trim().orEmpty()
+                    aff.isNotBlank() && (aff.equals(userName, ignoreCase = true) || aff.equals(handle, ignoreCase = true))
+                }
+                .map { pItem ->
+                    com.kruz.app.model.KruzOrgAffiliateItem(
+                        handle = pItem.handle,
+                        displayName = pItem.authorName,
+                        status = "verified",
+                        avatarUrl = pItem.avatarUrl,
+                        isSquare = pItem.isSquareAvatar,
+                        verified = pItem.verified,
+                        isGov = pItem.isGov,
+                    )
+                }
+            (fromLive + fromPosts).distinctBy { it.handle.lowercase() }
+        }
     }
     val tabs = remember(isSelf, orgAffiliates.size) {
         buildList {
@@ -1832,18 +1876,17 @@ fun ProfileScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 KruzAvatar(
-                                    initials = aff.initials,
-                                    colorHex = aff.accentHex,
-                                    drawableRes = aff.avatarRes,
+                                    initials = aff.displayName.take(2).uppercase().ifBlank { "K" },
+                                    colorHex = 0xFF2E323B,
                                     avatarUrl = aff.avatarUrl,
                                     size = 42.dp,
-                                    isSquare = aff.isSquareAvatar,
+                                    isSquare = aff.isSquare,
                                 )
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(aff.authorName, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                                        if (aff.verified) VerifiedBadge(size = 13.5.dp, isOrg = aff.isSquareAvatar, isGov = aff.isGov)
-                                        if (!aff.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = aff.affiliatedOrg, avatarUrl = aff.affiliatedOrgAvatarUrl, size = 14.dp)
+                                        Text(aff.displayName, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                        if (aff.verified) VerifiedBadge(size = 13.5.dp, isOrg = aff.isSquare, isGov = aff.isGov)
+                                        KruzAffiliateBadge(orgName = userName, avatarUrl = avatarUrl, size = 14.dp)
                                     }
                                     Text("@${aff.handle}", color = p.inkMuted, fontSize = 12.5.sp)
                                 }
@@ -3008,6 +3051,64 @@ private fun ProfileReplyThreadCard(
             }
         }
 
+        // X-style dotted thread gap indicator when replies sit between root post and parent comment
+        if (item.hiddenRepliesCount > 0) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenReply)
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.width(38.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    repeat(3) {
+                        Box(
+                            modifier = Modifier
+                                .size(3.5.dp)
+                                .clip(CircleShape)
+                                .background(p.borderStrong),
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    if (item.hiddenReplyAuthors.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+                            item.hiddenReplyAuthors.take(3).forEach { ha ->
+                                Box(
+                                    modifier = Modifier
+                                        .background(p.bgSubtle, if (ha.isSquareAvatar) RoundedCornerShape(5.dp) else CircleShape)
+                                        .padding(1.5.dp),
+                                ) {
+                                    KruzAvatar(
+                                        initials = ha.displayName.take(2).uppercase(),
+                                        colorHex = 0xFF334155,
+                                        avatarUrl = ha.avatarUrl,
+                                        size = 18.dp,
+                                        isSquare = ha.isSquareAvatar,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        if (item.hiddenRepliesCount == 1) "1 more reply" else "${item.hiddenRepliesCount} more replies",
+                        color = p.brand,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.brand, modifier = Modifier.size(11.dp))
+                }
+            }
+        }
+
         // Optional Intermediate Parent Comment Row
         if (item.parentCommentId != null && (item.parentCommentDeleted || !item.parentCommentBody.isNullOrBlank())) {
             Row(
@@ -3048,6 +3149,13 @@ private fun ProfileReplyThreadCard(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text(pcAuth.displayName, color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             Text("@${pcAuth.handle}", color = p.inkMuted, fontSize = 12.sp)
+                        }
+                        if (!item.parentCommentReplyToHandle.isNullOrBlank()) {
+                            Text(
+                                "Replying to @${item.parentCommentReplyToHandle}",
+                                color = p.inkMuted,
+                                fontSize = 11.5.sp,
+                            )
                         }
                         Text(item.parentCommentBody.orEmpty(), color = p.inkSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }

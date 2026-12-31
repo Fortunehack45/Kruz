@@ -203,6 +203,8 @@ data class PulseReplyItem(
     val mediaItems: List<PostMediaItem> = emptyList(),
     val views: Int = 0,
     val replies: List<PulseReplyItem> = emptyList(),
+    val editedAt: String? = null,
+    val editCount: Int = 0,
 )
 
 @Immutable
@@ -278,6 +280,8 @@ data class PulsePostItem(
     val watchCompletions: Int = 0,
     val rewatches: Int = 0,
     val skips: Int = 0,
+    val editedAt: String? = null,
+    val editCount: Int = 0,
 ) {
     val effectiveMedia: List<PostMediaItem>
         get() = if (mediaItems.isNotEmpty()) mediaItems else imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
@@ -307,6 +311,8 @@ data class SquadCommentItem(
     val affiliatedOrg: String? = null,
     val affiliatedOrgAvatarUrl: String? = null,
     val children: List<SquadCommentItem> = emptyList(),
+    val editedAt: String? = null,
+    val editCount: Int = 0,
 )
 
 @Immutable
@@ -353,6 +359,8 @@ data class SquadThreadItem(
     val views: Int = 0,
     val avgDwellMs: Int = 0,
     val skips: Int = 0,
+    val editedAt: String? = null,
+    val editCount: Int = 0,
 ) {
     val effectiveMedia: List<PostMediaItem>
         get() = if (mediaItems.isNotEmpty()) mediaItems else imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
@@ -406,6 +414,8 @@ data class ReelCommentItem(
     val affiliatedOrgAvatarUrl: String? = null,
     val likedByCreator: Boolean = false,
     val replies: List<ReelCommentItem> = emptyList(),
+    val editedAt: String? = null,
+    val editCount: Int = 0,
 )
 
 @Immutable
@@ -514,6 +524,8 @@ data class ReelCardItem(
     val watchCompletions: Int = 0,
     val rewatches: Int = 0,
     val skips: Int = 0,
+    val editedAt: String? = null,
+    val editCount: Int = 0,
 )
 
 enum class SubscriptionTier(val label: String, val isOrg: Boolean = false, val isGov: Boolean = false) {
@@ -851,6 +863,9 @@ data class ProfileReplyThreadItem(
     val parentCommentCreatedAt: String? = null,
     val parentCommentDeleted: Boolean = false,
     val parentCommentAuthor: ProfileReplyAuthor? = null,
+    val hiddenRepliesCount: Int = 0,
+    val parentCommentReplyToHandle: String? = null,
+    val hiddenReplyAuthors: List<ProfileReplyAuthor> = emptyList(),
 ) {
     companion object {
         fun fromJson(obj: org.json.JSONObject): ProfileReplyThreadItem? {
@@ -892,6 +907,16 @@ data class ProfileReplyThreadItem(
                 parentCommentCreatedAt = pc?.optString("created_at")?.takeIf { it.isNotBlank() && it != "null" },
                 parentCommentDeleted = pc?.optBoolean("deleted", false) ?: false,
                 parentCommentAuthor = ProfileReplyAuthor.fromJson(pc?.optJSONObject("author")),
+                hiddenRepliesCount = obj.optInt("hidden_replies_count", 0),
+                parentCommentReplyToHandle = obj.optString("parent_comment_reply_to_handle").takeIf { it.isNotBlank() && it != "null" },
+                hiddenReplyAuthors = buildList {
+                    val haArr = obj.optJSONArray("hidden_reply_authors")
+                    if (haArr != null) {
+                        for (i in 0 until haArr.length()) {
+                            ProfileReplyAuthor.fromJson(haArr.optJSONObject(i))?.let { add(it) }
+                        }
+                    }
+                },
             )
         }
     }
@@ -948,6 +973,10 @@ data class PostAnalyticsModel(
     val avgDwellSec: Double,
     val watchCompletions: Int,
     val series: List<Pair<String, Int>>,
+    val soundTitle: String? = null,
+    val campus: String? = null,
+    val anonymousMask: Boolean = false,
+    val communityIconUrl: String? = null,
 ) {
     companion object {
         fun fromJson(obj: org.json.JSONObject): PostAnalyticsModel {
@@ -1008,6 +1037,10 @@ data class PostAnalyticsModel(
                 avgDwellSec = obj.optDouble("avg_dwell_sec", 0.0),
                 watchCompletions = obj.optInt("watch_completions", 0),
                 series = pts,
+                soundTitle = postObj.optString("sound_title").takeIf { it.isNotBlank() && it != "null" },
+                campus = postObj.optString("campus").takeIf { it.isNotBlank() && it != "null" },
+                anonymousMask = postObj.optBoolean("anonymous_mask", false),
+                communityIconUrl = postObj.optString("community_icon_url").takeIf { it.isNotBlank() && it != "null" },
             )
         }
     }
@@ -1028,6 +1061,19 @@ data class TopPostAnalyticsItem(
     val engagementRate: Double,
     val mediaUrl: String?,
     val createdAt: String,
+    val communitySlug: String? = null,
+    val communityIconUrl: String? = null,
+    val flair: String? = null,
+    val flairColor: String? = null,
+    val flairTextColor: String? = null,
+    val soundTitle: String? = null,
+    val campus: String? = null,
+    val anonymousMask: Boolean = false,
+    val upvotes: Int = 0,
+    val downvotes: Int = 0,
+    val mediaItems: List<PostMediaItem> = emptyList(),
+    val editedAt: String? = null,
+    val editCount: Int = 0,
 )
 
 @Immutable
@@ -1192,6 +1238,7 @@ data class NotificationItem(
     val targetConversationId: String? = null,
     val targetCommunitySlug: String? = null,
     val targetDraftId: String? = null,
+    val metadataJson: org.json.JSONObject? = null,
 )
 
 data class DraftThreadItemPayload(
@@ -1558,4 +1605,46 @@ data class MonetizationStatusModel(
     val accounts: List<PayoutAccountItem> = emptyList(),
     val payoutRequests: List<PayoutRequestModel> = emptyList(),
     val ledger: List<CashLedgerEntryItem> = emptyList(),
+)
+
+@Immutable
+data class KruzEditHistoryVersion(
+    val versionNumber: Int,
+    val isLatest: Boolean = false,
+    val body: String = "",
+    val title: String? = null,
+    val flair: String? = null,
+    val soundTitle: String? = null,
+    val mediaItems: List<PostMediaItem> = emptyList(),
+    val editedAt: String = "",
+)
+
+@Immutable
+data class KruzDeviceSessionItem(
+    val id: String,
+    val deviceKey: String,
+    val platform: String,
+    val deviceName: String,
+    val osName: String,
+    val osVersion: String,
+    val appOrBrowser: String,
+    val ipAddress: String,
+    val locationLabel: String,
+    val status: String,
+    val verifiedByUser: Boolean,
+    val isCurrent: Boolean,
+    val createdAt: String,
+    val lastSeenAt: String,
+    val revokedAt: String? = null,
+)
+
+@Immutable
+data class KruzOrgAffiliateItem(
+    val handle: String,
+    val displayName: String,
+    val status: String,
+    val avatarUrl: String? = null,
+    val isSquare: Boolean = false,
+    val verified: Boolean = false,
+    val isGov: Boolean = false,
 )

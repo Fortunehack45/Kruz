@@ -240,25 +240,24 @@ struct SquadsView: View {
                             (($1.timeAgo == "now" ? 10_000 : 0) + ($1.commentCount + $1.reposts) * 2 + ($1.score - $1.downvotes) / 4)
                         }
                     default:
-                        return baseFiltered.sorted { a, b in
-                            func hot(_ sq: SquadThreadItem) -> Double {
-                                if sq.timeAgo == "now" { return 1_000_000 }
-                                let topics = inferPostTopics(topic: sq.flair, community: sq.community, body: "\(sq.title) \(sq.body)")
-                                let (overlap, tw) = computeTopicAffinityInputs(signals: rankingSignals, topics: topics)
-                                let joinedBoost = (sq.joined || rankingSignals.joinedSquads.contains(sq.community.lowercased())) ? 0.65 : 0.0
-                                return KruzRustEngine.rankSquadHotV16(
-                                    SquadRankInputV16(
-                                        upvotes: Double(max(0, sq.score)),
-                                        downvotes: Double(max(0, sq.downvotes)),
-                                        comments: Double(sq.commentCount),
-                                        dwellSecs: Double(sq.avgDwellMs) / 1000.0,
-                                        interestMatch: overlap * 0.5 + tw * 0.5 + joinedBoost,
-                                        ageHours: parseRelativeAgeHours(sq.timeAgo)
-                                    )
+                        let scored = baseFiltered.map { sq -> (SquadThreadItem, Double) in
+                            if sq.timeAgo == "now" { return (sq, 1_000_000) }
+                            let topics = inferPostTopics(topic: sq.flair, community: sq.community, body: "\(sq.title) \(sq.body)")
+                            let (overlap, tw) = computeTopicAffinityInputs(signals: rankingSignals, topics: topics)
+                            let joinedBoost = (sq.joined || rankingSignals.joinedSquads.contains(sq.community.lowercased())) ? 0.65 : 0.0
+                            let s = KruzRustEngine.rankSquadHotV16(
+                                SquadRankInputV16(
+                                    upvotes: Double(max(0, sq.score)),
+                                    downvotes: Double(max(0, sq.downvotes)),
+                                    comments: Double(sq.commentCount),
+                                    dwellSecs: Double(sq.avgDwellMs) / 1000.0,
+                                    interestMatch: overlap * 0.5 + tw * 0.5 + joinedBoost,
+                                    ageHours: parseRelativeAgeHours(sq.timeAgo)
                                 )
-                            }
-                            return hot(a) > hot(b)
+                            )
+                            return (sq, s)
                         }
+                        return scored.sorted { $0.1 > $1.1 }.map { $0.0 }
                     }
                 }()
                 let indexById = Dictionary(uniqueKeysWithValues: threads.enumerated().map { ($1.id, $0) })
@@ -419,10 +418,12 @@ struct SquadsView: View {
                                 Image(systemName: val.userVote == 1 ? "arrowshape.up.fill" : "arrowshape.up")
                                     .foregroundColor(val.userVote == 1 ? palette.upvote : palette.inkSecondary)
                             }
-                            Text("\(val.score)")
+                            Text(KruzFormat.compactCount(val.score))
                                 .font(.system(size: 12.5, weight: .semibold))
+                                .monospacedDigit()
                                 .foregroundColor(val.userVote == 1 ? palette.upvote : (val.userVote == -1 ? palette.downvote : palette.inkSecondary))
                                 .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                             Button {
                                 let prev = val.userVote
                                 let next = nextSquadVote(current: prev, direction: -1)
@@ -444,8 +445,10 @@ struct SquadsView: View {
                         Button { openPostId = val.id } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "bubble.left")
-                                Text("\(max(val.commentCount, val.comments.reduce(0) { $0 + countTree($1) }))")
+                                Text(KruzFormat.compactCount(max(val.commentCount, val.comments.reduce(0) { $0 + countTree($1) })))
+                                    .monospacedDigit()
                                     .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundColor(palette.inkSecondary)
@@ -459,9 +462,11 @@ struct SquadsView: View {
                            let cb = onOpenPostAnalytics {
                             Button { cb(val.id) } label: {
                                 HStack(spacing: 4) {
-                                    Image(systemName: "chart.bar")
-                                    Text("\(val.views)")
+                                    KruzViewsBarsIcon(size: 13, color: palette.inkSecondary)
+                                    Text(KruzFormat.compactCount(val.views))
+                                        .monospacedDigit()
                                         .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                 }
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(palette.inkSecondary)
@@ -671,23 +676,29 @@ struct SquadsView: View {
                         HStack(spacing: 6) {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
-                                    Text("↑ \(p.score) ↓")
+                                    Text("↑ \(KruzFormat.compactCount(p.score)) ↓")
                                         .font(.system(size: 12.5, weight: .bold))
+                                        .monospacedDigit()
                                         .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                         .padding(.horizontal, 10).frame(height: 34)
                                         .background(palette.bgCard).clipShape(Capsule())
-                                    Label("\(totalCount)", systemImage: "bubble.left")
+                                    Label(KruzFormat.compactCount(totalCount), systemImage: "bubble.left")
                                         .font(.system(size: 12.5, weight: .semibold))
+                                        .monospacedDigit()
                                         .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                         .padding(.horizontal, 10).frame(height: 34)
                                         .background(palette.bgCard).clipShape(Capsule())
                                     if !p.anonymousMask && !currentUserHandle.isEmpty && p.author.caseInsensitiveCompare(currentUserHandle) == .orderedSame,
                                        let cb = onOpenPostAnalytics {
                                         Button { cb(p.id) } label: {
                                             HStack(spacing: 4) {
-                                                Image(systemName: "chart.bar")
-                                                Text("\(p.views)")
+                                                KruzViewsBarsIcon(size: 13, color: palette.inkSecondary)
+                                                Text(KruzFormat.compactCount(p.views))
+                                                    .monospacedDigit()
                                                     .lineLimit(1)
+                                                    .fixedSize(horizontal: true, vertical: false)
                                             }
                                             .font(.system(size: 12.5, weight: .semibold))
                                             .padding(.horizontal, 10).frame(height: 34)

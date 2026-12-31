@@ -1,11 +1,25 @@
 import Foundation
 import CryptoKit
 import Security
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Kruz iOS Backend & Supabase client pointing to the live Kruz Supabase project.
 /// Uses the publishable key ONLY — never embed service_role secrets in client apps.
 public final class KruzBackendClient {
     public static let shared = KruzBackendClient()
+
+    /// Tuned HTTP/2 URLSession with generous connection pooling and shared URLCache.
+    public let session: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.httpMaximumConnectionsPerHost = 12
+        cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForResource = 60
+        cfg.urlCache = URLCache(memoryCapacity: 50 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024)
+        cfg.requestCachePolicy = .useProtocolCachePolicy
+        return URLSession(configuration: cfg)
+    }()
 
     public var supabaseURL: String = "https://zdtajtdueppkadhjqvgb.supabase.co"
     public var supabasePublishableKey: String = "sb_publishable_yNtK77eGmAlp2Nr9J-BkzQ_8wnADAHy"
@@ -842,10 +856,31 @@ public final class KruzBackendClient {
         await callRPC("delete_own_post", body: ["p_post_id": postId]) != nil
     }
 
-    public func editOwnPost(postId: String, body: String, title: String? = nil) async -> Bool {
-        var payload: [String: Any] = ["p_post_id": postId, "p_body": body]
+    public func editOwnPost(
+        postId: String,
+        body: String? = nil,
+        title: String? = nil,
+        mediaJson: [[String: Any]]? = nil,
+        flair: String? = nil,
+        flairId: String? = nil,
+        soundTitle: String? = nil
+    ) async -> Result<[String: Any], Error> {
+        var payload: [String: Any] = ["p_post_id": postId]
+        if let body { payload["p_body"] = body }
         if let title { payload["p_title"] = title }
-        return await callRPC("edit_own_post", body: payload) != nil
+        if let mediaJson { payload["p_media_json"] = mediaJson }
+        if let flair { payload["p_flair"] = flair }
+        if let flairId { payload["p_flair_id"] = flairId }
+        if let soundTitle { payload["p_sound_title"] = soundTitle }
+        return await callRPCResult("edit_own_post", body: payload)
+    }
+
+    public func getPostEditHistory(postId: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("get_post_edit_history", body: ["p_post_id": postId])
+    }
+
+    public func getCommentEditHistory(commentId: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("get_comment_edit_history", body: ["p_comment_id": commentId])
     }
 
     public func updateOwnScheduledPost(
@@ -1070,8 +1105,16 @@ public final class KruzBackendClient {
         return await insertRow("post_comments", payload: payload)
     }
 
-    public func editOwnComment(commentId: String, body: String) async -> Bool {
-        await callRPC("edit_own_comment", body: ["p_comment_id": commentId, "p_body": body]) != nil
+    public func editOwnComment(
+        commentId: String,
+        body: String? = nil,
+        mediaUrl: String? = nil,
+        clearMedia: Bool = false
+    ) async -> Result<[String: Any], Error> {
+        var payload: [String: Any] = ["p_comment_id": commentId, "p_clear_media": clearMedia]
+        if let body { payload["p_body"] = body }
+        if let mediaUrl, !clearMedia { payload["p_media_url"] = mediaUrl }
+        return await callRPCResult("edit_own_comment", body: payload)
     }
 
     public func deleteOwnCommentAny(commentId: String? = nil, postId: String? = nil, body: String? = nil) async -> Bool {
@@ -1900,6 +1943,107 @@ public final class KruzBackendClient {
 
     public func listOrgAffiliates() async -> [[String: Any]] {
         await callRPCArray("list_org_affiliates")
+    }
+
+    public func listProfileOrgAffiliates(orgHandle: String) async -> [[String: Any]] {
+        let clean = orgHandle.trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+        guard !clean.isEmpty else { return [] }
+        return await callRPCArray("list_profile_org_affiliates", body: ["p_org_handle": clean])
+    }
+
+    // MARK: - Active Device Sessions & Instant Login Security Alerts
+
+    private let deviceKeyStorage = "kruz_device_key_v1"
+
+    public func getOrCreateDeviceKey() -> String {
+        if let existing = UserDefaults.standard.string(forKey: deviceKeyStorage), existing.count >= 8 {
+            return existing
+        }
+        let created = "ios-\(UUID().uuidString.lowercased())"
+        UserDefaults.standard.set(created, forKey: deviceKeyStorage)
+        return created
+    }
+
+    private func iosDeviceMetadata() -> (platform: String, deviceName: String, osName: String, osVersion: String, appOrBrowser: String) {
+        #if canImport(UIKit)
+        let dev = UIDevice.current
+        let model = dev.model.isEmpty ? "iPhone" : dev.model
+        let osVer = dev.systemVersion.isEmpty ? "17" : dev.systemVersion
+        return ("ios", model, "iOS", osVer, "Kruz iOS")
+        #else
+        return ("ios", "Apple Device", "iOS", "17", "Kruz iOS")
+        #endif
+    }
+
+    @discardableResult
+    public func registerLoginSession(isNewLogin: Bool = true) async -> [String: Any]? {
+        let key = getOrCreateDeviceKey()
+        let meta = iosDeviceMetadata()
+        let payload: [String: Any] = [
+            "device_key": key,
+            "platform": meta.platform,
+            "device_name": meta.deviceName,
+            "os_name": meta.osName,
+            "os_version": meta.osVersion,
+            "app_or_browser": meta.appOrBrowser,
+            "is_new_login": isNewLogin,
+        ]
+        if case .success(let obj) = await railwayRequest(method: "POST", path: "/v1/auth/register-session", body: payload) {
+            return (obj["session"] as? [String: Any]) ?? obj
+        }
+        return await callRPC("register_login_session", body: [
+            "p_device_key": key,
+            "p_platform": meta.platform,
+            "p_device_name": meta.deviceName,
+            "p_os_name": meta.osName,
+            "p_os_version": meta.osVersion,
+            "p_app_or_browser": meta.appOrBrowser,
+            "p_is_new_login": isNewLogin,
+        ])
+    }
+
+    public func listMyDeviceSessions() async -> [KruzDeviceSessionItem] {
+        let key = getOrCreateDeviceKey()
+        let rows = await callRPCArray("list_my_device_sessions", body: ["p_current_device_key": key])
+        return rows.compactMap { o -> KruzDeviceSessionItem? in
+            guard let id = o["id"] as? String, !id.isEmpty else { return nil }
+            return KruzDeviceSessionItem(
+                id: id,
+                deviceKey: (o["device_key"] as? String) ?? "",
+                platform: (o["platform"] as? String) ?? "ios",
+                deviceName: (o["device_name"] as? String) ?? "Device",
+                osName: (o["os_name"] as? String) ?? "",
+                osVersion: (o["os_version"] as? String) ?? "",
+                appOrBrowser: (o["app_or_browser"] as? String) ?? "",
+                ipAddress: (o["ip_address"] as? String) ?? "",
+                locationLabel: (o["location_label"] as? String) ?? "",
+                status: (o["status"] as? String) ?? "active",
+                verifiedByUser: (o["verified_by_user"] as? Bool) ?? false,
+                isCurrent: (o["is_current"] as? Bool) ?? false,
+                createdAt: (o["created_at"] as? String) ?? "",
+                lastSeenAt: (o["last_seen_at"] as? String) ?? "",
+                revokedAt: o["revoked_at"] as? String
+            )
+        }
+    }
+
+    public func checkMyDeviceSessionRevoked() async -> Bool {
+        let key = getOrCreateDeviceKey()
+        guard let res = await callRPC("check_my_device_session", body: ["p_device_key": key]) else { return false }
+        if (res["revoked"] as? Bool) == true { return true }
+        return ((res["status"] as? String) ?? "").lowercased() == "revoked"
+    }
+
+    public func confirmLoginSession(sessionId: String) async -> Bool {
+        await callRPC("confirm_login_session", body: ["p_session_id": sessionId]) != nil
+    }
+
+    public func revokeDeviceSession(sessionId: String) async -> Bool {
+        await callRPC("revoke_device_session", body: ["p_session_id": sessionId]) != nil
+    }
+
+    public func revokeAllOtherDeviceSessions() async -> Bool {
+        await callRPC("revoke_all_other_device_sessions", body: ["p_current_device_key": getOrCreateDeviceKey()]) != nil
     }
 
     public func submitVerificationRequest(requestedTier: String, orgName: String, category: String, officialEmail: String, websiteUrl: String, campus: String, proofUrl: String, notes: String, billingCycle: String) async -> Result<[String: Any], Error> {

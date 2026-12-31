@@ -41,11 +41,35 @@ import com.kruz.app.ui.theme.LocalKruzPalette
 import java.text.NumberFormat
 import java.util.Locale
 
-fun fmtCardCount(n: Int): String = if (n >= 1000) {
-    val v = n / 1000.0
-    val s = String.format(Locale.US, "%.1f", v)
-    if (s.endsWith(".0")) "${v.toInt()}K" else "${s}K"
-} else "$n"
+/** Crash-safe compact counter formatter: floors <=0 to "0", clean K / M / B boundaries, zero overflow. */
+fun fmtCardCount(n: Int): String {
+    if (n <= 0) return "0"
+    val v = n.toDouble()
+    return when {
+        n < 1_000 -> n.toString()
+        n < 999_950 -> {
+            val k = v / 1_000.0
+            if (k >= 100.0) "${kotlin.math.floor(k + 0.5).toInt()}K"
+            else {
+                val s = String.format(Locale.US, "%.1f", k)
+                if (s.endsWith(".0")) "${s.dropLast(2)}K" else "${s}K"
+            }
+        }
+        n < 999_950_000 -> {
+            val m = v / 1_000_000.0
+            if (m >= 100.0) "${kotlin.math.floor(m + 0.5).toInt()}M"
+            else {
+                val s = String.format(Locale.US, "%.1f", m)
+                if (s.endsWith(".0")) "${s.dropLast(2)}M" else "${s}M"
+            }
+        }
+        else -> {
+            val b = v / 1_000_000_000.0
+            val s = String.format(Locale.US, "%.1f", b)
+            if (s.endsWith(".0")) "${s.dropLast(2)}B" else "${s}B"
+        }
+    }
+}
 
 /** Reddit-style compact score formatter: never displays negatives (visual floor at 0), lowercase k, uppercase M, no trailing .0. */
 internal fun formatVoteScore(score: Int): String {
@@ -247,12 +271,15 @@ fun KruzPulsePostCard(
     onOpenShareSheet: (PulsePostItem) -> Unit = {},
     onVotePoll: (String, String) -> Unit = { _, _ -> },
     onOpenPostAnalytics: ((String) -> Unit)? = null,
+    onEditPost: ((PulsePostItem) -> Unit)? = null,
+    onOpenEditHistory: ((PulsePostItem) -> Unit)? = null,
     currentUserId: String? = null,
     activeSpaceId: String? = null,
     onJoinSpace: (com.kruz.app.model.SpaceItem) -> Unit = {},
     onStartScheduledSpace: (com.kruz.app.model.SpaceItem) -> Unit = {},
     onToggleSpaceReminder: (com.kruz.app.model.SpaceItem) -> Unit = {},
     viewCountOverride: Int? = null,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 14.dp,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current
@@ -342,21 +369,27 @@ fun KruzPulsePostCard(
         val partReplyTotal = pulseReplyTreeCount(part.replies)
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Row(modifier = Modifier.clickable { onOpenPost(part.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(KruzIcons.ChatCircle, contentDescription = "Reply", tint = p.inkSecondary, modifier = Modifier.size(18.dp))
-                    if (partReplyTotal > 0) Text("$partReplyTotal", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                    if (partReplyTotal > 0) Text(fmtCardCount(partReplyTotal), color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                 }
                 Row(modifier = Modifier.clickable { onToggleLike(part.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(if (part.liked) KruzIcons.HeartFill else KruzIcons.Heart, contentDescription = "Like", tint = if (part.liked) p.brand else p.inkSecondary, modifier = Modifier.size(18.dp))
-                    Text(fmtCardCount(part.likes), color = if (part.liked) p.brand else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                    Text(fmtCardCount(part.likes), color = if (part.liked) p.brand else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                 }
                 Row(modifier = Modifier.clickable { onOpenRepostMenu(part) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(if (part.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat, contentDescription = "Repost or quote", tint = if (part.reposted) p.emerald else p.inkSecondary, modifier = Modifier.size(18.dp))
-                    Text(fmtCardCount(partRepostTotal), color = if (part.reposted) p.emerald else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                    Text(fmtCardCount(partRepostTotal), color = if (part.reposted) p.emerald else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                 }
                 val displayViews = if (part.id == post.id && viewCountOverride != null) viewCountOverride else part.views
                 val canOpenPartAnalytics = isSelfPost && onOpenPostAnalytics != null
@@ -369,8 +402,8 @@ fun KruzPulsePostCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.5.dp),
                 ) {
-                    Icon(KruzIcons.ChartBar, contentDescription = if (canOpenPartAnalytics) "View post analytics ($displayViews views)" else "$displayViews views", tint = p.inkSecondary, modifier = Modifier.size(16.dp))
-                    Text(fmtCardCount(displayViews), color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                    Icon(KruzIcons.ViewsBars, contentDescription = if (canOpenPartAnalytics) "View post analytics ($displayViews views)" else "$displayViews views", tint = p.inkSecondary, modifier = Modifier.size(15.5.dp))
+                    Text(fmtCardCount(displayViews), color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -394,7 +427,7 @@ fun KruzPulsePostCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp)
+            .padding(horizontal = horizontalPadding)
             .clip(RoundedCornerShape(20.dp))
             .background(p.bgSubtle)
             .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
@@ -452,7 +485,18 @@ fun KruzPulsePostCard(
                             )
                         }
                     }
-                    Text("@${post.handle} · ${post.timeAgo}", color = p.inkMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("@${post.handle} · ${post.timeAgo}", color = p.inkMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (!post.editedAt.isNullOrBlank() || post.editCount > 0) {
+                            Text(
+                                "· Edited",
+                                color = p.inkMuted,
+                                fontSize = 11.5.sp,
+                                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                                modifier = Modifier.clickable(enabled = onOpenEditHistory != null) { onOpenEditHistory?.invoke(post) },
+                            )
+                        }
+                    }
                 }
                 if (menuActions.isNotEmpty()) {
                     KruzMoreMenu(items = menuActions, iconSize = 19.dp)
@@ -583,7 +627,10 @@ fun KruzSquadPostCard(
     onOpenPostMarket: (SquadThreadItem) -> Unit = {},
     onOpenShareSheet: (SquadThreadItem) -> Unit = {},
     onOpenPostAnalytics: ((String) -> Unit)? = null,
+    onEditPost: ((SquadThreadItem) -> Unit)? = null,
+    onOpenEditHistory: ((SquadThreadItem) -> Unit)? = null,
     onUncrosspost: (SquadThreadItem) -> Unit = {},
+    horizontalPadding: androidx.compose.ui.unit.Dp = 14.dp,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current
@@ -598,7 +645,7 @@ fun KruzSquadPostCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp)
+            .padding(horizontal = horizontalPadding)
             .clip(RoundedCornerShape(20.dp))
             .background(p.bgSubtle)
             .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
@@ -613,7 +660,18 @@ fun KruzSquadPostCard(
                 modifier = Modifier.weight(1f).clickable { onOpenCommunity(item.community) },
             ) {
                 KruzAvatar(item.communityMono, item.communityBg, item.communityAvatarRes, avatarUrl = commAvatarUrl, size = 26.dp)
-                Text("${item.community} · ${item.timeAgo}", color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f, fill = false)) {
+                    Text("${item.community} · ${item.timeAgo}", color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!item.editedAt.isNullOrBlank() || item.editCount > 0) {
+                        Text(
+                            "· Edited",
+                            color = p.inkMuted,
+                            fontSize = 11.5.sp,
+                            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                            modifier = Modifier.clickable(enabled = onOpenEditHistory != null) { onOpenEditHistory?.invoke(item) },
+                        )
+                    }
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (showJoinButton) {
@@ -791,12 +849,12 @@ fun KruzSquadPostCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    modifier = Modifier.width(82.dp).height(32.dp).clip(CircleShape).background(voteBg),
+                    modifier = Modifier.widthIn(min = 78.dp).height(32.dp).clip(CircleShape).background(voteBg).padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Box(
-                        modifier = Modifier.width(25.dp).fillMaxHeight().clickable { onVote(item.id, 1) },
+                        modifier = Modifier.width(24.dp).fillMaxHeight().clickable { onVote(item.id, 1) },
                         contentAlignment = Alignment.Center,
                     ) {
                         KruzVoteArrow(
@@ -807,7 +865,7 @@ fun KruzSquadPostCard(
                         )
                     }
                     Box(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.widthIn(min = 20.dp).padding(horizontal = 2.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -821,7 +879,7 @@ fun KruzSquadPostCard(
                         )
                     }
                     Box(
-                        modifier = Modifier.width(25.dp).fillMaxHeight().clickable { onVote(item.id, -1) },
+                        modifier = Modifier.width(24.dp).fillMaxHeight().clickable { onVote(item.id, -1) },
                         contentAlignment = Alignment.Center,
                     ) {
                         KruzVoteArrow(
@@ -838,7 +896,7 @@ fun KruzSquadPostCard(
                     horizontalArrangement = Arrangement.spacedBy(3.5.dp),
                 ) {
                     Icon(KruzIcons.ChatCircle, contentDescription = "Comments", tint = p.inkPrimary, modifier = Modifier.size(14.5.dp))
-                    Text("$count", color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    Text(fmtCardCount(count), color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                 }
                 Row(
                     modifier = Modifier
@@ -857,12 +915,13 @@ fun KruzSquadPostCard(
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        "${item.reposts}",
+                        fmtCardCount(item.reposts),
                         color = if (item.reposted) p.emerald else p.inkPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         softWrap = false,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }
                 KruzMarketPill(onClick = { onOpenPostMarket(item) }, compactSquad = true)
@@ -877,8 +936,8 @@ fun KruzSquadPostCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.5.dp),
                     ) {
-                        Icon(KruzIcons.ChartBar, contentDescription = "Post analytics", tint = p.inkSecondary, modifier = Modifier.size(13.5.dp))
-                        Text(fmtCardCount(item.views), color = p.inkSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Icon(KruzIcons.ViewsBars, contentDescription = "Post analytics", tint = p.inkSecondary, modifier = Modifier.size(13.5.dp))
+                        Text(fmtCardCount(item.views), color = p.inkSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                     }
                 }
             }

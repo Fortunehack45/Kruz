@@ -1015,24 +1015,171 @@ object KruzSupabaseClient {
     suspend fun listOrgAffiliates(): Result<JSONArray> =
         rpc("list_org_affiliates", JSONObject()).mapCatching { JSONArray(it) }
 
+    suspend fun listProfileOrgAffiliates(orgHandle: String): Result<JSONArray> =
+        rpc(
+            "list_profile_org_affiliates",
+            JSONObject().put("p_org_handle", orgHandle.trim().removePrefix("@")),
+        ).mapCatching { JSONArray(it) }
+
     suspend fun leaveOrgAffiliation(): Result<JSONObject> =
         rpc("leave_org_affiliation", JSONObject()).mapCatching { JSONObject(it) }
 
-    suspend fun editOwnPost(postId: String, body: String, title: String? = null): Result<JSONObject> =
+    suspend fun editOwnPost(
+        postId: String,
+        body: String? = null,
+        title: String? = null,
+        mediaJson: JSONArray? = null,
+        flair: String? = null,
+        flairId: String? = null,
+        soundTitle: String? = null,
+    ): Result<JSONObject> =
         rpc(
             "edit_own_post",
             JSONObject()
                 .put("p_post_id", postId)
-                .put("p_body", body)
-                .apply { if (title != null) put("p_title", title) },
+                .apply {
+                    if (body != null) put("p_body", body)
+                    if (title != null) put("p_title", title)
+                    if (mediaJson != null) put("p_media_json", mediaJson)
+                    if (flair != null) put("p_flair", flair)
+                    if (flairId != null) put("p_flair_id", flairId)
+                    if (soundTitle != null) put("p_sound_title", soundTitle)
+                },
         ).mapCatching { JSONObject(it) }
 
-    suspend fun editOwnComment(commentId: String, body: String): Result<JSONObject> =
+    suspend fun editOwnComment(
+        commentId: String,
+        body: String? = null,
+        mediaUrl: String? = null,
+        clearMedia: Boolean = false,
+    ): Result<JSONObject> =
         rpc(
             "edit_own_comment",
             JSONObject()
                 .put("p_comment_id", commentId)
-                .put("p_body", body),
+                .apply {
+                    if (body != null) put("p_body", body)
+                    if (mediaUrl != null && !clearMedia) put("p_media_url", mediaUrl)
+                    put("p_clear_media", clearMedia)
+                },
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun getPostEditHistory(postId: String): Result<JSONObject> =
+        rpc("get_post_edit_history", JSONObject().put("p_post_id", postId)).mapCatching { JSONObject(it) }
+
+    suspend fun getCommentEditHistory(commentId: String): Result<JSONObject> =
+        rpc("get_comment_edit_history", JSONObject().put("p_comment_id", commentId)).mapCatching { JSONObject(it) }
+
+    // ── Active Device Sessions & Instant Login Security Alerts ──────────────
+    fun getOrCreateDeviceKey(context: android.content.Context): String {
+        val prefs = context.getSharedPreferences("kruz_device_security", android.content.Context.MODE_PRIVATE)
+        val existing = prefs.getString("device_key", null)
+        if (!existing.isNullOrBlank() && existing.length >= 8) return existing
+        val created = "android-${java.util.UUID.randomUUID()}"
+        prefs.edit().putString("device_key", created).apply()
+        return created
+    }
+
+    private fun androidDeviceMetadata(): Map<String, String> {
+        val maker = android.os.Build.MANUFACTURER.orEmpty().trim()
+        val model = android.os.Build.MODEL.orEmpty().trim()
+        val prettyName = if (model.startsWith(maker, ignoreCase = true)) model else "$maker $model".trim().ifBlank { "Android phone" }
+        val osVer = android.os.Build.VERSION.RELEASE.orEmpty().ifBlank { android.os.Build.VERSION.SDK_INT.toString() }
+        return mapOf(
+            "platform" to "android",
+            "device_name" to prettyName,
+            "os_name" to "Android",
+            "os_version" to osVer,
+            "app_or_browser" to "Kruz Android",
+        )
+    }
+
+    suspend fun registerLoginSession(
+        context: android.content.Context,
+        isNewLogin: Boolean = true,
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        val key = getOrCreateDeviceKey(context)
+        val meta = androidDeviceMetadata()
+        val token = accessToken
+        if (!token.isNullOrBlank()) {
+            val backendAttempt = runCatching {
+                val payload = JSONObject()
+                    .put("device_key", key)
+                    .put("platform", meta["platform"])
+                    .put("device_name", meta["device_name"])
+                    .put("os_name", meta["os_name"])
+                    .put("os_version", meta["os_version"])
+                    .put("app_or_browser", meta["app_or_browser"])
+                    .put("is_new_login", isNewLogin)
+                val (code, body) = requestRailwayRaw("POST", "/v1/auth/register-session", payload.toString(), token)
+                if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                val parsed = JSONObject(body)
+                parsed.optJSONObject("session") ?: parsed
+            }
+            if (backendAttempt.isSuccess) return@withContext backendAttempt
+        }
+        rpc(
+            "register_login_session",
+            JSONObject()
+                .put("p_device_key", key)
+                .put("p_platform", meta["platform"])
+                .put("p_device_name", meta["device_name"])
+                .put("p_os_name", meta["os_name"])
+                .put("p_os_version", meta["os_version"])
+                .put("p_app_or_browser", meta["app_or_browser"])
+                .put("p_is_new_login", isNewLogin),
+        ).mapCatching { JSONObject(it) }
+    }
+
+    suspend fun listMyDeviceSessions(context: android.content.Context): Result<List<com.kruz.app.model.KruzDeviceSessionItem>> {
+        val key = getOrCreateDeviceKey(context)
+        return rpc("list_my_device_sessions", JSONObject().put("p_current_device_key", key)).mapCatching { raw ->
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        com.kruz.app.model.KruzDeviceSessionItem(
+                            id = o.optString("id"),
+                            deviceKey = o.optString("device_key"),
+                            platform = o.optString("platform", "android"),
+                            deviceName = o.optString("device_name", "Device"),
+                            osName = o.optString("os_name"),
+                            osVersion = o.optString("os_version"),
+                            appOrBrowser = o.optString("app_or_browser"),
+                            ipAddress = o.optString("ip_address"),
+                            locationLabel = o.optString("location_label"),
+                            status = o.optString("status", "active"),
+                            verifiedByUser = o.optBoolean("verified_by_user", false),
+                            isCurrent = o.optBoolean("is_current", false),
+                            createdAt = o.optString("created_at"),
+                            lastSeenAt = o.optString("last_seen_at"),
+                            revokedAt = optClean(o, "revoked_at"),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun checkMyDeviceSession(context: android.content.Context): Result<Boolean> {
+        val key = getOrCreateDeviceKey(context)
+        return rpc("check_my_device_session", JSONObject().put("p_device_key", key)).mapCatching { raw ->
+            val o = JSONObject(raw)
+            o.optBoolean("revoked", false) || o.optString("status").equals("revoked", ignoreCase = true)
+        }
+    }
+
+    suspend fun confirmLoginSession(sessionId: String): Result<JSONObject> =
+        rpc("confirm_login_session", JSONObject().put("p_session_id", sessionId)).mapCatching { JSONObject(it) }
+
+    suspend fun revokeDeviceSession(sessionId: String): Result<JSONObject> =
+        rpc("revoke_device_session", JSONObject().put("p_session_id", sessionId)).mapCatching { JSONObject(it) }
+
+    suspend fun revokeAllOtherDeviceSessions(context: android.content.Context): Result<JSONObject> =
+        rpc(
+            "revoke_all_other_device_sessions",
+            JSONObject().put("p_current_device_key", getOrCreateDeviceKey(context)),
         ).mapCatching { JSONObject(it) }
 
     suspend fun deleteOwnComment(commentId: String): Result<JSONObject> =

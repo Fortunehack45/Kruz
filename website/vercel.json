@@ -25,10 +25,26 @@
       ]
     }
   ],
+  "functions": {
+    "api/og-page.ts": {
+      "includeFiles": "dist/index.html"
+    }
+  },
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|src/assets/).*)",
+      "source": "/((?!api/|assets/|src/assets/|index\\.html).*)",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(bot|Bot|crawl|Crawl|spider|Spider|facebookexternalhit|Facebot|Twitterbot|WhatsApp|TelegramBot|Slackbot|Discordbot|LinkedInBot|Applebot|iMessage|Pinterest|Bluesky|redditbot|Embedly|Quora|vkShare|SkypeUriPreview|Googlebot|bingbot|MetaInspector|DuckDuckBot|Snapchat|Line|Viber|Signal|Mastodon|curl|Wget|okhttp|python-requests|Preview|preview|unfurl|Unfurl).*"
+        }
+      ],
       "destination": "/api/og-page?path=$1"
+    },
+    {
+      "source": "/((?!api/|assets/|src/assets/|index\\.html).*)",
+      "destination": "/index.html"
     }
   ]
 }

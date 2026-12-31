@@ -1184,7 +1184,61 @@ struct PulseFeedView: View {
                         }
                     } : nil
                 )
-                if isExpanded {
+                if isExpanded && depth >= 3 {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                expandedReplyIds.remove(reply.id)
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                VStack(spacing: 3.5) {
+                                    Circle().fill(palette.borderStrong).frame(width: 3, height: 3)
+                                    Circle().fill(palette.borderStrong).frame(width: 3, height: 3)
+                                    Circle().fill(palette.borderStrong).frame(width: 3, height: 3)
+                                }
+                                .frame(width: 24)
+                                Text("Hide \(totalNested) deeper \(totalNested == 1 ? "reply" : "replies")")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(palette.inkMuted)
+                            }
+                            .padding(.leading, 18)
+                            .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
+                        ForEach(Array(reply.replies.enumerated()), id: \.element.id) { idx, child in
+                            replyTreeNode(
+                                child,
+                                postBinding: postBinding,
+                                rootHandle: rootHandle,
+                                depth: depth + 1,
+                                connectDownToSibling: idx < reply.replies.count - 1
+                            )
+                            .padding(.leading, 12)
+                        }
+                    }
+                } else if !isExpanded && hasChildren && depth >= 3 {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            expandedReplyIds.insert(reply.id)
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            VStack(spacing: 3.5) {
+                                Circle().fill(palette.borderStrong).frame(width: 3, height: 3)
+                                Circle().fill(palette.borderStrong).frame(width: 3, height: 3)
+                                Circle().fill(palette.borderStrong).frame(width: 3, height: 3)
+                            }
+                            .frame(width: 24)
+                            Text("Show \(totalNested) more \(totalNested == 1 ? "reply" : "replies") in thread")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundColor(palette.brand)
+                        }
+                        .padding(.leading, 18)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+                } else if isExpanded {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(reply.replies.enumerated()), id: \.element.id) { idx, child in
                             replyTreeNode(

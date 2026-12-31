@@ -17,6 +17,7 @@ export default defineConfig(() => {
   const siteOrigin = configuredOrigin.replace(/\/+$/, '');
 
   return {
+    base: '/',
     plugins: [
       react(),
       tailwindcss(),
@@ -54,6 +55,21 @@ export default defineConfig(() => {
       dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, '.'),
+      },
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/')) {
+              return 'react-vendor';
+            }
+            if (id.includes('node_modules/lucide-react/')) {
+              return 'icons';
+            }
+            return undefined;
+          },
+        },
       },
     },
     server: {

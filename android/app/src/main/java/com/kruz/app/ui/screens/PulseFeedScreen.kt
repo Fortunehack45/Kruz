@@ -189,6 +189,7 @@ fun PulseFeedScreen(
     ) { uri -> if (uri != null) replyImageUri = uri }
     var replyTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var focusedReplyId by remember(openPostId) { mutableStateOf<String?>(initialFocusedReplyId) }
+    var expandedAncestorsForId by remember(openPostId) { mutableStateOf<String?>(null) }
     var expandedReplyIds by remember(openPostId, focusedReplyId) { mutableStateOf(setOf<String>()) }
     var highlightedReplyId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(openPostId, initialFocusedReplyId, focusCommentNonce) {
@@ -481,33 +482,120 @@ fun PulseFeedScreen(
                             onReply = { replyTarget = null },
                         )
                     }
-                    items(ancestorReplies, key = { "anc-${it.id}" }) { anc ->
-                        AncestorRow(
-                            name = anc.authorName,
-                            handle = anc.handle,
-                            initials = anc.initials,
-                            accentHex = anc.accentHex,
-                            avatarRes = anc.avatarRes,
-                            avatarUrl = anc.avatarUrl,
-                            isSelfAvatar = currentUserHandle.isNotBlank() && anc.handle.equals(currentUserHandle, ignoreCase = true),
-                            isSquare = anc.isSquareAvatar,
-                            verified = anc.verified,
-                            isGov = anc.isGov,
-                            affiliatedOrg = anc.affiliatedOrg,
-                            affiliatedOrgAvatarUrl = anc.affiliatedOrgAvatarUrl,
-                            timeAgo = anc.timeAgo,
-                            body = anc.body,
-                            imageRes = anc.imageRes,
-                            likes = anc.likes,
-                            liked = anc.liked,
-                            reposts = anc.reposts,
-                            reposted = anc.reposted,
-                            replyCount = countReplies(anc.replies),
-                            onClick = { focusedReplyId = anc.id },
-                            onLike = { onToggleReplyLike(activePost.id, anc.id) },
-                            onRepost = { onToggleReplyRepost(activePost.id, anc.id) },
-                            onReply = { replyTarget = anc.id to anc.handle },
-                        )
+                    val collapseAncestors = ancestorReplies.size >= 2 && expandedAncestorsForId != focalReply.id
+                    if (collapseAncestors) {
+                        val hiddenAnc = ancestorReplies.dropLast(1)
+                        val immediateAnc = ancestorReplies.last()
+                        item(key = "anc-gap-${focalReply.id}") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { expandedAncestorsForId = focalReply.id }
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.width(38.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    repeat(3) {
+                                        Box(modifier = Modifier.size(3.5.dp).clip(CircleShape).background(p.borderStrong))
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+                                        hiddenAnc.distinctBy { it.handle.lowercase() }.take(3).forEach { ha ->
+                                            KruzAvatar(
+                                                initials = ha.initials,
+                                                colorHex = ha.accentHex,
+                                                drawableRes = ha.avatarRes,
+                                                avatarUrl = ha.avatarUrl,
+                                                size = 18.dp,
+                                                isSquare = ha.isSquareAvatar,
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        "Show ${hiddenAnc.size} earlier ${if (hiddenAnc.size == 1) "reply" else "replies"}",
+                                        color = p.brand,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                        item(key = "anc-${immediateAnc.id}") {
+                            AncestorRow(
+                                name = immediateAnc.authorName,
+                                handle = immediateAnc.handle,
+                                initials = immediateAnc.initials,
+                                accentHex = immediateAnc.accentHex,
+                                avatarRes = immediateAnc.avatarRes,
+                                avatarUrl = immediateAnc.avatarUrl,
+                                isSelfAvatar = currentUserHandle.isNotBlank() && immediateAnc.handle.equals(currentUserHandle, ignoreCase = true),
+                                isSquare = immediateAnc.isSquareAvatar,
+                                verified = immediateAnc.verified,
+                                isGov = immediateAnc.isGov,
+                                affiliatedOrg = immediateAnc.affiliatedOrg,
+                                affiliatedOrgAvatarUrl = immediateAnc.affiliatedOrgAvatarUrl,
+                                timeAgo = immediateAnc.timeAgo,
+                                body = immediateAnc.body,
+                                imageRes = immediateAnc.imageRes,
+                                likes = immediateAnc.likes,
+                                liked = immediateAnc.liked,
+                                reposts = immediateAnc.reposts,
+                                reposted = immediateAnc.reposted,
+                                replyCount = countReplies(immediateAnc.replies),
+                                onClick = { focusedReplyId = immediateAnc.id },
+                                onLike = { onToggleReplyLike(activePost.id, immediateAnc.id) },
+                                onRepost = { onToggleReplyRepost(activePost.id, immediateAnc.id) },
+                                onReply = { replyTarget = immediateAnc.id to immediateAnc.handle },
+                            )
+                        }
+                    } else {
+                        if (ancestorReplies.size >= 2) {
+                            item(key = "anc-hide-${focalReply.id}") {
+                                Text(
+                                    "Hide earlier replies",
+                                    color = p.inkMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clickable { expandedAncestorsForId = null }
+                                        .padding(start = 66.dp, top = 2.dp, bottom = 6.dp),
+                                )
+                            }
+                        }
+                        items(ancestorReplies, key = { "anc-${it.id}" }) { anc ->
+                            AncestorRow(
+                                name = anc.authorName,
+                                handle = anc.handle,
+                                initials = anc.initials,
+                                accentHex = anc.accentHex,
+                                avatarRes = anc.avatarRes,
+                                avatarUrl = anc.avatarUrl,
+                                isSelfAvatar = currentUserHandle.isNotBlank() && anc.handle.equals(currentUserHandle, ignoreCase = true),
+                                isSquare = anc.isSquareAvatar,
+                                verified = anc.verified,
+                                isGov = anc.isGov,
+                                affiliatedOrg = anc.affiliatedOrg,
+                                affiliatedOrgAvatarUrl = anc.affiliatedOrgAvatarUrl,
+                                timeAgo = anc.timeAgo,
+                                body = anc.body,
+                                imageRes = anc.imageRes,
+                                likes = anc.likes,
+                                liked = anc.liked,
+                                reposts = anc.reposts,
+                                reposted = anc.reposted,
+                                replyCount = countReplies(anc.replies),
+                                onClick = { focusedReplyId = anc.id },
+                                onLike = { onToggleReplyLike(activePost.id, anc.id) },
+                                onRepost = { onToggleReplyRepost(activePost.id, anc.id) },
+                                onReply = { replyTarget = anc.id to anc.handle },
+                            )
+                        }
                     }
                 }
 

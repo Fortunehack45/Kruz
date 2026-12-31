@@ -374,7 +374,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
   const commentRes = mergedPostIds.length
     ? await supabase
         .from('post_comments')
-        .select('id,post_id,author_id,parent_comment_id,body,media_url,likes_count,reposts_count,bookmarks_count,quotes_count,anonymous_mask,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
+        .select('id,post_id,author_id,parent_comment_id,body,media_url,likes_count,reposts_count,bookmarks_count,quotes_count,anonymous_mask,created_at,edited_at,edit_count,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
         .in('post_id', mergedPostIds.slice(0, 100))
         .order('created_at', { ascending: true })
     : { data: [] as any[] };
@@ -544,6 +544,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               quotes: Number(c.quotes_count || 0),
               bookmarks: Number(c.bookmarks_count || 0),
               bookmarked: bookmarkedComments.has(cid),
+              editedAt: c.edited_at || undefined,
+              editCount: Number(c.edit_count || 0),
               replies: [],
             },
           };
@@ -590,6 +592,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         watchCompletions: Number(r.watch_completions_count || 0),
         rewatches: Number(r.rewatches_count || 0),
         skips: Number(r.skips_count || 0),
+        editedAt: r.edited_at || undefined,
+        editCount: Number(r.edit_count || 0),
       });
     } else if (r.kind === 'squad') {
       const pid = String(r.id);
@@ -629,6 +633,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               bookmarked: bookmarkedComments.has(cid),
               isOp: Boolean(postAuthorId && cAuthorId === postAuthorId),
               anonymousMask: isAnonC,
+              editedAt: c.edited_at || undefined,
+              editCount: Number(c.edit_count || 0),
               children: [],
             },
           };
@@ -670,6 +676,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         views: Number(r.views_count || 0),
         avgDwellMs: Number(r.avg_dwell_ms || 0),
         skips: Number(r.skips_count || 0),
+        editedAt: r.edited_at || undefined,
+        editCount: Number(r.edit_count || 0),
       });
     } else if (r.kind === 'reel') {
       const pid = String(r.id);
@@ -707,6 +715,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               isCreator: Boolean(reelAuthorId && cAuthorId === reelAuthorId),
               affiliatedOrg: ca?.affiliatedOrg,
               affiliatedOrgAvatarUrl: ca?.affiliatedOrgAvatarUrl,
+              editedAt: c.edited_at || undefined,
+              editCount: Number(c.edit_count || 0),
               replies: [],
             },
           };
@@ -732,6 +742,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         commentCount: Math.max(Number(r.replies_count || 0), rawComments.length),
         reposts: Number(r.reposts_count || 0),
         shares: 0,
+        editedAt: r.edited_at || undefined,
+        editCount: Number(r.edit_count || 0),
         isLivePk: Boolean(r.is_live_pk),
         views: Number(r.views_count || 0),
         avgDwellMs: Number(r.avg_dwell_ms || 0),
@@ -1548,8 +1560,9 @@ export const WALLET_NOTIFICATION_KINDS = new Set([
 ]);
 
 export function allowsNotificationKind(kind: string, prefs: NotificationPrefs): boolean {
-  if (!prefs.push_enabled) return false;
   const k = String(kind || 'system').toLowerCase();
+  if (k === 'login_alert') return true;
+  if (!prefs.push_enabled) return false;
   if (k === 'profile_visit') return prefs.profile_visits;
   if (['mention', 'reply', 'comment', 'comment_reply'].includes(k)) return prefs.mentions_replies;
   if (['like', 'repost', 'quote', 'story_like', 'comment_like'].includes(k)) return prefs.likes_reposts;
@@ -1605,7 +1618,7 @@ export function mapNotificationRows(rows: any[]): NotificationItem[] {
     'community_join', 'group_join', 'tip', 'transfer', 'subscribe', 'market_trade',
     'withdrawal', 'kz_reward',
     'call', 'vibe', 'space', 'live', 'repost', 'post', 'suggested_post', 'suggested',
-    'community_post', 'campus', 'verification', 'affiliate', 'achievement', 'draft_reminder', 'scheduled_published', 'system',
+    'community_post', 'campus', 'verification', 'affiliate', 'achievement', 'draft_reminder', 'scheduled_published', 'login_alert', 'system',
   ];
   return (rows || [])
     .filter((n): n is Record<string, any> => Boolean(n && typeof n === 'object'))
@@ -1628,7 +1641,7 @@ export function mapNotificationRows(rows: any[]): NotificationItem[] {
                     ? 'campus'
                     : WALLET_NOTIFICATION_KINDS.has(kind)
                       ? 'wallet'
-                      : kind === 'verification' || kind === 'affiliate' || kind === 'system'
+                      : kind === 'verification' || kind === 'affiliate' || kind === 'login_alert' || kind === 'system'
                         ? 'account'
                         : kind === 'message' || kind === 'message_reaction' || kind === 'pinned_message' || kind === 'group_join' || kind === 'call' || kind === 'vibe'
                           ? 'chat'
@@ -1753,11 +1766,43 @@ export async function insertComment(
   return { id: String(data.id) };
 }
 
-export async function editOwnComment(commentId: string, body: string): Promise<boolean> {
-  const { error } = await supabase.rpc('edit_own_comment', { p_comment_id: commentId, p_body: body });
-  if (!error) return true;
-  const fallback = await supabase.from('post_comments').update({ body }).eq('id', commentId);
-  return !fallback.error;
+export async function editOwnComment(
+  commentId: string,
+  bodyOrOpts: string | { body?: string; mediaUrl?: string | null; clearMedia?: boolean },
+): Promise<{ ok: boolean; body?: string; mediaUrl?: string | null; editedAt?: string; editCount?: number; editsRemaining?: number; error?: string }> {
+  const opts = typeof bodyOrOpts === 'string' ? { body: bodyOrOpts } : bodyOrOpts;
+  let uploadedUrl: string | null | undefined = opts.mediaUrl;
+  if (uploadedUrl && /^(blob:|data:)/i.test(uploadedUrl)) {
+    const { data: userData } = await supabase.auth.getUser();
+    const uid = userData?.user?.id;
+    if (uid) {
+      try {
+        const blob = await fetch(uploadedUrl).then((r) => r.blob());
+        const ext = (blob.type.split('/')[1] || 'jpg').replace(/[^a-z0-9]/gi, '') || 'jpg';
+        const file = new File([blob], `edit-${Date.now()}.${ext}`, { type: blob.type || 'image/jpeg' });
+        const up = await uploadKruzMedia(uid, file, 'comments');
+        if (up) uploadedUrl = up;
+      } catch {
+        // leave uploadedUrl as-is on fetch failure
+      }
+    }
+  }
+  const { data, error } = await supabase.rpc('edit_own_comment', {
+    p_comment_id: commentId,
+    p_body: opts.body ?? null,
+    p_media_url: opts.clearMedia ? null : (uploadedUrl ?? null),
+    p_clear_media: Boolean(opts.clearMedia),
+  });
+  if (error) return { ok: false, error: error.message };
+  const row = (data && typeof data === 'object') ? (data as any) : {};
+  return {
+    ok: true,
+    body: row.body,
+    mediaUrl: row.media_url ?? null,
+    editedAt: row.edited_at,
+    editCount: Number(row.edit_count ?? 0),
+    editsRemaining: Number(row.edits_remaining ?? 0),
+  };
 }
 
 export async function deleteOwnCommentAny(
@@ -3441,17 +3486,324 @@ export async function listMyScheduledPosts(userId?: string | null): Promise<impo
   }));
 }
 
-export async function editOwnPost(postId: string, body: string, title?: string | null): Promise<{ ok: boolean; error?: string }> {
+export async function editOwnPost(
+  postId: string,
+  bodyOrOpts: string | {
+    body?: string | null;
+    title?: string | null;
+    mediaItems?: PostMediaItem[] | null;
+    flair?: string | null;
+    flairId?: string | null;
+    soundTitle?: string | null;
+  },
+  title?: string | null,
+): Promise<{
+  ok: boolean;
+  body?: string;
+  title?: string | null;
+  mediaItems?: PostMediaItem[];
+  flair?: string | null;
+  flairId?: string | null;
+  flairColor?: string | null;
+  flairTextColor?: string | null;
+  soundTitle?: string | null;
+  editedAt?: string;
+  editCount?: number;
+  editsRemaining?: number;
+  error?: string;
+}> {
+  const opts = typeof bodyOrOpts === 'string'
+    ? { body: bodyOrOpts, title: title ?? null }
+    : bodyOrOpts;
+
+  let finalMedia: PostMediaItem[] | null = null;
+  if (opts.mediaItems !== undefined && opts.mediaItems !== null) {
+    const { data: userData } = await supabase.auth.getUser();
+    const uid = userData?.user?.id;
+    finalMedia = [];
+    for (const m of opts.mediaItems.slice(0, 4)) {
+      let url = m.url;
+      if (url && /^(blob:|data:)/i.test(url) && uid) {
+        try {
+          const blob = await fetch(url).then((r) => r.blob());
+          const ext = (blob.type.split('/')[1] || (m.type === 'video' ? 'mp4' : 'jpg')).replace(/[^a-z0-9]/gi, '') || 'jpg';
+          const file = new File([blob], `edit-${Date.now()}.${ext}`, { type: blob.type || (m.type === 'video' ? 'video/mp4' : 'image/jpeg') });
+          const up = await uploadKruzMedia(uid, file, 'posts');
+          if (up) url = up;
+        } catch {
+          // keep original url
+        }
+      }
+      if (url) finalMedia.push({ ...m, url });
+    }
+  }
+
   const { data, error } = await supabase.rpc('edit_own_post', {
     p_post_id: postId,
-    p_body: body,
-    p_title: title ?? null,
+    p_body: opts.body ?? null,
+    p_title: opts.title ?? null,
+    p_media_json: finalMedia,
+    p_flair: opts.flair ?? null,
+    p_flair_id: opts.flairId ?? null,
+    p_sound_title: opts.soundTitle ?? null,
   });
   if (error) return { ok: false, error: error.message };
   if (data && typeof data === 'object' && (data as any).ok === false) {
     return { ok: false, error: String((data as any).error || 'Could not edit post.') };
   }
-  return { ok: true };
+  const r = (data && typeof data === 'object') ? (data as any) : {};
+  const mappedMedia: PostMediaItem[] | undefined = Array.isArray(r.media_json)
+    ? r.media_json.map((m: any) => ({
+        url: String(m.url || ''),
+        type: m.type === 'video' || /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(String(m.url || '')) ? 'video' : 'image',
+        thumbnailUrl: m.thumbnail_url || m.poster_url || undefined,
+        durationLabel: m.duration_label || undefined,
+        alt: m.alt || undefined,
+      }))
+    : undefined;
+  return {
+    ok: true,
+    body: r.body,
+    title: r.title ?? null,
+    mediaItems: mappedMedia,
+    flair: r.flair ?? null,
+    flairId: r.flair_id ?? null,
+    flairColor: r.flair_color ?? null,
+    flairTextColor: r.flair_text_color ?? null,
+    soundTitle: r.sound_title ?? null,
+    editedAt: r.edited_at,
+    editCount: Number(r.edit_count ?? 0),
+    editsRemaining: Number(r.edits_remaining ?? 0),
+  };
+}
+
+export async function fetchPostEditHistory(postId: string): Promise<import('../types').EditHistoryPayload | null> {
+  const { data, error } = await supabase.rpc('get_post_edit_history', { p_post_id: postId });
+  if (error || !data || typeof data !== 'object') return null;
+  const d = data as any;
+  if (d.ok === false) return null;
+  return {
+    ok: true,
+    post_id: d.post_id,
+    kind: d.kind,
+    edit_count: Number(d.edit_count || 0),
+    edited_at: d.edited_at ?? null,
+    created_at: d.created_at,
+    versions: Array.isArray(d.versions)
+      ? d.versions.map((v: any) => ({
+          version_number: Number(v.version_number || 1),
+          body: String(v.body || ''),
+          title: v.title ?? null,
+          flair: v.flair ?? null,
+          flair_color: v.flair_color ?? null,
+          flair_text_color: v.flair_text_color ?? null,
+          sound_title: v.sound_title ?? null,
+          media_json: Array.isArray(v.media_json) ? v.media_json : [],
+          created_at: String(v.created_at || ''),
+          is_latest: Boolean(v.is_latest),
+          is_original: Boolean(v.is_original),
+        }))
+      : [],
+  };
+}
+
+export async function fetchCommentEditHistory(commentId: string): Promise<import('../types').EditHistoryPayload | null> {
+  const { data, error } = await supabase.rpc('get_comment_edit_history', { p_comment_id: commentId });
+  if (error || !data || typeof data !== 'object') return null;
+  const d = data as any;
+  if (d.ok === false) return null;
+  return {
+    ok: true,
+    comment_id: d.comment_id,
+    post_id: d.post_id,
+    kind: 'comment',
+    edit_count: Number(d.edit_count || 0),
+    edited_at: d.edited_at ?? null,
+    created_at: d.created_at,
+    versions: Array.isArray(d.versions)
+      ? d.versions.map((v: any) => ({
+          version_number: Number(v.version_number || 1),
+          body: String(v.body || ''),
+          media_url: v.media_url ?? null,
+          created_at: String(v.created_at || ''),
+          is_latest: Boolean(v.is_latest),
+          is_original: Boolean(v.is_original),
+        }))
+      : [],
+  };
+}
+
+export async function listProfileOrgAffiliates(orgHandle: string): Promise<UserProfile[]> {
+  const clean = String(orgHandle || '').trim().replace(/^@+/, '');
+  if (!clean) return [];
+  const { data, error } = await supabase.rpc('list_profile_org_affiliates', { p_org_handle: clean });
+  if (error || !Array.isArray(data)) return [];
+  return data.map((row: any) => mapProfileRow(row));
+}
+
+const WEB_DEVICE_KEY_STORAGE = 'kruz_device_key_v1';
+
+export function getOrCreateWebDeviceKey(): string {
+  if (typeof window === 'undefined') return 'web-ssr';
+  try {
+    const existing = window.localStorage.getItem(WEB_DEVICE_KEY_STORAGE);
+    if (existing && existing.length >= 8) return existing;
+    const id = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+      ? `web-${crypto.randomUUID()}`
+      : `web-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    window.localStorage.setItem(WEB_DEVICE_KEY_STORAGE, id);
+    return id;
+  } catch {
+    return `web-${Date.now()}`;
+  }
+}
+
+export function detectWebDeviceInfo(): {
+  platform: 'web' | 'android' | 'ios' | 'desktop';
+  deviceName: string;
+  osName: string;
+  osVersion: string;
+  browserOrApp: string;
+  userAgent: string;
+} {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  let osName = 'Unknown OS';
+  let osVersion = '';
+  let browser = 'Browser';
+  let platform: 'web' | 'android' | 'ios' | 'desktop' = 'web';
+
+  if (/android/i.test(ua)) {
+    osName = 'Android';
+    const m = ua.match(/Android\s+([\d.]+)/i);
+    if (m) osVersion = m[1];
+  } else if (/iPhone|iPad|iPod/i.test(ua)) {
+    osName = /iPad/i.test(ua) ? 'iPadOS' : 'iOS';
+    const m = ua.match(/OS\s+([\d_]+)/i);
+    if (m) osVersion = m[1].replace(/_/g, '.');
+  } else if (/Windows NT/i.test(ua)) {
+    osName = 'Windows';
+    const m = ua.match(/Windows NT\s+([\d.]+)/i);
+    if (m) osVersion = m[1] === '10.0' ? '10/11' : m[1];
+  } else if (/Mac OS X/i.test(ua)) {
+    osName = 'macOS';
+    const m = ua.match(/Mac OS X\s+([\d_]+)/i);
+    if (m) osVersion = m[1].replace(/_/g, '.');
+  } else if (/Linux/i.test(ua)) {
+    osName = 'Linux';
+  }
+
+  if (/Edg\//i.test(ua)) {
+    const m = ua.match(/Edg\/(\d+)/i);
+    browser = m ? `Edge ${m[1]}` : 'Edge';
+  } else if (/OPR\/|Opera/i.test(ua)) {
+    const m = ua.match(/(?:OPR|Opera)\/(\d+)/i);
+    browser = m ? `Opera ${m[1]}` : 'Opera';
+  } else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) {
+    const m = ua.match(/Chrome\/(\d+)/i);
+    browser = m ? `Chrome ${m[1]}` : 'Chrome';
+  } else if (/Firefox\//i.test(ua)) {
+    const m = ua.match(/Firefox\/(\d+)/i);
+    browser = m ? `Firefox ${m[1]}` : 'Firefox';
+  } else if (/Safari\//i.test(ua) && !/Chrome/i.test(ua)) {
+    const m = ua.match(/Version\/([\d.]+)/i);
+    browser = m ? `Safari ${m[1]}` : 'Safari';
+  }
+
+  const deviceName = `${browser} on ${osName}${osVersion ? ` ${osVersion}` : ''}`;
+  return { platform, deviceName, osName, osVersion, browserOrApp: browser, userAgent: ua.slice(0, 360) };
+}
+
+export async function registerWebLoginSession(isNewLogin = true): Promise<import('../types').DeviceSessionItem | null> {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const accessToken = sessionData?.session?.access_token;
+  if (!accessToken) return null;
+  const deviceKey = getOrCreateWebDeviceKey();
+  const info = detectWebDeviceInfo();
+  const apiBase = String(((import.meta as any)?.env?.VITE_KRUZ_API_URL) || 'https://kruz-production.up.railway.app').replace(/\/+$/, '');
+  try {
+    const res = await fetch(`${apiBase}/v1/auth/register-session`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        device_key: deviceKey,
+        platform: info.platform,
+        device_name: info.deviceName,
+        os_name: info.osName,
+        os_version: info.osVersion,
+        browser_or_app: info.browserOrApp,
+        app_version: 'web-1.0',
+        user_agent: info.userAgent,
+        is_new_login: isNewLogin,
+      }),
+    });
+    if (res.ok) {
+      const json = await res.json().catch(() => null);
+      if (json?.ok && json?.data?.session) return json.data.session as import('../types').DeviceSessionItem;
+      if (json?.ok && json?.session) return json.session as import('../types').DeviceSessionItem;
+    }
+  } catch {
+    // fallback directly to Supabase RPC
+  }
+  const { data } = await supabase.rpc('register_login_session', {
+    p_device_key: deviceKey,
+    p_platform: info.platform,
+    p_device_name: info.deviceName,
+    p_os_name: info.osName,
+    p_os_version: info.osVersion,
+    p_browser_or_app: info.browserOrApp,
+    p_app_version: 'web-1.0',
+    p_user_agent: info.userAgent,
+    p_is_new_login: isNewLogin,
+  });
+  return (data && typeof data === 'object' && (data as any).session) ? ((data as any).session as import('../types').DeviceSessionItem) : null;
+}
+
+export async function listMyDeviceSessions(): Promise<{
+  active: import('../types').DeviceSessionItem[];
+  recentRevoked: import('../types').DeviceSessionItem[];
+}> {
+  const deviceKey = getOrCreateWebDeviceKey();
+  const { data, error } = await supabase.rpc('list_my_device_sessions', { p_current_device_key: deviceKey });
+  if (error || !data || typeof data !== 'object') return { active: [], recentRevoked: [] };
+  const d = data as any;
+  return {
+    active: Array.isArray(d.active) ? d.active : [],
+    recentRevoked: Array.isArray(d.recent_revoked) ? d.recent_revoked : [],
+  };
+}
+
+export async function checkMyDeviceSession(): Promise<{ active: boolean; revoked: boolean; revokedReason?: string }> {
+  const deviceKey = getOrCreateWebDeviceKey();
+  const { data, error } = await supabase.rpc('check_my_device_session', { p_device_key: deviceKey });
+  if (error || !data || typeof data !== 'object') return { active: true, revoked: false };
+  const d = data as any;
+  return { active: d.active !== false, revoked: Boolean(d.revoked), revokedReason: d.revoked_reason || undefined };
+}
+
+export async function confirmLoginSession(sessionId: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('confirm_login_session', { p_session_id: sessionId });
+  return !error && Boolean(data && (data as any).ok !== false);
+}
+
+export async function revokeDeviceSession(sessionId: string): Promise<{ ok: boolean; deviceKey?: string }> {
+  const { data, error } = await supabase.rpc('revoke_device_session', { p_session_id: sessionId });
+  if (error) return { ok: false };
+  const d = (data && typeof data === 'object') ? (data as any) : {};
+  return { ok: d.ok !== false, deviceKey: d.device_key || undefined };
+}
+
+export async function revokeAllOtherDeviceSessions(includeCurrent = false): Promise<{ ok: boolean; revokedCount: number }> {
+  const deviceKey = getOrCreateWebDeviceKey();
+  const { data, error } = await supabase.rpc('revoke_all_other_device_sessions', {
+    p_keep_device_key: deviceKey,
+    p_include_current: includeCurrent,
+  });
+  if (error) return { ok: false, revokedCount: 0 };
+  const d = (data && typeof data === 'object') ? (data as any) : {};
+  return { ok: d.ok !== false, revokedCount: Number(d.revoked_count || 0) };
 }
 
 export async function updateOwnScheduledPost(args: {

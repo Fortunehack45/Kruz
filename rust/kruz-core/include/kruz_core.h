@@ -89,6 +89,9 @@ double kruz_rank_squad_hot_v16(
 uint32_t kruz_rank_squads_v16_batch(uint32_t count);
 uint32_t kruz_apply_author_diversity_indices(uint32_t count, double decay, double floor);
 
+/* v1.7 scratch capacity helper (8192 slots = 64 KB) + O(n log n) diversity */
+uint32_t kruz_scratch_capacity(void);
+
 #ifdef __cplusplus
 }
 #endif

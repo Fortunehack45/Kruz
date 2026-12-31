@@ -15,7 +15,6 @@ import {
   Bell,
   BookmarkSimple,
   CaretDown,
-  ChartBar,
   ChatCircle,
   Check,
   Clock,
@@ -42,7 +41,8 @@ import { Avatar } from './Avatar';
 import { FlairPill, ManageCommunityFlairsModal } from './CommunityFlairModals';
 import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
 import { communityShareUrl, nativeShareUrl } from '../services/shareLinks';
-import { AffiliateBadge, KzCoinMark, VerifiedSeal, VoteDownGlyph, VoteUpGlyph } from './Icons';
+import { AffiliateBadge, KzCoinMark, VerifiedSeal, ViewsGlyph, VoteDownGlyph, VoteUpGlyph } from './Icons';
+import { fmtCompactCount } from '../utils/formatCount';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { SquadCommunityChipsSkeleton, SquadThreadSkeleton } from './KruzSkeleton';
 import { MediaGrid } from './MediaGrid';
@@ -102,6 +102,9 @@ interface SquadsViewProps {
   onShareComment?: (post: SquadPost, comment: SquadComment) => void;
   onToggleBookmarkSquad?: (postId: string) => void;
   onDeletePost?: (postId: string) => void;
+  onEditPost?: (post: SquadPost) => void;
+  onEditComment?: (postId: string, comment: SquadComment) => void;
+  onOpenEditHistory?: (kind: 'post' | 'comment', id: string, title?: string) => void;
   onOpenPostMarket?: (post: SquadPost) => void;
   onOpenRepostMenu?: (post: SquadPost) => void;
   onOpenShareSheet?: (post: SquadPost) => void;
@@ -126,6 +129,8 @@ function CommentNode({
   votes,
   onVoteComment,
   onReply,
+  onEditComment,
+  onOpenEditHistory,
   onDeleteComment,
   onLikeComment,
   onRepostComment,
@@ -147,6 +152,8 @@ function CommentNode({
   votes: Record<string, 1 | -1 | 0>;
   onVoteComment: (id: string, dir: 1 | -1) => void;
   onReply: (comment: SquadComment) => void;
+  onEditComment?: (comment: SquadComment) => void;
+  onOpenEditHistory?: (comment: SquadComment) => void;
   onDeleteComment?: (comment: SquadComment) => void;
   onLikeComment?: (id: string) => void;
   onRepostComment?: (id: string) => void;
@@ -276,6 +283,15 @@ function CommentNode({
         >
           · {comment.timeAgo}
         </button>
+        {(comment.editedAt || (comment.editCount ?? 0) > 0) && onOpenEditHistory && (
+          <button
+            type="button"
+            onClick={() => onOpenEditHistory(comment)}
+            style={{ fontSize: 11.5, color: 'var(--ink-muted)', textDecoration: 'underline', textUnderlineOffset: 2, padding: 0, background: 'transparent', border: 'none', cursor: 'pointer', flexShrink: 0 }}
+          >
+            Edited
+          </button>
+        )}
       </div>
 
       {drawRail ? (
@@ -335,6 +351,15 @@ function CommentNode({
               >
                 <ChatCircle size={14.5} />
               </button>
+              {isSelfComment && onEditComment && (
+                <button
+                  type="button"
+                  style={{ color: 'var(--ink-secondary)', fontWeight: 600, fontSize: 12 }}
+                  onClick={() => onEditComment(comment)}
+                >
+                  Edit
+                </button>
+              )}
               {isSelfComment && onDeleteComment && (
                 <button
                   type="button"
@@ -363,6 +388,8 @@ function CommentNode({
                 votes={votes}
                 onVoteComment={onVoteComment}
                 onReply={onReply}
+                onEditComment={onEditComment}
+                onOpenEditHistory={onOpenEditHistory}
                 onDeleteComment={onDeleteComment}
                 onLikeComment={onLikeComment}
                 onRepostComment={onRepostComment}
@@ -428,6 +455,15 @@ function CommentNode({
             >
               <ChatCircle size={14.5} />
             </button>
+            {isSelfComment && onEditComment && (
+              <button
+                type="button"
+                style={{ color: 'var(--ink-secondary)', fontWeight: 600, fontSize: 12 }}
+                onClick={() => onEditComment(comment)}
+              >
+                Edit
+              </button>
+            )}
             {isSelfComment && onDeleteComment && (
               <button
                 type="button"
@@ -448,6 +484,8 @@ function CommentNode({
               votes={votes}
               onVoteComment={onVoteComment}
               onReply={onReply}
+              onEditComment={onEditComment}
+              onOpenEditHistory={onOpenEditHistory}
               onDeleteComment={onDeleteComment}
               onLikeComment={onLikeComment}
               onRepostComment={onRepostComment}
@@ -498,6 +536,9 @@ export function SquadsView({
   onShareComment,
   onToggleBookmarkSquad,
   onDeletePost,
+  onEditPost,
+  onEditComment,
+  onOpenEditHistory,
   onOpenPostMarket,
   onOpenRepostMenu,
   onOpenShareSheet,
@@ -627,6 +668,15 @@ export function SquadsView({
               onUncrosspost?.(post);
               if (post.crosspostSourceId && openPostId === post.id) onOpenPost(null);
             },
+          },
+        ]
+      : []),
+    ...(currentUserHandle && post.author.toLowerCase() === currentUserHandle.toLowerCase() && onEditPost
+      ? [
+          {
+            label: 'Edit post',
+            icon: <PencilSimpleLine size={17} />,
+            onClick: () => onEditPost(post),
           },
         ]
       : []),
@@ -1008,6 +1058,18 @@ export function SquadsView({
                   <AffiliateBadge orgName={activePost.affiliatedOrg} avatarUrl={activePost.affiliatedOrgAvatarUrl} size={12.5} />
                 )}
                 <span style={{ fontSize: 12, color: 'var(--ink-muted)', flexShrink: 0 }}>· {activePost.timeAgo}</span>
+                {(activePost.editedAt || (activePost.editCount ?? 0) > 0) && onOpenEditHistory && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenEditHistory('post', activePost.id, 'Squad post edit history');
+                    }}
+                    style={{ fontSize: 11.5, color: 'var(--ink-muted)', textDecoration: 'underline', textUnderlineOffset: 2, padding: 0, background: 'transparent', border: 'none', cursor: 'pointer', flexShrink: 0 }}
+                  >
+                    Edited
+                  </button>
+                )}
               </button>
               {activePost.flair && activePost.flair.trim() && activePost.flair.trim().toLowerCase() !== 'null' && (
                 <FlairPill
@@ -1104,9 +1166,9 @@ export function SquadsView({
                     <VoteDownGlyph size={15} active={activePost.userVote === -1} />
                   </button>
                 </div>
-                <button className="r-pill" style={{ height: 34 }} onClick={() => setReplyTarget(null)}>
+                <button className="r-pill" style={{ height: 34, fontVariantNumeric: 'tabular-nums' }} onClick={() => setReplyTarget(null)}>
                   <ChatCircle size={14.5} />
-                  {totalCount}
+                  {fmtCompactCount(totalCount)}
                 </button>
                 <button
                   type="button"
@@ -1115,13 +1177,14 @@ export function SquadsView({
                   style={{
                     height: 34,
                     gap: 3.5,
+                    fontVariantNumeric: 'tabular-nums',
                     background: activePost.reposted ? 'rgba(16,185,129,0.14)' : undefined,
                     color: activePost.reposted ? 'var(--emerald)' : undefined,
                   }}
                   aria-label="Repost or quote"
                 >
                   <Repeat size={14} weight={activePost.reposted ? 'bold' : 'regular'} />
-                  {activePost.reposts ?? 0}
+                  {fmtCompactCount(activePost.reposts ?? 0)}
                 </button>
                 {onOpenPostMarket && (
                   <button
@@ -1140,12 +1203,12 @@ export function SquadsView({
                     type="button"
                     className="r-pill"
                     onClick={() => onOpenPostAnalytics(activePost.id)}
-                    style={{ height: 34, gap: 3.5 }}
+                    style={{ height: 34, gap: 3.5, fontVariantNumeric: 'tabular-nums' }}
                     aria-label="View post activity"
                     title="View post activity"
                   >
-                    <ChartBar size={13.5} />
-                    {activePost.views ?? 0}
+                    <ViewsGlyph size={13.5} />
+                    {fmtCompactCount(activePost.views ?? 0)}
                   </button>
                 )}
               </div>
@@ -1192,6 +1255,8 @@ export function SquadsView({
                     votes={commentVotes}
                     onVoteComment={handleVoteComment}
                     onReply={(target) => setReplyTarget(target)}
+                    onEditComment={onEditComment ? (target) => onEditComment(activePost.id, target) : undefined}
+                    onOpenEditHistory={onOpenEditHistory ? (target) => onOpenEditHistory('comment', target.id, 'Comment edit history') : undefined}
                     onDeleteComment={onDeleteComment ? (target) => {
                       onDeleteComment(activePost.id, target.id, target.body);
                       if (replyTarget?.id === target.id) setReplyTarget(null);
@@ -1595,6 +1660,8 @@ export function SquadsView({
                   menuItems={buildSquadMenuItems(post)}
                   onOpenPost={onOpenPost}
                   onOpenPostAnalytics={onOpenPostAnalytics}
+                  onEditPost={onEditPost}
+                  onOpenEditHistory={onOpenEditHistory ? (s) => onOpenEditHistory('post', s.id, 'Squad post edit history') : undefined}
                   onOpenCommunity={(slug) => openCommunityPage(slug)}
                   onClickFlair={(_slug, fn) => setSelectedFlairFilter((cur) => (cur?.toLowerCase() === fn.toLowerCase() ? null : fn))}
                   onOpenProfile={onOpenProfile}
@@ -1930,6 +1997,8 @@ export function SquadsView({
                   menuItems={buildSquadMenuItems(post)}
                   onOpenPost={handleOpenPost}
                   onOpenPostAnalytics={onOpenPostAnalytics}
+                  onEditPost={onEditPost}
+                  onOpenEditHistory={onOpenEditHistory ? (s) => onOpenEditHistory('post', s.id, 'Squad post edit history') : undefined}
                   onOpenCommunity={(slug) => openCommunityPage(slug)}
                   onClickFlair={(slug, fn) => openCommunityPage(slug, fn)}
                   onOpenProfile={onOpenProfile}

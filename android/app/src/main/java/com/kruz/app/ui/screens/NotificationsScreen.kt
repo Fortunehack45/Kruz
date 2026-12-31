@@ -179,6 +179,10 @@ fun NotificationsScreen(
     notifications: List<NotificationItem>,
     onMarkAllRead: () -> Unit,
     onSelectNotification: (NotificationItem) -> Unit,
+    onOpenProfile: (String) -> Unit = {},
+    onConfirmLoginSession: (String) -> Unit = {},
+    onRevokeLoginSession: (String) -> Unit = {},
+    onOpenDevicesSettings: () -> Unit = {},
     onMarkNotificationsRead: (List<String>) -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onBack: () -> Unit,
@@ -322,9 +326,16 @@ fun NotificationsScreen(
                                         expanded = isExp,
                                         onClick = { handleGroupClick(group) },
                                         onSelectItem = onSelectNotification,
+                                        onOpenProfile = onOpenProfile,
                                     )
                                 } else {
-                                    NotificationRow(group.latest) { onSelectNotification(group.latest) }
+                                    NotificationRow(
+                                        n = group.latest,
+                                        onOpenProfile = onOpenProfile,
+                                        onConfirmLoginSession = onConfirmLoginSession,
+                                        onRevokeLoginSession = onRevokeLoginSession,
+                                        onOpenDevicesSettings = onOpenDevicesSettings,
+                                    ) { onSelectNotification(group.latest) }
                                 }
                             }
                         }
@@ -347,9 +358,16 @@ fun NotificationsScreen(
                                         expanded = isExp,
                                         onClick = { handleGroupClick(group) },
                                         onSelectItem = onSelectNotification,
+                                        onOpenProfile = onOpenProfile,
                                     )
                                 } else {
-                                    NotificationRow(group.latest) { onSelectNotification(group.latest) }
+                                    NotificationRow(
+                                        n = group.latest,
+                                        onOpenProfile = onOpenProfile,
+                                        onConfirmLoginSession = onConfirmLoginSession,
+                                        onRevokeLoginSession = onRevokeLoginSession,
+                                        onOpenDevicesSettings = onOpenDevicesSettings,
+                                    ) { onSelectNotification(group.latest) }
                                 }
                             }
                         }
@@ -429,6 +447,7 @@ private fun GroupedNotificationRow(
     expanded: Boolean,
     onClick: () -> Unit,
     onSelectItem: (NotificationItem) -> Unit,
+    onOpenProfile: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
     val (accentColor, glyph) = notificationCategoryStyle(group.type)
@@ -483,6 +502,7 @@ private fun GroupedNotificationRow(
                     horizontalArrangement = Arrangement.spacedBy(if (overlapStack) (-6).dp else 5.dp),
                 ) {
                     shownActors.forEach { actor ->
+                        val actorHandle = actor.actorHandle.trim().removePrefix("@")
                         if (overlapStack) {
                             val cutoutShape = if (actor.actorIsSquare) {
                                 RoundedCornerShape(32.dp * 0.24f + 1.5.dp)
@@ -492,6 +512,8 @@ private fun GroupedNotificationRow(
                             Box(
                                 modifier = Modifier
                                     .background(rowBg, cutoutShape)
+                                    .clip(cutoutShape)
+                                    .clickable(enabled = actorHandle.isNotBlank()) { onOpenProfile(actorHandle) }
                                     .padding(1.5.dp),
                             ) {
                                 KruzAvatar(
@@ -504,14 +526,21 @@ private fun GroupedNotificationRow(
                                 )
                             }
                         } else {
-                            KruzAvatar(
-                                initials = actor.actorInitials.ifBlank { "K" },
-                                colorHex = actor.accentHex,
-                                drawableRes = actor.avatarRes,
-                                avatarUrl = actor.actorAvatarUrl,
-                                size = 32.dp,
-                                isSquare = actor.actorIsSquare,
-                            )
+                            val avShape = if (actor.actorIsSquare) RoundedCornerShape(32.dp * 0.24f) else CircleShape
+                            Box(
+                                modifier = Modifier
+                                    .clip(avShape)
+                                    .clickable(enabled = actorHandle.isNotBlank()) { onOpenProfile(actorHandle) },
+                            ) {
+                                KruzAvatar(
+                                    initials = actor.actorInitials.ifBlank { "K" },
+                                    colorHex = actor.accentHex,
+                                    drawableRes = actor.avatarRes,
+                                    avatarUrl = actor.actorAvatarUrl,
+                                    size = 32.dp,
+                                    isSquare = actor.actorIsSquare,
+                                )
+                            }
                         }
                     }
                     if (overflowCount > 0) {
@@ -633,9 +662,108 @@ private fun GroupedNotificationRow(
 private fun NotificationRow(
     n: NotificationItem,
     compact: Boolean = false,
+    onOpenProfile: (String) -> Unit = {},
+    onConfirmLoginSession: (String) -> Unit = {},
+    onRevokeLoginSession: (String) -> Unit = {},
+    onOpenDevicesSettings: () -> Unit = {},
     onClick: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    if (n.type.equals("login_alert", ignoreCase = true)) {
+        val meta = n.metadataJson
+        val sessionId = meta?.optString("session_id").orEmpty()
+        val deviceName = meta?.optString("device_name").orEmpty().ifBlank { "Unknown device" }
+        val osLine = listOf(meta?.optString("os_name").orEmpty(), meta?.optString("os_version").orEmpty()).filter { it.isNotBlank() }.joinToString(" ")
+        val appBrowser = meta?.optString("app_or_browser").orEmpty()
+        val location = meta?.optString("location_label").orEmpty()
+        val ip = meta?.optString("ip_address").orEmpty()
+        val verifiedByUser = meta?.optBoolean("verified_by_user", false) == true
+        val resolvedStatus = meta?.optString("resolved_status").orEmpty()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(if (!n.read) p.brand.copy(alpha = 0.06f) else Color.Transparent)
+                .clickable(onClick = onOpenDevicesSettings)
+                .padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(p.brand.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.LockSimpleFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(18.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(n.title.ifBlank { "New login detected" }, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Text(n.timeAgo, color = p.inkMuted, fontSize = 12.sp)
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(p.bgSubtle)
+                    .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(deviceName, color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                val details = listOf(osLine, appBrowser, location, ip).filter { it.isNotBlank() }.joinToString(" · ")
+                if (details.isNotBlank()) {
+                    Text(details, color = p.inkSecondary, fontSize = 12.5.sp)
+                }
+                if (n.body.isNotBlank() && details.isBlank()) {
+                    Text(n.body, color = p.inkSecondary, fontSize = 12.5.sp)
+                }
+            }
+            when {
+                resolvedStatus == "revoked" -> {
+                    Text("Device signed out", color = p.crimson, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                verifiedByUser || resolvedStatus == "verified" -> {
+                    Text("Confirmed as you", color = p.emerald, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                sessionId.isNotBlank() -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(p.bgCard)
+                                .clickable { onConfirmLoginSession(sessionId) }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            Text("Yes, it was me", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(p.crimson.copy(alpha = 0.14f))
+                                .clickable { onRevokeLoginSession(sessionId) }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            Text("Log out device", color = p.crimson, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            "Manage devices",
+                            color = p.brand,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable(onClick = onOpenDevicesSettings),
+                        )
+                    }
+                }
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)
+        return
+    }
     val (badgeBg, badgeIcon) = notificationCategoryStyle(n.type)
     val isSystemAlert = n.type.lowercase() in setOf("verification", "affiliate", "account")
     val isFollowWithGenericTitle = n.type.equals("follow", ignoreCase = true) && n.title.equals("New follower", ignoreCase = true)
@@ -646,6 +774,7 @@ private fun NotificationRow(
     val inlineBadges = remember(showVerified, n.actorIsSquare, n.actorIsGov, n.affiliatedOrg, n.affiliatedOrgAvatarUrl) {
         buildBadgeInlineContent(showVerified, n.actorIsSquare, n.actorIsGov, n.affiliatedOrg, n.affiliatedOrgAvatarUrl)
     }
+    val cleanActorHandle = n.actorHandle.trim().removePrefix("@")
 
     Column(
         modifier = Modifier
@@ -667,7 +796,11 @@ private fun NotificationRow(
                 }
             }
 
-            Box {
+            Box(
+                modifier = Modifier.clickable(enabled = !isSystemAlert && cleanActorHandle.isNotBlank()) {
+                    onOpenProfile(cleanActorHandle)
+                },
+            ) {
                 KruzAvatar(
                     initials = n.actorInitials.ifBlank { "K" },
                     colorHex = n.accentHex,

@@ -184,9 +184,16 @@ struct ProfileView: View {
     @State private var isFollowing = false
     @State private var connectionsTab: String? = nil
     @State private var followedHandles: Set<String> = []
+    @State private var liveOrgAffiliates: [KruzOrgAffiliateItem] = []
     @Environment(\.dismiss) private var dismiss
 
-    private let tabs = ["Posts", "Replies", "Reels", "Reposts", "Media", "KZ", "Saved"]
+    private var tabs: [String] {
+        var list = ["Posts", "Replies", "Reels", "Reposts", "Media", "KZ", "Saved"]
+        if activeProfile.tier.isOrg && !liveOrgAffiliates.isEmpty {
+            list.insert("Affiliates", at: 1)
+        }
+        return list
+    }
 
     private var activeProfile: KruzUserProfile {
         remoteProfile ?? userProfile
@@ -620,20 +627,77 @@ struct ProfileView: View {
                             }
                             let rcRows = await KruzBackendClient.shared.listProfileRepostedComments(handle: prof.handle, limit: 40)
                             profileRepostedComments = rcRows.compactMap { KruzSupabaseDataService.parseRepostedComment($0) }
+                            if prof.tier.isOrg {
+                                let affRows = await KruzBackendClient.shared.listProfileOrgAffiliates(orgHandle: prof.handle)
+                                liveOrgAffiliates = affRows.compactMap { row in
+                                    guard let h = row["handle"] as? String, !h.isEmpty else { return nil }
+                                    let dName = (row["display_name"] as? String) ?? h
+                                    let tierRaw = ((row["account_tier"] as? String) ?? "free").lowercased()
+                                    let shape = ((row["avatar_shape"] as? String) ?? "").lowercased()
+                                    return KruzOrgAffiliateItem(
+                                        handle: h,
+                                        displayName: dName,
+                                        status: "verified",
+                                        avatarUrl: row["avatar_url"] as? String,
+                                        isSquare: shape == "square" || tierRaw.hasPrefix("org_"),
+                                        isVerified: tierRaw != "free",
+                                        isGov: tierRaw == "gov_school"
+                                    )
+                                }
+                            } else {
+                                liveOrgAffiliates = []
+                            }
                         }
 
                         Section {
-                            if selectedTab == 1 {
+                            let activeLabel = tabs.indices.contains(selectedTab) ? tabs[selectedTab] : "Posts"
+                            if activeLabel == "Affiliates" {
+                                LazyVStack(spacing: 10) {
+                                    ForEach(liveOrgAffiliates) { aff in
+                                        Button {
+                                            onOpenProfile(aff.handle)
+                                        } label: {
+                                            HStack(spacing: 12) {
+                                                KruzAvatar(
+                                                    initials: String(aff.displayName.prefix(2)).uppercased(),
+                                                    colorHex: 0x2E323B,
+                                                    avatarUrl: aff.avatarUrl,
+                                                    size: 42,
+                                                    isSquare: aff.isSquare
+                                                )
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    HStack(spacing: 4) {
+                                                        Text(aff.displayName)
+                                                            .font(.system(size: 14.5, weight: .bold))
+                                                            .foregroundColor(palette.inkPrimary)
+                                                        if aff.isVerified {
+                                                            KruzVerifiedBadge(size: 12.5, isOrg: aff.isSquare, isGov: aff.isGov, palette: palette)
+                                                        }
+                                                    }
+                                                    Text("@\(aff.handle)")
+                                                        .font(.system(size: 12.5))
+                                                        .foregroundColor(palette.inkMuted)
+                                                }
+                                                Spacer()
+                                            }
+                                            .padding(14)
+                                            .background(RoundedRectangle(cornerRadius: 18).fill(palette.bgSubtle))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                            } else if activeLabel == "Replies" {
                                 repliesTab(prof: prof)
-                            } else if selectedTab == 2 {
+                            } else if activeLabel == "Reels" {
                                 reelsGridTab
-                            } else if selectedTab == 3 {
+                            } else if activeLabel == "Reposts" {
                                 repostsTab(prof: prof)
-                            } else if selectedTab == 4 {
+                            } else if activeLabel == "Media" {
                                 mediaGridTab
-                            } else if selectedTab == 5 {
+                            } else if activeLabel == "KZ" {
                                 kzPositionsTab(prof: prof)
-                            } else if selectedTab == 6 {
+                            } else if activeLabel == "Saved" {
                                 savedTab
                             } else {
                                 postsTab
@@ -646,7 +710,7 @@ struct ProfileView: View {
                                         ForEach(tabs.indices, id: \.self) { i in
                                             let active = selectedTab == i
                                             Button {
-                                                if i == 6 && isSelf { onOpenBookmarks() } else { selectedTab = i }
+                                                if tabs[i] == "Saved" && isSelf { onOpenBookmarks() } else { selectedTab = i }
                                             } label: {
                                                 Text(tabs[i])
                                                     .font(.system(size: 13, weight: active ? .bold : .semibold))
@@ -990,18 +1054,70 @@ struct ProfileView: View {
                                 .padding(.bottom, 12)
                             }
 
-                            // Optional intermediate parent comment row
-                            if let pcBody = item.parentCommentBody, !pcBody.isEmpty {
+                            // X-style dotted thread gap indicator when replies sit between parent post and parent comment
+                            if item.hiddenRepliesCount > 0 {
+                                Button {
+                                    onOpenCommentTarget?(item.postId, item.replyId, item.parentPostKind, item.parentCommunitySlug)
+                                } label: {
+                                    HStack(spacing: 11) {
+                                        VStack(spacing: 4) {
+                                            Circle().fill(palette.borderStrong).frame(width: 3.5, height: 3.5)
+                                            Circle().fill(palette.borderStrong).frame(width: 3.5, height: 3.5)
+                                            Circle().fill(palette.borderStrong).frame(width: 3.5, height: 3.5)
+                                        }
+                                        .frame(width: 36)
+
+                                        HStack(spacing: 7) {
+                                            if !item.hiddenReplyAuthors.isEmpty {
+                                                HStack(spacing: -6) {
+                                                    ForEach(Array(item.hiddenReplyAuthors.prefix(3).enumerated()), id: \.offset) { _, ha in
+                                                        KruzAvatar(
+                                                            initials: KruzSupabaseDataService.initials(from: ha.displayName),
+                                                            colorHex: 0x3B3B44,
+                                                            avatarUrl: ha.avatarUrl,
+                                                            size: 18,
+                                                            isSquare: ha.isSquare
+                                                        )
+                                                        .overlay(
+                                                            ha.isSquare
+                                                                ? AnyView(RoundedRectangle(cornerRadius: 4.5).stroke(palette.bgCanvas, lineWidth: 1.5))
+                                                                : AnyView(Circle().stroke(palette.bgCanvas, lineWidth: 1.5))
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(item.hiddenRepliesCount == 1 ? "1 more reply" : "\(item.hiddenRepliesCount) more replies")
+                                                .font(.system(size: 12.5, weight: .bold))
+                                                .foregroundColor(palette.brand)
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundColor(palette.brand)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(.vertical, 4)
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            // Optional intermediate parent comment row (incl. deleted placeholder)
+                            if item.parentCommentDeleted || !(item.parentCommentBody ?? "").isEmpty {
                                 HStack(alignment: .top, spacing: 11) {
                                     VStack(spacing: 4) {
-                                        let cName = item.parentCommentAuthor?.displayName ?? item.parentCommentAuthor?.handle ?? "U"
-                                        KruzAvatar(
-                                            initials: KruzSupabaseDataService.initials(from: cName),
-                                            colorHex: 0x3B3B44,
-                                            avatarUrl: item.parentCommentAuthor?.avatarUrl,
-                                            size: 28,
-                                            isSquare: item.parentCommentAuthor?.isSquare ?? false
-                                        )
+                                        if item.parentCommentDeleted {
+                                            Circle()
+                                                .fill(palette.bgCard)
+                                                .frame(width: 28, height: 28)
+                                        } else {
+                                            let cName = item.parentCommentAuthor?.displayName ?? item.parentCommentAuthor?.handle ?? "U"
+                                            KruzAvatar(
+                                                initials: KruzSupabaseDataService.initials(from: cName),
+                                                colorHex: 0x3B3B44,
+                                                avatarUrl: item.parentCommentAuthor?.avatarUrl,
+                                                size: 28,
+                                                isSquare: item.parentCommentAuthor?.isSquare ?? false
+                                            )
+                                        }
                                         Rectangle()
                                             .fill(palette.borderStrong)
                                             .frame(width: 2)
@@ -1011,13 +1127,25 @@ struct ProfileView: View {
                                     .frame(width: 36)
 
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text("@\(item.parentCommentAuthor?.handle ?? "user")")
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundColor(palette.inkMuted)
-                                        Text(pcBody)
-                                            .font(.system(size: 13))
-                                            .foregroundColor(palette.inkSecondary)
-                                            .lineLimit(2)
+                                        if item.parentCommentDeleted {
+                                            Text("This reply was deleted.")
+                                                .font(.system(size: 12.5))
+                                                .italic()
+                                                .foregroundColor(palette.inkMuted)
+                                        } else {
+                                            Text("@\(item.parentCommentAuthor?.handle ?? "user")")
+                                                .font(.system(size: 12, weight: .semibold))
+                                                .foregroundColor(palette.inkMuted)
+                                            if let rth = item.parentCommentReplyToHandle, !rth.isEmpty {
+                                                Text("Replying to @\(rth)")
+                                                    .font(.system(size: 11.5))
+                                                    .foregroundColor(palette.inkMuted)
+                                            }
+                                            Text(item.parentCommentBody ?? "")
+                                                .font(.system(size: 13))
+                                                .foregroundColor(palette.inkSecondary)
+                                                .lineLimit(2)
+                                        }
                                     }
                                     .padding(.bottom, 10)
                                 }

@@ -415,7 +415,18 @@ public enum KruzSupabaseDataService {
                 targetConversationId: optStr(row, "target_conversation_id"),
                 targetCommunitySlug: optStr(row, "target_community_slug"),
                 targetDraftId: optStr(row["metadata"] as? [String: Any], "draft_id") ?? optStr(extra, "draft_id"),
-                txType: optStr(extra, "tx_type") ?? optStr(row, "tx_type")
+                txType: optStr(extra, "tx_type") ?? optStr(row, "tx_type"),
+                loginSessionId: optStr(row["metadata"] as? [String: Any], "session_id"),
+                loginDeviceName: optStr(row["metadata"] as? [String: Any], "device_name"),
+                loginOsLabel: {
+                    let m = row["metadata"] as? [String: Any]
+                    return [optStr(m, "os_name"), optStr(m, "os_version")].compactMap { $0 }.joined(separator: " ")
+                }(),
+                loginAppBrowser: optStr(row["metadata"] as? [String: Any], "app_or_browser"),
+                loginLocation: optStr(row["metadata"] as? [String: Any], "location_label"),
+                loginIp: optStr(row["metadata"] as? [String: Any], "ip_address"),
+                loginVerifiedByUser: optBool(row["metadata"] as? [String: Any], "verified_by_user"),
+                loginResolvedStatus: optStr(row["metadata"] as? [String: Any], "resolved_status")
             )
         }
     }
@@ -593,11 +604,15 @@ public enum KruzSupabaseDataService {
             parentPostId: optStr(row, "parent_post_id"),
             threadRootId: optStr(row, "thread_root_id"),
             threadPosition: optInt(row, "thread_position"),
+            editedAt: optStr(row, "edited_at"),
+            editCount: optInt(row, "edit_count"),
             topic: optStr(row, "topic"),
             avgDwellMs: optInt(row, "avg_dwell_ms"),
             watchCompletions: optInt(row, "watch_completions_count"),
             rewatches: optInt(row, "rewatches_count"),
-            skips: optInt(row, "skips_count")
+            skips: optInt(row, "skips_count"),
+            editedAt: optStr(row, "edited_at"),
+            editCount: optInt(row, "edit_count")
         )
     }
 
@@ -882,7 +897,9 @@ public enum KruzSupabaseDataService {
             crosspostOriginAuthor: optStr(row, "crosspost_origin_author"),
             views: optInt(row, "views_count"),
             avgDwellMs: optInt(row, "avg_dwell_ms"),
-            skips: optInt(row, "skips_count")
+            skips: optInt(row, "skips_count"),
+            editedAt: optStr(row, "edited_at"),
+            editCount: optInt(row, "edit_count")
         )
     }
 
@@ -939,7 +956,9 @@ public enum KruzSupabaseDataService {
             avgDwellMs: optInt(row, "avg_dwell_ms"),
             watchCompletions: optInt(row, "watch_completions_count"),
             rewatches: optInt(row, "rewatches_count"),
-            skips: optInt(row, "skips_count")
+            skips: optInt(row, "skips_count"),
+            editedAt: optStr(row, "edited_at"),
+            editCount: optInt(row, "edit_count")
         )
     }
 
@@ -1204,7 +1223,11 @@ public enum KruzSupabaseDataService {
             parentDeleted: optBool(pp, "deleted"),
             parentAuthor: parseProfileReplyAuthor(pp?["author"] as? [String: Any]),
             parentCommentBody: optStr(pc, "body"),
-            parentCommentAuthor: parseProfileReplyAuthor(pc?["author"] as? [String: Any])
+            parentCommentAuthor: parseProfileReplyAuthor(pc?["author"] as? [String: Any]),
+            parentCommentDeleted: optBool(pc, "deleted"),
+            hiddenRepliesCount: optInt(row, "hidden_replies_count"),
+            parentCommentReplyToHandle: optStr(row, "parent_comment_reply_to_handle"),
+            hiddenReplyAuthors: ((row["hidden_reply_authors"] as? [[String: Any]]) ?? []).compactMap { parseProfileReplyAuthor($0) }
         )
     }
 
@@ -1263,7 +1286,17 @@ public enum KruzSupabaseDataService {
             newFollowers: optInt(dict, "new_followers"),
             avgDwellSec: dwell,
             watchCompletions: optInt(dict, "watch_completions"),
-            series: series
+            series: series,
+            soundTitle: optStr(post, "sound_title"),
+            campus: optStr(post, "campus"),
+            anonymousMask: optBool(post, "anonymous_mask"),
+            communityIconUrl: optStr(post, "community_icon_url"),
+            mediaUrl: {
+                if let mArr = post["media_json"] as? [[String: Any]], let first = mArr.first {
+                    return optStr(first, "thumbnail_url") ?? optStr(first, "url")
+                }
+                return nil
+            }()
         )
     }
 

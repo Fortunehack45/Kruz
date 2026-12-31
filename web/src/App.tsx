@@ -88,6 +88,11 @@ import {
   togglePinAchievement,
   togglePostEngagementDetailed,
   resolveNotificationRoute,
+  checkMyDeviceSession,
+  confirmLoginSession,
+  getOrCreateWebDeviceKey,
+  registerWebLoginSession,
+  revokeDeviceSession,
   sendMessage,
   sendPasswordResetEmailWeb,
   setSquadVote,
@@ -144,6 +149,7 @@ import {
   type PostMediaItem,
   type PostReply,
   type PulsePost,
+  type ReelComment,
   type ReelItem,
   type ScheduledPostItem,
   type SquadComment,
@@ -214,6 +220,10 @@ const SetWalletPinModal = lazy(() => import('./components/MonetizationModals').t
 const TipCreatorModal = lazy(() => import('./components/MonetizationModals').then((m) => ({ default: m.TipCreatorModal })));
 const DraftsScheduledModal = lazy(() => import('./components/DraftsScheduledModal').then((m) => ({ default: m.DraftsScheduledModal })));
 const PostAnalyticsModal = lazy(() => import('./components/PostAnalyticsModal').then((m) => ({ default: m.PostAnalyticsModal })));
+const EditContentModal = lazy(() => import('./components/EditContentModal').then((m) => ({ default: m.EditContentModal })));
+const EditHistoryModal = lazy(() => import('./components/EditHistoryModal').then((m) => ({ default: m.EditHistoryModal })));
+import type { EditContentSavedPayload, EditContentTarget } from './components/EditContentModal';
+import type { EditHistoryTarget } from './components/EditHistoryModal';
 
 function ConnectedToast({
   toastMsg,
@@ -519,7 +529,139 @@ export function App() {
   const [pinnedPostId, setPinnedPostId] = useState<string | null>(null);
   const [rankingSignals, setRankingSignals] = useState<RankingSignals>(() => createEmptyRankingSignals(''));
   const [rankingEpoch, setRankingEpoch] = useState<number>(0);
+  const [editTarget, setEditTarget] = useState<EditContentTarget | null>(null);
+  const [editHistoryTarget, setEditHistoryTarget] = useState<EditHistoryTarget | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const isPremiumPlus = Boolean(user.subscriptionTier && user.subscriptionTier !== 'free');
+  const openEditContent = (target: EditContentTarget) => {
+    if (!isPremiumPlus) {
+      showToast('Editing posts & replies requires Kruz Premium or higher');
+      setSheet('premium');
+      return;
+    }
+    setEditTarget(target);
+  };
+  const openEditHistory = (kind: 'post' | 'comment', id: string, label?: string) => {
+    setEditHistoryTarget({ kind, id, label });
+  };
+  const handleEditSaved = (updated: EditContentSavedPayload) => {
+    const editedAt = updated.editedAt || new Date().toISOString();
+    const bumpReplyTree = (list: PostReply[]): PostReply[] =>
+      list.map((r) =>
+        r.id === updated.id
+          ? {
+              ...r,
+              body: updated.body,
+              imageUrl: updated.mediaItems?.[0]?.url,
+              editedAt,
+              editCount: updated.editCount ?? ((r.editCount ?? 0) + 1),
+            }
+          : r.replies?.length
+            ? { ...r, replies: bumpReplyTree(r.replies) }
+            : r,
+      );
+    const bumpSquadTree = (list: SquadComment[]): SquadComment[] =>
+      list.map((c) =>
+        c.id === updated.id
+          ? {
+              ...c,
+              body: updated.body,
+              editedAt,
+              editCount: updated.editCount ?? ((c.editCount ?? 0) + 1),
+            }
+          : c.children?.length
+            ? { ...c, children: bumpSquadTree(c.children) }
+            : c,
+      );
+    const bumpReelTree = (list: ReelComment[]): ReelComment[] =>
+      list.map((c) =>
+        c.id === updated.id
+          ? {
+              ...c,
+              text: updated.body,
+              editedAt,
+              editCount: updated.editCount ?? ((c.editCount ?? 0) + 1),
+            }
+          : c.replies?.length
+            ? { ...c, replies: bumpReelTree(c.replies) }
+            : c,
+      );
+
+    if (updated.kind === 'pulse') {
+      setPosts((prev) =>
+        prev.map((p) => {
+          if (p.id === updated.id) {
+            const mediaItems = updated.mediaItems;
+            return {
+              ...p,
+              body: updated.body,
+              mediaItems,
+              imageUrl: mediaItems?.[0]?.type === 'image' ? mediaItems[0].url : undefined,
+              editedAt,
+              editCount: updated.editCount ?? ((p.editCount ?? 0) + 1),
+            };
+          }
+          if (p.threadChildren?.some((tc) => tc.id === updated.id)) {
+            return {
+              ...p,
+              threadChildren: p.threadChildren.map((tc) =>
+                tc.id === updated.id
+                  ? {
+                      ...tc,
+                      body: updated.body,
+                      mediaItems: updated.mediaItems,
+                      imageUrl: updated.mediaItems?.[0]?.type === 'image' ? updated.mediaItems[0].url : undefined,
+                      editedAt,
+                      editCount: updated.editCount ?? ((tc.editCount ?? 0) + 1),
+                    }
+                  : tc,
+              ),
+            };
+          }
+          return p;
+        }),
+      );
+    } else if (updated.kind === 'squad') {
+      setSquadPosts((prev) =>
+        prev.map((s) =>
+          s.id === updated.id
+            ? {
+                ...s,
+                title: updated.title ?? s.title,
+                body: updated.body,
+                flair: updated.flair !== undefined ? (updated.flair || '') : s.flair,
+                mediaItems: updated.mediaItems,
+                imageUrl: updated.mediaItems?.[0]?.type === 'image' ? updated.mediaItems[0].url : undefined,
+                editedAt,
+                editCount: updated.editCount ?? ((s.editCount ?? 0) + 1),
+              }
+            : s,
+        ),
+      );
+    } else if (updated.kind === 'reel') {
+      setReels((prev) =>
+        prev.map((r) => {
+          if (r.id !== updated.id) return r;
+          const nextVid = updated.mediaItems?.find((m) => m.type === 'video')?.url;
+          const nextImg = updated.mediaItems?.find((m) => m.type === 'image')?.url;
+          return {
+            ...r,
+            caption: updated.body,
+            soundTitle: updated.soundTitle ?? r.soundTitle,
+            videoUrl: nextVid ?? r.videoUrl,
+            thumbnailUrl: nextImg ?? r.thumbnailUrl,
+            editedAt,
+            editCount: updated.editCount ?? ((r.editCount ?? 0) + 1),
+          };
+        }),
+      );
+    } else if (updated.kind === 'comment') {
+      setPosts((prev) => prev.map((p) => ({ ...p, replies: bumpReplyTree(p.replies) })));
+      setSquadPosts((prev) => prev.map((s) => ({ ...s, comments: bumpSquadTree(s.comments) })));
+      setReels((prev) => prev.map((r) => ({ ...r, comments: bumpReelTree(r.comments) })));
+    }
+  };
 
   useEffect(() => {
     void initRustCore();
@@ -966,6 +1108,22 @@ export function App() {
         if (!bootSnap || bootSnap.profile?.id !== uid) {
           applySnap(loadWebSnapshot(uid));
         }
+        void checkMyDeviceSession().then((sess) => {
+          if (sess?.revoked) {
+            clearUserCache(uid);
+            void supabase.auth.signOut();
+            setAuthUserId(null);
+            resetAccountUiState();
+            setPosts([]);
+            setSquadPosts([]);
+            setReels([]);
+            setMarketAssets([]);
+            setAuthStage('welcome');
+            showToast('This device was signed out from another session.');
+          } else {
+            void registerWebLoginSession(false);
+          }
+        });
       }
       if (hydratedUserIdRef.current !== uid) {
         hydratedUserIdRef.current = uid;
@@ -981,6 +1139,9 @@ export function App() {
       }
       const uid = session?.user?.id ?? null;
       setAuthUserId(uid);
+      if (event === 'SIGNED_IN' && uid) {
+        void registerWebLoginSession(true);
+      }
       if (event === 'INITIAL_SESSION' && hydratedUserIdRef.current === uid) return;
       if (event === 'TOKEN_REFRESHED') return;
       if (uid && hydratedUserIdRef.current !== uid) {
@@ -1113,7 +1274,13 @@ export function App() {
             metadata: nMeta,
           };
           setNotifications((prev) => (prev.some((x) => x.id === nextItem.id) ? prev : [nextItem, ...prev]));
-          if (allowsNotificationKind(nKind, notifPrefsRef.current)) {
+          const isOtherDeviceLoginAlert =
+            nKind === 'login_alert' &&
+            String(nMeta?.device_key || '') !== getOrCreateWebDeviceKey();
+          if (isOtherDeviceLoginAlert) {
+            showToast(`New login detected: ${nBody || nTitle}`);
+          }
+          if (isOtherDeviceLoginAlert || allowsNotificationKind(nKind, notifPrefsRef.current)) {
             setLiveNotifBanner(nextItem);
             window.setTimeout(() => setLiveNotifBanner((cur) => (cur?.id === nextItem.id ? null : cur)), 4600);
             if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && (document.hidden || isWalletTx)) {
@@ -1213,6 +1380,26 @@ export function App() {
             setIncomingCall((cur) => (cur?.id === row.id ? null : cur));
           }
           void refreshCallsAndFriends();
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'user_device_sessions', filter: `user_id=eq.${authUserId}` },
+        (payload) => {
+          const row = payload.new as Record<string, any> | undefined;
+          if (!row) return;
+          if (String(row.device_key || '') === getOrCreateWebDeviceKey() && String(row.status || '').toLowerCase() === 'revoked') {
+            clearUserCache(authUserId);
+            void supabase.auth.signOut();
+            setAuthUserId(null);
+            resetAccountUiState();
+            setPosts([]);
+            setSquadPosts([]);
+            setReels([]);
+            setMarketAssets([]);
+            setAuthStage('welcome');
+            showToast('This device was signed out from another session.');
+          }
         },
       )
       .subscribe();
@@ -3021,6 +3208,28 @@ export function App() {
                 if (authUserId) void supabase.from('profiles').update({ pinned_post_id: nextPin }).eq('id', authUserId);
               }}
               onDeletePost={deletePostEverywhere}
+              onEditPost={(post) =>
+                openEditContent({
+                  kind: 'pulse',
+                  id: post.id,
+                  body: post.body,
+                  mediaItems: post.mediaItems ?? (post.imageUrl ? [{ url: post.imageUrl, type: 'image' }] : []),
+                  editCount: post.editCount,
+                  campus: post.author.campus,
+                })
+              }
+              onEditSquad={(sq) =>
+                openEditContent({
+                  kind: 'squad',
+                  id: sq.id,
+                  title: sq.title,
+                  body: sq.body,
+                  flair: sq.flair ?? null,
+                  mediaItems: sq.mediaItems ?? (sq.imageUrl ? [{ url: sq.imageUrl, type: 'image' }] : []),
+                  editCount: sq.editCount,
+                })
+              }
+              onOpenEditHistory={openEditHistory}
               onOpenPost={(id) => {
                 setProfileViewUser(null);
                 setActiveTab('pulse');
@@ -3365,6 +3574,27 @@ export function App() {
                     setSheet('compose');
                   }}
                   onDeletePost={deletePostEverywhere}
+                  onEditPost={(post) =>
+                    openEditContent({
+                      kind: 'pulse',
+                      id: post.id,
+                      body: post.body,
+                      mediaItems: post.mediaItems ?? (post.imageUrl ? [{ url: post.imageUrl, type: 'image' }] : []),
+                      editCount: post.editCount,
+                      campus: post.author.campus,
+                    })
+                  }
+                  onEditReply={(postId, reply) =>
+                    openEditContent({
+                      kind: 'comment',
+                      id: reply.id,
+                      postId,
+                      body: reply.body,
+                      mediaItems: reply.imageUrl ? [{ url: reply.imageUrl, type: 'image' }] : [],
+                      editCount: reply.editCount,
+                    })
+                  }
+                  onOpenEditHistory={openEditHistory}
                   pinnedPostId={pinnedPostId}
                   onTogglePinPost={(id) => {
                     const nextPin = pinnedPostId === id ? null : id;
@@ -3674,6 +3904,27 @@ export function App() {
                     setSheet('compose');
                   }}
                   onDeletePost={deletePostEverywhere}
+                  onEditPost={(sq) =>
+                    openEditContent({
+                      kind: 'squad',
+                      id: sq.id,
+                      title: sq.title,
+                      body: sq.body,
+                      flair: sq.flair ?? null,
+                      mediaItems: sq.mediaItems ?? (sq.imageUrl ? [{ url: sq.imageUrl, type: 'image' }] : []),
+                      editCount: sq.editCount,
+                    })
+                  }
+                  onEditComment={(postId, comment) =>
+                    openEditContent({
+                      kind: 'comment',
+                      id: comment.id,
+                      postId,
+                      body: comment.body,
+                      editCount: comment.editCount,
+                    })
+                  }
+                  onOpenEditHistory={openEditHistory}
                   onCreateCommunity={async (form) => {
                     if (!authUserId) { showToast('Sign in to create a community'); return; }
                     const iconUrl = form.avatarFile ? await uploadKruzMedia(authUserId, form.avatarFile, 'communities') : null;
@@ -4238,6 +4489,38 @@ export function App() {
                     postKind: 'reel',
                   })}
                   onOpenRepostNote={(r) => setRepostNoteReelId(r.id)}
+                  onOpenProfile={openProfileByHandle}
+                  onSearchHashtag={(tag) => {
+                    setSearchInitialTab('top');
+                    setShowSearch(true);
+                    showToast(`Searching ${tag}`);
+                  }}
+                  onOpenCommunity={openCommunityPage}
+                  onEditReel={(r) =>
+                    openEditContent({
+                      kind: 'reel',
+                      id: r.id,
+                      body: r.caption,
+                      soundTitle: r.soundTitle,
+                      mediaItems: r.videoUrl
+                        ? [{ url: r.videoUrl, type: 'video', thumbnailUrl: r.thumbnailUrl }]
+                        : r.thumbnailUrl
+                          ? [{ url: r.thumbnailUrl, type: 'image' }]
+                          : [],
+                      editCount: r.editCount,
+                    })
+                  }
+                  onEditComment={(reelId, c) =>
+                    openEditContent({
+                      kind: 'comment',
+                      id: c.id,
+                      postId: reelId,
+                      body: c.text,
+                      editCount: c.editCount,
+                    })
+                  }
+                  onOpenEditHistory={(r) => openEditHistory('post', r.id, 'Reel edit history')}
+                  onOpenCommentEditHistory={(c) => openEditHistory('comment', c.id, 'Comment edit history')}
                   onDeleteReel={deletePostEverywhere}
                   onToast={showToast}
                 />
@@ -4894,7 +5177,11 @@ export function App() {
           <CreatorStudioPage
             initialView={sheet === 'post-market' ? 'market' : sheet === 'analytics' ? 'analytics' : 'home'}
             currentTier={user.subscriptionTier || 'free'}
+            currentUser={user}
             posts={posts}
+            squads={squadPosts}
+            communities={communities}
+            reels={reels}
             followersCount={user.followers ?? 0}
             marketAssets={marketAssets}
             inspiration={[]}
@@ -5592,6 +5879,44 @@ export function App() {
               }
             }}
             onSelectNotification={(n) => handleSelectNotificationTarget(n)}
+            onOpenProfile={(handle) => {
+              setSheet(null);
+              openProfileByHandle(handle);
+            }}
+            onConfirmLoginSession={async (sid) => {
+              const ok = await confirmLoginSession(sid);
+              if (ok) {
+                setNotifications((prev) =>
+                  prev.map((n) =>
+                    String(n.metadata?.session_id || '') === sid
+                      ? { ...n, metadata: { ...(n.metadata || {}), verified_by_user: true, resolved_status: 'verified' } }
+                      : n,
+                  ),
+                );
+                showToast('Marked as you');
+              } else {
+                showToast('Could not confirm session');
+              }
+            }}
+            onRevokeLoginSession={async (sid) => {
+              const ok = await revokeDeviceSession(sid);
+              if (ok) {
+                setNotifications((prev) =>
+                  prev.map((n) =>
+                    String(n.metadata?.session_id || '') === sid
+                      ? { ...n, metadata: { ...(n.metadata || {}), resolved_status: 'revoked' } }
+                      : n,
+                  ),
+                );
+                showToast('Device signed out');
+              } else {
+                showToast('Could not sign out device');
+              }
+            }}
+            onOpenSecurityDevices={() => {
+              setSettingsInitialSection('devices');
+              setSheet('settings');
+            }}
             onOpenSettings={() => {
               setSettingsInitialSection('notifications');
               setSheet('settings');
@@ -5616,6 +5941,32 @@ export function App() {
             onDeleteScheduled={handleDeleteScheduled}
             onClose={() => setShowDraftsModal(null)}
             onToast={showToast}
+          />
+        )}
+
+        {editTarget && (
+          <EditContentModal
+            target={editTarget}
+            onSaved={handleEditSaved}
+            onClose={() => setEditTarget(null)}
+            onToast={showToast}
+          />
+        )}
+
+        {editHistoryTarget && (
+          <EditHistoryModal
+            target={editHistoryTarget}
+            onClose={() => setEditHistoryTarget(null)}
+            onOpenProfile={(handle) => {
+              setEditHistoryTarget(null);
+              openProfileByHandle(handle);
+            }}
+            onSearchHashtag={(tag) => {
+              setEditHistoryTarget(null);
+              setSearchInitialTab('top');
+              setShowSearch(true);
+              showToast(`Searching ${tag}`);
+            }}
           />
         )}
 

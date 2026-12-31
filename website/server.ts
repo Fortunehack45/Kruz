@@ -315,9 +315,18 @@ async function startServer() {
     const distIndex = path.resolve(distDir, 'index.html');
     app.use(express.static(distDir, { index: false }));
     app.use((req, res) => {
+      const reqPath = req.path || '/';
+      if (reqPath.startsWith('/assets/') || reqPath.startsWith('/src/assets/')) {
+        res.status(404).send('Not found');
+        return;
+      }
       if (fs.existsSync(distIndex)) {
-        const meta = resolveStaticMetaByPath(req.path || '/');
-        const html = injectMetaIntoHtml(fs.readFileSync(distIndex, 'utf8'), meta);
+        const meta = resolveStaticMetaByPath(reqPath);
+        const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+        const protoRaw = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim().toLowerCase();
+        const proto = protoRaw === 'http' || protoRaw === 'https' ? protoRaw : 'https';
+        const requestOrigin = host && /^[a-z0-9.-]+(:\d+)?$/i.test(host) ? `${proto}://${host}` : undefined;
+        const html = injectMetaIntoHtml(fs.readFileSync(distIndex, 'utf8'), meta, requestOrigin);
         res.status(200).type('html').send(html);
       } else {
         res.status(404).send('Build output not found.');

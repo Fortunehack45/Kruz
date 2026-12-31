@@ -25,7 +25,7 @@ const KZ_CURVE_K_DIV_21: f64 = KZ_CURVE_K / 2.10;
 const KZ_PRICE_FLOOR: f64 = 0.10; // 0.10 KZ strict positive floor
 const NEG_LN2_DIV_24: f64 = -core::f64::consts::LN_2 / 24.0;
 const DEFAULT_FEE_FRAC: f64 = 0.03;
-const SCRATCH_LEN: usize = 4096;
+const SCRATCH_LEN: usize = 8192;
 
 #[cfg(target_arch = "wasm32")]
 /// Static 4096-slot (32 KB) f64 scratch buffer for zero-allocation WASM batch I/O.
@@ -62,10 +62,16 @@ fn sanitize_finite(x: f64) -> f64 {
     if x.is_finite() { x } else { 0.0 }
 }
 
-/// Engine ABI version (160 = v1.6.0 with dwell/skip/affinity ranking + 4096-slot scratch buffer + diversity re-ranker).
+/// Engine ABI version (170 = v1.7.0 with 8192-slot scratch buffer, O(n log n) zero-alloc diversity, batch JNI).
 #[no_mangle]
 pub extern "C" fn kruz_engine_version() -> u32 {
-    160
+    170
+}
+
+/// Returns the f64 scratch buffer capacity (8192 slots = 64 KB).
+#[no_mangle]
+pub extern "C" fn kruz_scratch_capacity() -> u32 {
+    SCRATCH_LEN as u32
 }
 
 /// Returns pointer to the 4096-element `f64` scratch buffer (thread-local on native C-FFI/JNI, static on wasm32).
@@ -828,12 +834,15 @@ pub extern "C" fn kruz_rank_squads_v16_batch(count: u32) -> u32 {
     n as u32
 }
 
-/// Zero-allocation author-diversity re-ranker via `SCRATCH_F64`.
+/// Zero-allocation O(n log n) author-diversity re-ranker via `SCRATCH_F64`.
 /// Caller packs `n = min(count, 512)` pairs `[score_i, author_hash_i]` at `SCRATCH_F64[0..2*n]`.
 /// Writes sorted original indices (as `f64`) back into `SCRATCH_F64[0..n]`.
+/// Uses iterative heapsort (deterministic tie-break by ascending original index) + stack open-addressed hash table.
 #[no_mangle]
 pub extern "C" fn kruz_apply_author_diversity_indices(count: u32, decay: f64, floor: f64) -> u32 {
     const MAX_N: usize = 512;
+    const TABLE_SIZE: usize = 1024;
+    const TABLE_MASK: usize = TABLE_SIZE - 1;
     let n = (count as usize).min(MAX_N);
     if n == 0 {
         return 0;
@@ -842,7 +851,7 @@ pub extern "C" fn kruz_apply_author_diversity_indices(count: u32, decay: f64, fl
     let fl = sanitize_finite(floor).clamp(0.05, 1.0);
 
     let mut scores = [0.0_f64; MAX_N];
-    let mut hashes = [0.0_f64; MAX_N];
+    let mut hashes = [0_u64; MAX_N];
     let mut order = [0_usize; MAX_N];
     let mut adjusted = [0.0_f64; MAX_N];
 
@@ -850,60 +859,108 @@ pub extern "C" fn kruz_apply_author_diversity_indices(count: u32, decay: f64, fl
         for i in 0..n {
             let b = i * 2;
             scores[i] = sanitize_finite(scratch[b]);
-            hashes[i] = sanitize_finite(scratch[b + 1]);
+            hashes[i] = sanitize_finite(scratch[b + 1]).to_bits();
             order[i] = i;
         }
     });
 
-    // Insertion sort descending by raw score (tie-break by ascending original index)
-    for i in 1..n {
-        let key_idx = order[i];
-        let key_score = scores[key_idx];
-        let mut j = i;
-        while j > 0 {
-            let prev_idx = order[j - 1];
-            let prev_score = scores[prev_idx];
-            if prev_score < key_score || (prev_score == key_score && prev_idx > key_idx) {
-                order[j] = prev_idx;
-                j -= 1;
-            } else {
-                break;
-            }
-        }
-        order[j] = key_idx;
+    // Helper: does index `a` rank BEFORE index `b`? (Higher score wins; lower original index breaks ties)
+    #[inline(always)]
+    fn comes_before(scores: &[f64; MAX_N], a: usize, b: usize) -> bool {
+        scores[a] > scores[b] || (scores[a] == scores[b] && a < b)
     }
 
-    // Count prior occurrences of each author hash and decay duplicates
+    // In-place iterative heapsort producing descending order (min-heap with `comes_before` inverted:
+    // keep the WORST element at the root so popping puts worst elements at the tail).
+    #[inline]
+    fn heapsort_desc(order: &mut [usize; MAX_N], n: usize, scores: &[f64; MAX_N]) {
+        if n <= 1 {
+            return;
+        }
+        // Build heap where parent is worse than children
+        let mut start = n / 2;
+        while start > 0 {
+            start -= 1;
+            let mut root = start;
+            loop {
+                let left = root * 2 + 1;
+                if left >= n {
+                    break;
+                }
+                let mut worst = root;
+                if comes_before(scores, order[worst], order[left]) {
+                    worst = left;
+                }
+                let right = left + 1;
+                if right < n && comes_before(scores, order[worst], order[right]) {
+                    worst = right;
+                }
+                if worst == root {
+                    break;
+                }
+                order.swap(root, worst);
+                root = worst;
+            }
+        }
+        let mut end = n;
+        while end > 1 {
+            end -= 1;
+            order.swap(0, end);
+            let mut root = 0;
+            loop {
+                let left = root * 2 + 1;
+                if left >= end {
+                    break;
+                }
+                let mut worst = root;
+                if comes_before(scores, order[worst], order[left]) {
+                    worst = left;
+                }
+                let right = left + 1;
+                if right < end && comes_before(scores, order[worst], order[right]) {
+                    worst = right;
+                }
+                if worst == root {
+                    break;
+                }
+                order.swap(root, worst);
+                root = worst;
+            }
+        }
+    }
+
+    heapsort_desc(&mut order, n, &scores);
+
+    // O(1) open-addressed stack hash table to count prior occurrences per author hash (load factor <= 0.5)
+    let mut tbl_keys = [0_u64; TABLE_SIZE];
+    let mut tbl_used = [false; TABLE_SIZE];
+    let mut tbl_counts = [0_i32; TABLE_SIZE];
+
     for pos in 0..n {
         let idx = order[pos];
         let h = hashes[idx];
-        let mut seen = 0_i32;
-        for prev in 0..pos {
-            if hashes[order[prev]] == h {
-                seen += 1;
+        // Normalize -0.0 and +0.0 bit representations to match float equality
+        let canon = if h == (-0.0_f64).to_bits() { 0_u64 } else { h };
+        let mut slot = (((canon ^ (canon >> 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15)) as usize) & TABLE_MASK;
+        let seen = loop {
+            if !tbl_used[slot] {
+                tbl_used[slot] = true;
+                tbl_keys[slot] = canon;
+                tbl_counts[slot] = 1;
+                break 0;
             }
-        }
+            if tbl_keys[slot] == canon {
+                let c = tbl_counts[slot];
+                tbl_counts[slot] = c + 1;
+                break c;
+            }
+            slot = (slot + 1) & TABLE_MASK;
+        };
         let mult = d.powi(seen).max(fl);
         adjusted[idx] = scores[idx] * mult;
     }
 
-    // Re-sort descending by adjusted score (tie-break by ascending original index)
-    for i in 1..n {
-        let key_idx = order[i];
-        let key_score = adjusted[key_idx];
-        let mut j = i;
-        while j > 0 {
-            let prev_idx = order[j - 1];
-            let prev_score = adjusted[prev_idx];
-            if prev_score < key_score || (prev_score == key_score && prev_idx > key_idx) {
-                order[j] = prev_idx;
-                j -= 1;
-            } else {
-                break;
-            }
-        }
-        order[j] = key_idx;
-    }
+    heapsort_desc(&mut order, n, &adjusted);
 
     with_scratch_mut(|scratch| {
         for i in 0..n {
@@ -918,8 +975,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn version_is_160() {
-        assert_eq!(kruz_engine_version(), 160);
+    fn version_is_170() {
+        assert_eq!(kruz_engine_version(), 170);
+        assert_eq!(kruz_scratch_capacity(), 8192);
+    }
+
+    #[test]
+    fn diversity_512_is_deterministic_and_handles_edges() {
+        assert_eq!(kruz_apply_author_diversity_indices(0, 0.62, 0.25), 0);
+        with_scratch_mut(|s| s[0..2].copy_from_slice(&[42.0, 99.0]));
+        assert_eq!(kruz_apply_author_diversity_indices(1, 0.62, 0.25), 1);
+        with_scratch_mut(|s| assert_eq!(s[0] as usize, 0));
+
+        // 512 items across 16 authors with identical base scores => first 16 outputs must be 16 distinct authors
+        with_scratch_mut(|s| {
+            for i in 0..512 {
+                s[i * 2] = 100.0;
+                s[i * 2 + 1] = ((i % 16) + 1) as f64;
+            }
+        });
+        assert_eq!(kruz_apply_author_diversity_indices(512, 0.62, 0.25), 512);
+        with_scratch_mut(|s| {
+            let mut seen_authors = [false; 17];
+            for i in 0..16 {
+                let idx = s[i] as usize;
+                let a = (idx % 16) + 1;
+                assert!(!seen_authors[a], "duplicate author in top 16 slot {i}");
+                seen_authors[a] = true;
+            }
+            // Verify permutation completeness
+            let mut present = [false; 512];
+            for i in 0..512 {
+                let idx = s[i] as usize;
+                assert!(idx < 512 && !present[idx]);
+                present[idx] = true;
+            }
+        });
     }
 
     #[test]

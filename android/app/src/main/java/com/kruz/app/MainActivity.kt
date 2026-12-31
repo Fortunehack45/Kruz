@@ -654,6 +654,7 @@ private fun parseNotificationRows(arr: org.json.JSONArray): List<NotificationIte
                 targetDraftId = o.optJSONObject("metadata")?.let {
                     KruzSupabaseClient.optClean(it, "draft_id") ?: KruzSupabaseClient.optClean(it, "target_draft_id")
                 },
+                metadataJson = o.optJSONObject("metadata"),
             ),
         )
     }
@@ -1295,6 +1296,8 @@ fun KruzAppRoot(
     var profileInitialEdit by remember { mutableStateOf(initialPreviewRoute == "edit_profile") }
     var profileInitialConnectionsTab by remember { mutableStateOf<String?>(if (initialPreviewRoute == "connections") "Followers" else null) }
     var showAchievements by remember { mutableStateOf(false) }
+    var editTarget by remember { mutableStateOf<com.kruz.app.ui.components.KruzEditTarget?>(null) }
+    var editHistoryTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) } // (kind, id, title)
     var achievementsHandle by remember { mutableStateOf("") }
     var achievementsInitialSlug by remember { mutableStateOf<String?>(null) }
     var achievementsItems by remember { mutableStateOf<List<com.kruz.app.model.AchievementItem>>(emptyList()) }
@@ -1337,6 +1340,27 @@ fun KruzAppRoot(
         }
     }
     LaunchedEffect(authStage) {
+        if (!isRobolectric && authStage == null && KruzSupabaseClient.isSignedIn) {
+            val revoked = KruzSupabaseClient.checkMyDeviceSession(ctx).getOrDefault(false)
+            if (revoked) {
+                KruzSupabaseClient.signOut(ctx)
+                resetAccountState()
+                posts = emptyList()
+                threads = emptyList()
+                reels = emptyList()
+                stories = emptyList()
+                marketAssets = emptyList()
+                walletTxs = emptyList()
+                selfHandle = ""
+                userName = ""
+                activeSheet = null
+                showProfile = false
+                authStage = "welcome"
+                toastMsg = "This device was signed out from another session."
+                return@LaunchedEffect
+            }
+            KruzSupabaseClient.registerLoginSession(ctx, isNewLogin = false)
+        }
         if (!isRobolectric && authStage == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val enabled = checkOsNotifEnabled(ctx)
             osNotifEnabled = enabled
@@ -2660,6 +2684,8 @@ fun KruzAppRoot(
                             watchCompletions = r.optInt("watch_completions_count", 0),
                             rewatches = r.optInt("rewatches_count", 0),
                             skips = r.optInt("skips_count", 0),
+                            editedAt = KruzSupabaseClient.optClean(r, "edited_at"),
+                            editCount = r.optInt("edit_count", 0),
                         ),
                     )
                 }
@@ -2738,6 +2764,8 @@ fun KruzAppRoot(
                             views = r.optInt("views_count", 0),
                             avgDwellMs = r.optInt("avg_dwell_ms", 0),
                             skips = r.optInt("skips_count", 0),
+                            editedAt = KruzSupabaseClient.optClean(r, "edited_at"),
+                            editCount = r.optInt("edit_count", 0),
                         ),
                     )
                 }
@@ -2774,6 +2802,8 @@ fun KruzAppRoot(
                                 affiliatedOrg = ca?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
                                 affiliatedOrgAvatarUrl = ca?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") },
                                 likedByCreator = co.optBoolean("liked_by_creator", false),
+                                editedAt = KruzSupabaseClient.optClean(co, "edited_at"),
+                                editCount = co.optInt("edit_count", 0),
                             )
                             KruzSupabaseClient.optClean(co, "parent_comment_id") to item
                         },
@@ -2813,6 +2843,8 @@ fun KruzAppRoot(
                             watchCompletions = r.optInt("watch_completions_count", 0),
                             rewatches = r.optInt("rewatches_count", 0),
                             skips = r.optInt("skips_count", 0),
+                            editedAt = KruzSupabaseClient.optClean(r, "edited_at"),
+                            editCount = r.optInt("edit_count", 0),
                         ),
                     )
                 }
@@ -8228,7 +8260,17 @@ fun KruzAppRoot(
                                 else -> creatorStudioInitialView
                             },
                             currentTier = subscriptionTier,
+                            currentUserName = userName,
+                            currentUserHandle = selfHandle,
+                            currentUserCampus = campus,
+                            currentUserAvatarUrl = userAvatarUrl,
+                            currentUserIsSquare = isSquareAvatar,
+                            currentUserAffiliatedOrg = userAffiliatedOrg,
+                            currentUserAffiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
                             posts = posts,
+                            squads = threads,
+                            communities = communities,
+                            reels = reels,
                             followersCount = followersCount,
                             marketAssets = marketAssets,
                             inspiration = emptyList(),
@@ -8744,6 +8786,53 @@ fun KruzAppRoot(
                                 }
                             },
                             onSelectNotification = { n -> openNotificationTarget(n) },
+                            onOpenProfile = { handle ->
+                                activeSheet = null
+                                profileHandle = handle
+                                profileInitialTab = 0
+                                profileInitialEdit = false
+                                profileInitialConnectionsTab = null
+                                showProfile = true
+                            },
+                            onConfirmLoginSession = { sid ->
+                                scope.launch {
+                                    KruzSupabaseClient.confirmLoginSession(sid)
+                                        .onSuccess {
+                                            notifications = notifications.map { item ->
+                                                val meta = item.metadataJson
+                                                if (meta?.optString("session_id") == sid) {
+                                                    val nextMeta = org.json.JSONObject(meta.toString())
+                                                        .put("verified_by_user", true)
+                                                        .put("resolved_status", "verified")
+                                                    item.copy(metadataJson = nextMeta)
+                                                } else item
+                                            }
+                                            showToast("Marked as you")
+                                        }
+                                        .onFailure { showToast(it.message ?: "Could not confirm session") }
+                                }
+                            },
+                            onRevokeLoginSession = { sid ->
+                                scope.launch {
+                                    KruzSupabaseClient.revokeDeviceSession(sid)
+                                        .onSuccess {
+                                            notifications = notifications.map { item ->
+                                                val meta = item.metadataJson
+                                                if (meta?.optString("session_id") == sid) {
+                                                    val nextMeta = org.json.JSONObject(meta.toString())
+                                                        .put("resolved_status", "revoked")
+                                                    item.copy(metadataJson = nextMeta)
+                                                } else item
+                                            }
+                                            showToast("Device signed out")
+                                        }
+                                        .onFailure { showToast(it.message ?: "Could not sign out device") }
+                                }
+                            },
+                            onOpenDevicesSettings = {
+                                settingsInitialSection = "devices"
+                                activeSheet = "settings"
+                            },
                             onOpenSettings = {
                                 settingsInitialSection = "notifications"
                                 activeSheet = "settings"
@@ -8755,6 +8844,65 @@ fun KruzAppRoot(
                         }
                     }
                     renderActiveSheets()
+                    editTarget?.let { target ->
+                        com.kruz.app.ui.components.KruzEditContentSheet(
+                            target = target,
+                            onSaved = { res ->
+                                when (res.kind) {
+                                    "pulse" -> posts = posts.map { item ->
+                                        if (item.id == res.id) {
+                                            item.copy(
+                                                body = res.body,
+                                                mediaItems = res.mediaItems,
+                                                editedAt = res.editedAt ?: "now",
+                                                editCount = res.editCount,
+                                            )
+                                        } else item
+                                    }
+                                    "squad" -> threads = threads.map { item ->
+                                        if (item.id == res.id) {
+                                            item.copy(
+                                                title = res.title ?: item.title,
+                                                body = res.body,
+                                                flair = res.flair ?: item.flair,
+                                                mediaItems = res.mediaItems,
+                                                editedAt = res.editedAt ?: "now",
+                                                editCount = res.editCount,
+                                            )
+                                        } else item
+                                    }
+                                    "reel" -> reels = reels.map { item ->
+                                        if (item.id == res.id) {
+                                            val nextVid = res.mediaItems.firstOrNull { it.isVideo }?.url
+                                            item.copy(
+                                                caption = res.body,
+                                                soundTitle = res.soundTitle ?: item.soundTitle,
+                                                videoUrl = nextVid ?: item.videoUrl,
+                                                editedAt = res.editedAt ?: "now",
+                                                editCount = res.editCount,
+                                            )
+                                        } else item
+                                    }
+                                }
+                            },
+                            onClose = { editTarget = null },
+                            onToast = { showToast(it) },
+                        )
+                    }
+                    editHistoryTarget?.let { (kind, id, title) ->
+                        com.kruz.app.ui.components.KruzEditHistorySheet(
+                            kind = kind,
+                            id = id,
+                            title = title,
+                            onOpenProfile = { handle ->
+                                editHistoryTarget = null
+                                profileHandle = handle
+                                profileInitialTab = 0
+                                showProfile = true
+                            },
+                            onClose = { editHistoryTarget = null },
+                        )
+                    }
                     com.kruz.app.ui.components.KruzMonetizationOverlays(
                         tipTarget = tipTarget,
                         subTarget = subTarget,

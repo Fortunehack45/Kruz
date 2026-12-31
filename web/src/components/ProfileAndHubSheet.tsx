@@ -6,18 +6,25 @@ import {
   ChatCircle,
   Check,
   Copy,
+  Desktop,
+  DeviceMobile,
   Info,
   LockSimple,
   MagnifyingGlass,
   Moon,
   PaintBrush,
+  ShieldCheck,
   SignOut,
   Sun,
   User,
 } from '@phosphor-icons/react';
 import {
+  confirmLoginSession,
   DEFAULT_DM_PRIVACY_SETTINGS,
   getDmPrivacySettings,
+  listMyDeviceSessions,
+  revokeAllOtherDeviceSessions,
+  revokeDeviceSession,
   updateDmPrivacySettings,
   type DmPrivacySettings,
 } from '../services/kruzApi';
@@ -28,6 +35,7 @@ import {
   DEFAULT_NOTIFICATION_PREFS,
   type AiAgentSwitch,
   type AvatarShape,
+  type DeviceSessionItem,
   type NotificationPrefs,
   type ThemeMode,
   type UserProfile,
@@ -35,7 +43,7 @@ import {
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 
-export type SettingsSection = null | 'account' | 'dm_privacy' | 'privacy' | 'notifications' | 'display' | 'about';
+export type SettingsSection = null | 'account' | 'devices' | 'dm_privacy' | 'privacy' | 'notifications' | 'display' | 'about';
 
 const AI_HUMAN_LABELS: Record<string, string> = {
   allow_post_media: 'Post media',
@@ -129,6 +137,26 @@ export function ProfileAndHubSheet({
   const [dmLoaded, setDmLoaded] = useState(false);
   const [dmSaving, setDmSaving] = useState(false);
   const [contactsSyncEnabled, setContactsSyncEnabled] = useState(() => isContactsSyncEnabledWeb());
+  const [activeSessions, setActiveSessions] = useState<DeviceSessionItem[]>([]);
+  const [revokedSessions, setRevokedSessions] = useState<DeviceSessionItem[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionBusyId, setSessionBusyId] = useState<string | null>(null);
+
+  const loadSessions = async () => {
+    setSessionsLoading(true);
+    try {
+      const res = await listMyDeviceSessions();
+      setActiveSessions(res.active);
+      setRevokedSessions(res.recentRevoked);
+    } finally {
+      setSessionsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (section !== 'devices') return;
+    void loadSessions();
+  }, [section]);
 
   useEffect(() => {
     if (section !== 'dm_privacy' || dmLoaded) return;
@@ -166,6 +194,12 @@ export function ProfileAndHubSheet({
       icon: User,
       title: 'Your account',
       subtitle: 'Email, username, campus, verification & account actions',
+    },
+    {
+      id: 'devices' as const,
+      icon: ShieldCheck,
+      title: 'Devices & active sessions',
+      subtitle: 'See every device logged into your account & log out remotely',
     },
     {
       id: 'dm_privacy' as const,
@@ -209,7 +243,9 @@ export function ProfileAndHubSheet({
   const headerTitle =
     section === 'account'
       ? 'Your account'
-      : section === 'dm_privacy'
+      : section === 'devices'
+        ? 'Devices & active sessions'
+        : section === 'dm_privacy'
         ? 'Direct messages'
         : section === 'privacy'
         ? 'Privacy & AI permissions'
@@ -693,6 +729,205 @@ export function ProfileAndHubSheet({
                   Send test notification
                 </button>
               </div>
+            )}
+          </div>
+        )}
+
+        {section === 'devices' && (
+          <div className="settings-sub-wrap" style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: '14px 16px 32px' }}>
+            <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
+              Review every browser and app signed into your Kruz account. If you see a device you don&apos;t recognize, log it out immediately.
+            </div>
+
+            {sessionsLoading ? (
+              <div style={{ padding: 28, textAlign: 'center', fontSize: 13.5, color: 'var(--ink-muted)' }}>
+                Loading active sessions…
+              </div>
+            ) : (
+              <>
+                {activeSessions.length === 0 ? (
+                  <div style={{ padding: 20, borderRadius: 14, background: 'var(--bg-card)', fontSize: 13, color: 'var(--ink-muted)', textAlign: 'center' }}>
+                    No active session records yet.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--ink-muted)' }}>
+                      Active devices ({activeSessions.length})
+                    </div>
+                    {activeSessions.map((s) => {
+                      const isMobile = s.platform === 'android' || s.platform === 'ios';
+                      const osStr = [s.os_name, s.os_version].filter(Boolean).join(' ');
+                      const subParts = [osStr, s.browser_or_app, s.location_label, s.ip_address].filter(Boolean).join(' · ');
+                      const lastActive = s.is_current
+                        ? 'Active now'
+                        : s.last_active_at
+                          ? `Last active ${new Date(s.last_active_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+                          : '';
+                      const busy = sessionBusyId === s.id;
+                      return (
+                        <div
+                          key={s.id}
+                          style={{
+                            borderRadius: 14,
+                            padding: 13,
+                            background: 'var(--bg-card)',
+                            border: `1px solid ${s.is_current ? 'rgba(16,185,129,0.35)' : 'var(--border-hairline)'}`,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 8,
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 11 }}>
+                            <span
+                              style={{
+                                width: 38,
+                                height: 38,
+                                borderRadius: 12,
+                                background: s.is_current ? 'rgba(16,185,129,0.14)' : 'var(--bg-subtle)',
+                                color: s.is_current ? 'var(--emerald)' : 'var(--ink-secondary)',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {isMobile ? <DeviceMobile size={20} weight="fill" /> : <Desktop size={20} weight="fill" />}
+                            </span>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <strong style={{ fontSize: 14, color: 'var(--ink-primary)' }}>{s.device_name}</strong>
+                                {s.is_current && (
+                                  <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: 'rgba(16,185,129,0.16)', color: 'var(--emerald)' }}>
+                                    This device
+                                  </span>
+                                )}
+                                {!s.is_current && s.verified_by_user && (
+                                  <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: 'rgba(255,255,255,0.08)', color: 'var(--ink-secondary)' }}>
+                                    Verified
+                                  </span>
+                                )}
+                              </div>
+                              {subParts && <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>{subParts}</div>}
+                              {lastActive && <div style={{ fontSize: 11.5, color: s.is_current ? 'var(--emerald)' : 'var(--ink-muted)', marginTop: 2 }}>{lastActive}</div>}
+                            </div>
+                          </div>
+                          {!s.is_current && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 49 }}>
+                              {!s.verified_by_user && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    setSessionBusyId(s.id);
+                                    const ok = await confirmLoginSession(s.id);
+                                    setSessionBusyId(null);
+                                    if (ok) {
+                                      onToast?.('Device marked as recognized');
+                                      void loadSessions();
+                                    }
+                                  }}
+                                  style={{ fontSize: 12, fontWeight: 700, padding: '5px 11px', borderRadius: 99, border: '1px solid var(--border-hairline)', background: 'var(--bg-subtle)', color: 'var(--ink-primary)', cursor: 'pointer' }}
+                                >
+                                  Yes, it was me
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setSessionBusyId(s.id);
+                                  const res = await revokeDeviceSession(s.id);
+                                  setSessionBusyId(null);
+                                  if (res.ok) {
+                                    onToast?.('Device logged out');
+                                    void loadSessions();
+                                  } else {
+                                    onToast?.('Could not log out device');
+                                  }
+                                }}
+                                style={{ fontSize: 12, fontWeight: 700, padding: '5px 11px', borderRadius: 99, border: '1px solid rgba(239,68,68,0.32)', background: 'rgba(239,68,68,0.14)', color: 'var(--crimson)', cursor: 'pointer' }}
+                              >
+                                {busy ? 'Logging out…' : 'Log out'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+                  {activeSessions.some((s) => !s.is_current) && (
+                    <button
+                      type="button"
+                      disabled={sessionBusyId === '__all_other__'}
+                      onClick={async () => {
+                        setSessionBusyId('__all_other__');
+                        const res = await revokeAllOtherDeviceSessions(false);
+                        setSessionBusyId(null);
+                        if (res.ok) {
+                          onToast?.(`Logged out ${res.revokedCount} other ${res.revokedCount === 1 ? 'device' : 'devices'}`);
+                          void loadSessions();
+                        }
+                      }}
+                      style={{
+                        width: '100%',
+                        padding: '11px 16px',
+                        borderRadius: 12,
+                        border: '1px solid rgba(239,68,68,0.35)',
+                        background: 'rgba(239,68,68,0.12)',
+                        color: 'var(--crimson)',
+                        fontSize: 13.5,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Log out all other devices
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={sessionBusyId === '__all__'}
+                    onClick={async () => {
+                      setSessionBusyId('__all__');
+                      await revokeAllOtherDeviceSessions(true);
+                      setSessionBusyId(null);
+                      onToast?.('Signed out of all devices');
+                      onLogout?.();
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '11px 16px',
+                      borderRadius: 12,
+                      border: '1px solid var(--border-hairline)',
+                      background: 'var(--bg-card)',
+                      color: 'var(--ink-primary)',
+                      fontSize: 13.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Log out all devices (including this one)
+                  </button>
+                </div>
+
+                {revokedSessions.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--ink-muted)' }}>
+                      Recently logged out
+                    </div>
+                    {revokedSessions.slice(0, 5).map((s) => (
+                      <div key={s.id} style={{ padding: '10px 12px', borderRadius: 12, background: 'var(--bg-subtle)', fontSize: 12.5, color: 'var(--ink-muted)', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.device_name}</span>
+                        <span style={{ flexShrink: 0 }}>
+                          {s.revoked_at ? new Date(s.revoked_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : 'Logged out'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

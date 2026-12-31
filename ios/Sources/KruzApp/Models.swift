@@ -413,6 +413,8 @@ public struct PulseReplyItem: Identifiable, Hashable {
     public var mediaItems: [PostMediaItem] = []
     public var views: Int = 0
     public var replies: [PulseReplyItem] = []
+    public var editedAt: String? = nil
+    public var editCount: Int = 0
 }
 
 public struct QuotedPostSnapshot: Identifiable, Hashable {
@@ -491,6 +493,8 @@ public struct PulsePostItem: Identifiable, Hashable {
     public var watchCompletions: Int = 0
     public var rewatches: Int = 0
     public var skips: Int = 0
+    public var editedAt: String? = nil
+    public var editCount: Int = 0
 
     public var effectiveMedia: [PostMediaItem] {
         if !mediaItems.isEmpty { return mediaItems }
@@ -525,6 +529,8 @@ public struct SquadCommentItem: Identifiable, Hashable {
     public var affiliatedOrg: String? = nil
     public var affiliatedOrgAvatarUrl: String? = nil
     public var children: [SquadCommentItem] = []
+    public var editedAt: String? = nil
+    public var editCount: Int = 0
 }
 
 public struct SquadThreadItem: Identifiable, Hashable {
@@ -570,6 +576,8 @@ public struct SquadThreadItem: Identifiable, Hashable {
     public var views: Int = 0
     public var avgDwellMs: Int = 0
     public var skips: Int = 0
+    public var editedAt: String? = nil
+    public var editCount: Int = 0
 
     public var effectiveMedia: [PostMediaItem] {
         if !mediaItems.isEmpty { return mediaItems }
@@ -648,6 +656,10 @@ public struct ProfileReplyThreadItem: Identifiable, Hashable {
     public var parentAuthor: ProfileReplyAuthor? = nil
     public var parentCommentBody: String? = nil
     public var parentCommentAuthor: ProfileReplyAuthor? = nil
+    public var parentCommentDeleted: Bool = false
+    public var hiddenRepliesCount: Int = 0
+    public var parentCommentReplyToHandle: String? = nil
+    public var hiddenReplyAuthors: [ProfileReplyAuthor] = []
 }
 
 public struct PostAnalyticsPoint: Identifiable, Hashable {
@@ -688,6 +700,11 @@ public struct PostAnalyticsModel: Hashable {
     public var avgDwellSec: Double = 0
     public var watchCompletions: Int = 0
     public var series: [PostAnalyticsPoint] = []
+    public var soundTitle: String? = nil
+    public var campus: String? = nil
+    public var anonymousMask: Bool = false
+    public var communityIconUrl: String? = nil
+    public var mediaUrl: String? = nil
 }
 
 public struct TopPostAnalyticsItem: Identifiable, Hashable {
@@ -701,7 +718,22 @@ public struct TopPostAnalyticsItem: Identifiable, Hashable {
     public var reposts: Int = 0
     public var bookmarks: Int = 0
     public var engagements: Int = 0
+    public var engagementRate: Double = 0
     public var createdAt: String = ""
+    public var communitySlug: String? = nil
+    public var communityIconUrl: String? = nil
+    public var flair: String? = nil
+    public var flairColor: String? = nil
+    public var flairTextColor: String? = nil
+    public var soundTitle: String? = nil
+    public var campus: String? = nil
+    public var anonymousMask: Bool = false
+    public var upvotes: Int = 0
+    public var downvotes: Int = 0
+    public var mediaUrl: String? = nil
+    public var mediaItems: [PostMediaItem] = []
+    public var editedAt: String? = nil
+    public var editCount: Int = 0
 }
 
 // MARK: - VibeMatch
@@ -820,6 +852,8 @@ public struct ReelCommentItem: Identifiable, Hashable {
     public var isCreator: Bool = false
     public var likedByCreator: Bool = false
     public var replies: [ReelCommentItem] = []
+    public var editedAt: String? = nil
+    public var editCount: Int = 0
 }
 
 public struct RepostedCommentItem: Identifiable, Hashable {
@@ -920,6 +954,8 @@ public struct ReelCardItem: Identifiable, Hashable {
     public var watchCompletions: Int = 0
     public var rewatches: Int = 0
     public var skips: Int = 0
+    public var editedAt: String? = nil
+    public var editCount: Int = 0
 }
 
 // MARK: - Chat & Rich Attachments
@@ -1627,6 +1663,79 @@ public struct NotificationItem: Identifiable, Hashable {
     public var targetCommunitySlug: String? = nil
     public var targetDraftId: String? = nil
     public var txType: String? = nil
+    public var loginSessionId: String? = nil
+    public var loginDeviceName: String? = nil
+    public var loginOsLabel: String? = nil
+    public var loginAppBrowser: String? = nil
+    public var loginLocation: String? = nil
+    public var loginIp: String? = nil
+    public var loginVerifiedByUser: Bool = false
+    public var loginResolvedStatus: String? = nil
+}
+
+/// Crash-safe compact number formatter shared across Pulse, Squads, Reels, and Analytics.
+public enum KruzFormat {
+    public static func compactCount(_ n: Int) -> String {
+        if n <= 0 { return "0" }
+        let v = Double(n)
+        if n < 1_000 { return "\(n)" }
+        if n < 999_950 {
+            let k = v / 1_000.0
+            if k >= 100.0 { return "\(Int((k).rounded()))K" }
+            let s = String(format: "%.1f", k)
+            return s.hasSuffix(".0") ? "\(s.dropLast(2))K" : "\(s)K"
+        }
+        if n < 999_950_000 {
+            let m = v / 1_000_000.0
+            if m >= 100.0 { return "\(Int((m).rounded()))M" }
+            let s = String(format: "%.1f", m)
+            return s.hasSuffix(".0") ? "\(s.dropLast(2))M" : "\(s)M"
+        }
+        let b = v / 1_000_000_000.0
+        let s = String(format: "%.1f", b)
+        return s.hasSuffix(".0") ? "\(s.dropLast(2))B" : "\(s)B"
+    }
+}
+
+public struct KruzEditHistoryVersion: Identifiable, Hashable {
+    public var id: String { "\(isLatest)-\(versionNumber)-\(editedAt)" }
+    public let versionNumber: Int
+    public let isLatest: Bool
+    public let body: String
+    public let title: String?
+    public let flair: String?
+    public let soundTitle: String?
+    public let mediaItems: [PostMediaItem]
+    public let editedAt: String
+}
+
+public struct KruzDeviceSessionItem: Identifiable, Hashable {
+    public let id: String
+    public let deviceKey: String
+    public let platform: String
+    public let deviceName: String
+    public let osName: String
+    public let osVersion: String
+    public let appOrBrowser: String
+    public let ipAddress: String
+    public let locationLabel: String
+    public let status: String
+    public let verifiedByUser: Bool
+    public let isCurrent: Bool
+    public let createdAt: String
+    public let lastSeenAt: String
+    public let revokedAt: String?
+}
+
+public struct KruzOrgAffiliateItem: Identifiable, Hashable {
+    public var id: String { handle }
+    public let handle: String
+    public let displayName: String
+    public let status: String
+    public let avatarUrl: String?
+    public let isSquare: Bool
+    public let isVerified: Bool
+    public let isGov: Bool
 }
 
 public enum KruzConfig {

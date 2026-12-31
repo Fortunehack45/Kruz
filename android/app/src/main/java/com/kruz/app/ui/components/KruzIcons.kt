@@ -270,6 +270,24 @@ object KruzIcons {
             "M224,200h-8V40a8,8,0,0,0-8-8H152a8,8,0,0,0-8,8V80H96a8,8,0,0,0-8,8v40H48a8,8,0,0,0-8,8v64H32a8,8,0,0,0,0,16H224a8,8,0,0,0,0-16ZM160,48h40V200H160ZM104,96h40V200H104ZM56,144H88v56H56Z",
         )
     }
+    /** Minimal X-style 3 vertical bar analytics glyph (no outer box, no baseline axis). */
+    val ViewsBars: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "ViewsBars",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = PathParser().parsePathString("M6,19.5V12.5M12,19.5V4.5M18,19.5V9.5").toNodes(),
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 2.1f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }.build()
+    }
     val CheckBold: ImageVector by lazy {
         buildPhosphorIcon(
             "CheckBold",

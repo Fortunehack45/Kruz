@@ -30,6 +30,7 @@ const REQUIRED_EXPORTS = [
   'kruz_rank_squads_v16_batch',
   'kruz_rank_stories_batch',
   'kruz_rank_story_closeness_v14',
+  'kruz_scratch_capacity',
   'kruz_scratch_f64_ptr',
   'kruz_wilson_score_x1000',
 ];
@@ -83,7 +84,8 @@ for (const target of TARGETS) {
   for (const expName of REQUIRED_EXPORTS) {
     assert(expName in e, `[${target.name}] missing required export: ${expName}`);
   }
-  assert(e.kruz_engine_version() >= 160, `[${target.name}] version < 160 (${e.kruz_engine_version()})`);
+  assert(e.kruz_engine_version() >= 170, `[${target.name}] version < 170 (${e.kruz_engine_version()})`);
+  assert(e.kruz_scratch_capacity() === 8192, `[${target.name}] scratch capacity != 8192 (${e.kruz_scratch_capacity()})`);
 
   // v1.2 ABI compatibility checks
   const p0 = e.kruz_kz_spot_price_cents(0n, 0, 1000);
@@ -117,9 +119,9 @@ for (const target of TARGETS) {
     }
   }
 
-  // Scratch-buffer quote bundle check (4096-slot v1.6 scratch)
+  // Scratch-buffer quote bundle check (8192-slot v1.7 scratch)
   const ptr = e.kruz_scratch_f64_ptr();
-  const view = new Float64Array(e.memory.buffer, ptr, 4096);
+  const view = new Float64Array(e.memory.buffer, ptr, 8192);
   const written = e.kruz_kz_quote_bundle(20.0, 50.0, 3.0, 5.0, 2.1);
   assert(written === 8, `[${target.name}] quote bundle count=${written}`);
   assert(view[0] > 0 && view[1] > 0 && view[2] > view[0] && view[3] > 0 && view[7] > 0, `[${target.name}] invalid quote bundle output`);
@@ -150,7 +152,8 @@ for (const target of TARGETS) {
   assert(storiesN === 250, `[${target.name}] expected stories batch 250, got ${storiesN}`);
   assert(view[0] > view[249], `[${target.name}] stories batch ordering invalid`);
 
-  for (let i = 0; i < 819; i++) {
+  // Stories batch cap (8192 / 5 = 1638)
+  for (let i = 0; i < 1638; i++) {
     const b = i * 5;
     view[b] = 1;
     view[b + 1] = 5;
@@ -158,7 +161,7 @@ for (const target of TARGETS) {
     view[b + 3] = 1;
     view[b + 4] = 1;
   }
-  assert(e.kruz_rank_stories_batch(900) === 819, `[${target.name}] stories batch cap should be 819`);
+  assert(e.kruz_rank_stories_batch(1700) === 1638, `[${target.name}] stories batch cap should be 1638`);
 
   // Dwell continuity check at 1.49 -> 1.50 -> 1.60 with zero discontinuity jump
   const s149 = e.kruz_rank_for_you_v16(5, 1, 0, 0, 0, 0, 100, 1.49, 0, 2, 1, 0, 1, 0);
@@ -197,6 +200,22 @@ for (const target of TARGETS) {
   assert(e.kruz_apply_author_diversity_indices(3, 0.62, 0.25) === 3, `[${target.name}] diversity count mismatch`);
   assert(view[0] === 0 && view[1] === 2 && view[2] === 1, `[${target.name}] diversity order`);
 
+  // 512-item O(n log n) diversity spread & permutation completeness check
+  for (let i = 0; i < 512; i++) {
+    view[i * 2] = 100;
+    view[i * 2 + 1] = (i % 16) + 1;
+  }
+  assert(e.kruz_apply_author_diversity_indices(512, 0.62, 0.25) === 512, `[${target.name}] diversity 512 count mismatch`);
+  const topAuthors = new Set();
+  const seenIdx = new Set();
+  for (let i = 0; i < 512; i++) {
+    const idx = view[i] | 0;
+    assert(idx >= 0 && idx < 512 && !seenIdx.has(idx), `[${target.name}] diversity 512 invalid permutation`);
+    seenIdx.add(idx);
+    if (i < 16) topAuthors.add((idx % 16) + 1);
+  }
+  assert(topAuthors.size === 16, `[${target.name}] diversity 512 top 16 should span all 16 authors`);
+
   // 100K quote benchmark
   const t0 = performance.now();
   let sink = 0;
@@ -216,4 +235,4 @@ assert(
   Buffer.compare(bytesByTarget.get('web'), bytesByTarget.get('backend')) === 0,
   'web/public/wasm/kruz_core.wasm and backend/wasm/kruz_core.wasm bytes differ',
 );
-console.log('ALL_WASM_V16_TESTS_PASSED=true SYNCED_TARGETS=web,backend');
+console.log('ALL_WASM_V17_TESTS_PASSED=true SYNCED_TARGETS=web,backend');

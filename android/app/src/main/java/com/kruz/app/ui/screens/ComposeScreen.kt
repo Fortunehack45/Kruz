@@ -737,7 +737,7 @@ fun ComposeScreen(
             }
             "Reel" -> {
                 onCreateReel(
-                    reelCaption.trim().ifBlank { "Fresh clip" },
+                    reelCaption.trim(),
                     REEL_SOUNDS[soundIdx],
                     reelLivePk,
                     reelVideoUri?.toString(),
@@ -2454,6 +2454,41 @@ private fun ComposeReelModeContent(
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     decorationBox = { inner -> if (reelCaption.isEmpty()) Text("Write a caption for your reel...", color = Color(0x99FFFFFF), fontSize = 14.5.sp); inner() },
                 )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xD91A1A20))
+                            .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                            .clickable {
+                                val sep = if (reelCaption.isNotEmpty() && !reelCaption.endsWith(" ")) " " else ""
+                                onCaptionChange("$reelCaption${sep}@")
+                            }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("@ Mention", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xD91A1A20))
+                            .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                            .clickable {
+                                val sep = if (reelCaption.isNotEmpty() && !reelCaption.endsWith(" ")) " " else ""
+                                onCaptionChange("$reelCaption${sep}#")
+                            }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("# Hashtag", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
                         modifier = Modifier
