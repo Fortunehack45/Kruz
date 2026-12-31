@@ -386,4 +386,78 @@ class KruzAchievementsTest {
             bounds.maxCornerRadiusPx < bounds.innerRingRadiusPx * 0.88f,
         )
     }
+
+    @Test
+    fun lockedHigherTierPreviewNeverShowsEarnedStatus() {
+        val streakItem = AchievementItem(
+            slug = "streak_flame",
+            name = "Streak Flame",
+            category = "streaks",
+            difficulty = "easy",
+            difficultyRank = 2,
+            description = "Keep an active daily streak across posts, replies, or KZ check-ins.",
+            emblemKey = "streak",
+            enamelTopHex = 0xFFFF6A45L,
+            enamelBottomHex = 0xFFB52E10L,
+            baseRim = "bronze",
+            isStacked = true,
+            tiers = listOf(
+                AchievementTierItem(1, "x1", 5, "steel", "5-Day Spark"),
+                AchievementTierItem(2, "x2", 20, "bronze", "Campus Regular"),
+                AchievementTierItem(3, "x3", 30, "silver", "Monthly Fixture"),
+                AchievementTierItem(4, "x4", 365, "gold", "Campus Legend"),
+            ),
+            rewardKz = 0.0,
+            sortOrder = 130,
+            unlocked = true,
+            tierLevel = 1,
+            rim = "steel",
+            progress = 5,
+            target = 20,
+            unlockedAt = "2026-12-31T08:31:47Z",
+            isPinned = false,
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalKruzPalette provides DesignTokens.paletteFor(KruzThemeMode.DARK)) {
+                AchievementsScreen(
+                    handle = "fortune",
+                    items = listOf(streakItem),
+                    isOwner = true,
+                    initialSlug = "streak_flame",
+                    onTogglePin = {},
+                    onShareBadge = {},
+                    onBack = {},
+                )
+            }
+        }
+
+        // Default earned tier (x1) shows COMMON · x1, Earned date, Pin, and Share
+        composeRule.onNodeWithText("COMMON · x1").assertIsDisplayed()
+        composeRule.onNodeWithText("Earned 31 Dec 2026").assertIsDisplayed()
+        composeRule.onNodeWithText("Pin").assertIsDisplayed()
+        composeRule.onNodeWithText("Share").assertIsDisplayed()
+
+        // Selecting locked tier x4 must NOT show Earned date, GOLD · x4, or Share
+        composeRule.onNodeWithText("x4 · 365").performClick()
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithText("Earned 31 Dec 2026").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("GOLD · x4").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("Share").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithText("LOCKED · x4").assertIsDisplayed()
+        composeRule.onNodeWithText("5 / 365").assertIsDisplayed()
+
+        // Selecting locked tier x2 must show LOCKED · x2 and 5 / 20, never BRONZE · x2
+        composeRule.onNodeWithText("x2 · 20").performClick()
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithText("BRONZE · x2").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithText("LOCKED · x2").assertIsDisplayed()
+        composeRule.onNodeWithText("5 / 20").assertIsDisplayed()
+
+        // Returning to earned tier x1 restores Earned date and Share
+        composeRule.onNodeWithText("x1 · 5").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Earned 31 Dec 2026").assertIsDisplayed()
+        composeRule.onNodeWithText("Share").assertIsDisplayed()
+    }
 }

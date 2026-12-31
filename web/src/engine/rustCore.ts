@@ -128,6 +128,7 @@ const KZ_K = 0.045;
 const KZ_K_DIV_21 = KZ_K / 2.1;
 const KZ_FLOOR = 0.1;
 const NEG_LN2_DIV_24 = -Math.LN2 / 24;
+const WASM_URL = '/wasm/kruz_core.wasm?v=170';
 const SCRATCH_SLOTS = 8192;
 
 function sanitizeFinite(x: number): number {
@@ -188,15 +189,29 @@ function buySharesNewton(supply: number, netSpend: number, hm: number): number {
 
 let wasmExports: KruzWasmExports | null = null;
 let scratchPtr = 0;
+let scratchCapacity = 0;
 let scratchView: Float64Array | null = null;
 let lastBuffer: ArrayBufferLike | null = null;
 let loadPromise: Promise<boolean> | null = null;
 
 function getScratch(): Float64Array | null {
-  if (!wasmExports) return null;
-  if (!scratchView || lastBuffer !== wasmExports.memory.buffer) {
-    lastBuffer = wasmExports.memory.buffer;
-    scratchView = new Float64Array(lastBuffer, scratchPtr, SCRATCH_SLOTS);
+  if (!wasmExports || !wasmExports.memory || scratchPtr <= 0 || scratchPtr % 8 !== 0) return null;
+  const buf = wasmExports.memory.buffer;
+  if (!scratchView || lastBuffer !== buf) {
+    lastBuffer = buf;
+    const availSlots = buf.byteLength > scratchPtr ? Math.floor((buf.byteLength - scratchPtr) / 8) : 0;
+    const exportedCap = typeof wasmExports.kruz_scratch_capacity === 'function' ? Number(wasmExports.kruz_scratch_capacity()) : 0;
+    const safeSlots = Math.min(SCRATCH_SLOTS, scratchCapacity > 0 ? scratchCapacity : (exportedCap > 0 ? exportedCap : 4096), availSlots);
+    if (safeSlots < 16) {
+      scratchView = null;
+      return null;
+    }
+    try {
+      scratchView = new Float64Array(buf, scratchPtr, safeSlots);
+    } catch {
+      scratchView = null;
+      return null;
+    }
   }
   return scratchView;
 }
@@ -212,7 +227,7 @@ export function initRustCore(): Promise<boolean> {
 
   loadPromise = (async () => {
     try {
-      const res = await fetch('/wasm/kruz_core.wasm');
+      const res = await fetch(WASM_URL);
       let instance: WebAssembly.Instance;
       try {
         instance = (await WebAssembly.instantiateStreaming(res.clone(), {})).instance;
@@ -223,6 +238,12 @@ export function initRustCore(): Promise<boolean> {
       if (typeof wasmExports.kruz_scratch_f64_ptr === 'function') {
         scratchPtr = wasmExports.kruz_scratch_f64_ptr();
       }
+      const exportedCap = typeof wasmExports.kruz_scratch_capacity === 'function' ? Number(wasmExports.kruz_scratch_capacity()) : 0;
+      const byteLen = wasmExports.memory?.buffer?.byteLength ?? 0;
+      const availSlots = scratchPtr > 0 && scratchPtr % 8 === 0 && byteLen > scratchPtr ? Math.floor((byteLen - scratchPtr) / 8) : 0;
+      scratchCapacity = Math.min(SCRATCH_SLOTS, exportedCap > 0 ? exportedCap : 4096, availSlots);
+      scratchView = null;
+      lastBuffer = null;
       return true;
     } catch {
       return false;
@@ -268,7 +289,7 @@ export function kzSellProceeds(sharesSupply: number, sellShares: number, heatSco
 
 export function kzQuoteBundle(supply: number, buyBudgetKz: number, sellShares: number, holdShares: number, avgEntryKz: number): KzQuoteBundle {
   const view = getScratch();
-  if (wasmExports && view && typeof wasmExports.kruz_kz_quote_bundle === 'function') {
+  if (wasmExports && view && view.length >= 8 && typeof wasmExports.kruz_kz_quote_bundle === 'function') {
     wasmExports.kruz_kz_quote_bundle(supply, buyBudgetKz, sellShares, holdShares, avgEntryKz);
     return {
       spot: view[0], buyShares: view[1], newSpotAfterBuy: view[2], sellProceeds: view[3],
@@ -291,8 +312,8 @@ export function kzQuoteBundle(supply: number, buyBudgetKz: number, sellShares: n
 }
 
 export function rankPulseBatch(items: PulseRankInput[]): number[] {
-  const n = Math.min(items.length, Math.floor(SCRATCH_SLOTS / 6));
   const view = getScratch();
+  const n = view ? Math.min(items.length, Math.floor(view.length / 6)) : 0;
   if (wasmExports && view && typeof wasmExports.kruz_rank_pulse_batch === 'function' && n > 0) {
     for (let i = 0; i < n; i++) {
       const it = items[i];
@@ -393,8 +414,8 @@ export function rankForYouV14(x: ForYouRankInput): number {
 }
 
 export function rankForYouBatch(items: ForYouRankInput[]): number[] {
-  const n = Math.min(items.length, Math.floor(SCRATCH_SLOTS / 12));
   const view = getScratch();
+  const n = view ? Math.min(items.length, Math.floor(view.length / 12)) : 0;
   if (wasmExports && view && typeof wasmExports.kruz_rank_for_you_batch === 'function' && n > 0) {
     for (let i = 0; i < n; i++) {
       const it = items[i];
@@ -472,8 +493,8 @@ export function rankForYouV16(x: ForYouRankInputV16): number {
 }
 
 export function rankForYouV16Batch(items: ForYouRankInputV16[]): number[] {
-  const n = Math.min(items.length, Math.floor(SCRATCH_SLOTS / 14));
   const view = getScratch();
+  const n = view ? Math.min(items.length, Math.floor(view.length / 14)) : 0;
   if (wasmExports && view && typeof wasmExports.kruz_rank_for_you_v16_batch === 'function' && n > 0) {
     for (let i = 0; i < n; i++) {
       const it = items[i];
@@ -513,8 +534,8 @@ export function rankReelV16(x: ReelRankInputV16): number {
 }
 
 export function rankReelsV16Batch(items: ReelRankInputV16[]): number[] {
-  const n = Math.min(items.length, Math.floor(SCRATCH_SLOTS / 10));
   const view = getScratch();
+  const n = view ? Math.min(items.length, Math.floor(view.length / 10)) : 0;
   if (wasmExports && view && typeof wasmExports.kruz_rank_reels_v16_batch === 'function' && n > 0) {
     for (let i = 0; i < n; i++) {
       const it = items[i];
@@ -541,8 +562,8 @@ export function rankStoryClosenessV14(dmRecencyHours: number, mutualInteractions
 }
 
 export function rankStoriesBatch(items: Array<{ dmRecencyHours: number; mutualInteractions: number; closeFriends: boolean; unseen: boolean; ageHours: number }>): number[] {
-  const n = Math.min(items.length, Math.floor(SCRATCH_SLOTS / 5));
   const view = getScratch();
+  const n = view ? Math.min(items.length, Math.floor(view.length / 5)) : 0;
   if (wasmExports && view && typeof wasmExports.kruz_rank_stories_batch === 'function' && n > 0) {
     for (let i = 0; i < n; i++) {
       const it = items[i];
@@ -594,8 +615,8 @@ export function rankSquadHotV16(x: SquadRankInputV16): number {
 }
 
 export function rankSquadsV16Batch(items: SquadRankInputV16[]): number[] {
-  const n = Math.min(items.length, Math.floor(SCRATCH_SLOTS / 6));
   const view = getScratch();
+  const n = view ? Math.min(items.length, Math.floor(view.length / 6)) : 0;
   if (wasmExports && view && typeof wasmExports.kruz_rank_squads_v16_batch === 'function' && n > 0) {
     for (let i = 0; i < n; i++) {
       const it = items[i];
@@ -640,7 +661,7 @@ export function applyAuthorDiversityFast<T>(
 ): T[] {
   const n = items.length;
   const view = getScratch();
-  if (wasmExports && view && typeof wasmExports.kruz_apply_author_diversity_indices === 'function' && n > 0 && n <= 512) {
+  if (wasmExports && view && typeof wasmExports.kruz_apply_author_diversity_indices === 'function' && n > 0 && n <= Math.min(512, Math.floor(view.length / 2))) {
     for (let i = 0; i < n; i++) {
       const b = i * 2;
       view[b] = Number.isFinite(scores[i]) ? scores[i] : 0;

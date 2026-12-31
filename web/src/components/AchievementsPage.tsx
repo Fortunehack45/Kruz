@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowRight, LockSimple } from '@phosphor-icons/react';
 import type { AchievementItem } from '../types';
 import { formatProfileDayMonthYear } from '../services/kruzApi';
 import { AchievementMedal, AchievementMedalBack, RIM_PALETTES } from './AchievementMedal';
@@ -102,16 +102,32 @@ export function AchievementsPage({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
+  const hasStackedTiers = Boolean(active && active.isStacked && active.tiers.length > 1);
+  const defaultTierNum = active
+    ? active.unlocked && active.tierLevel > 0
+      ? active.tierLevel
+      : (active.tiers[0]?.tier ?? null)
+    : null;
+  const selectedTierNum = hasStackedTiers ? (tierOverride ?? defaultTierNum) : null;
   const displayTierObj =
-    active && tierOverride != null
-      ? active.tiers.find((t) => t.tier === tierOverride) || null
-      : active && active.unlocked && active.tierLevel > 0
-        ? active.tiers.find((t) => t.tier === active.tierLevel) || null
-        : null;
-  const displayRim = displayTierObj?.rim || active?.rim || 'locked';
-  const displayRimPal = RIM_PALETTES[displayRim] || RIM_PALETTES.steel;
-  const displayTierLabel = displayTierObj?.label || (active?.unlocked && active.isStacked ? `x${active.tierLevel}` : null);
+    active && selectedTierNum != null
+      ? active.tiers.find((t) => t.tier === selectedTierNum) || null
+      : null;
+  const isShownTierUnlocked = active
+    ? displayTierObj
+      ? active.unlocked && displayTierObj.tier <= active.tierLevel
+      : active.unlocked
+    : false;
+  const displayRim = isShownTierUnlocked ? (displayTierObj?.rim || active?.rim || 'steel') : 'locked';
+  const displayRimPal = RIM_PALETTES[displayRim] || RIM_PALETTES.locked;
+  const displayTierLabel = isShownTierUnlocked
+    ? displayTierObj?.label || (active?.isStacked ? `x${active.tierLevel}` : null)
+    : null;
   const earnedDate = active?.unlockedAt ? formatProfileDayMonthYear(active.unlockedAt) : '';
+
+  useEffect(() => {
+    setTierOverride(null);
+  }, [active?.slug]);
 
   const grouped = useMemo(() => {
     const sections = DIFFICULTY_TABS.filter((t) => t.key !== 'all');
@@ -342,7 +358,7 @@ export function AchievementsPage({
                       enamelBottom={active.enamelBottom}
                       rim={displayRim}
                       size={164}
-                      unlocked={active.unlocked || tierOverride != null}
+                      unlocked={isShownTierUnlocked}
                       tierLabel={displayTierLabel}
                     />
                   </div>
@@ -360,11 +376,11 @@ export function AchievementsPage({
                   >
                     <AchievementMedalBack
                       name={active.name}
-                      earnedDate={active.unlocked ? (earnedDate || 'Unlocked') : 'Locked'}
+                      earnedDate={isShownTierUnlocked ? (earnedDate || 'Unlocked') : 'Locked'}
                       rim={displayRim}
                       enamelTop={active.enamelTop}
                       enamelBottom={active.enamelBottom}
-                      unlocked={active.unlocked}
+                      unlocked={isShownTierUnlocked}
                       size={164}
                     />
                   </div>
@@ -432,13 +448,25 @@ export function AchievementsPage({
                   fontWeight: 800,
                   letterSpacing: '0.05em',
                   textTransform: 'uppercase',
-                  color: active.unlocked ? displayRimPal.accent : 'var(--ink-muted)',
+                  color: isShownTierUnlocked ? displayRimPal.accent : 'var(--ink-muted)',
                 }}
               >
-                <span>{active.unlocked ? displayRimPal.label : active.difficulty}</span>
+                <span>
+                  {isShownTierUnlocked
+                    ? `${displayRimPal.label}${displayTierLabel ? ` · ${displayTierLabel}` : ''}`
+                    : displayTierObj
+                      ? `Locked · ${displayTierObj.label}`
+                      : active.difficulty}
+                </span>
                 <span style={{ color: 'var(--ink-muted)' }}>·</span>
                 <span style={{ color: 'var(--ink-muted)', textTransform: 'none', letterSpacing: 0, fontWeight: 600 }}>
-                  {active.unlocked ? (earnedDate ? `Earned ${earnedDate}` : 'Unlocked') : 'Locked'}
+                  {isShownTierUnlocked
+                    ? (earnedDate ? `Earned ${earnedDate}` : 'Unlocked')
+                    : displayTierObj
+                      ? (isOwner
+                          ? `${Math.min(active.progress, displayTierObj.threshold)} / ${displayTierObj.threshold}`
+                          : `Need ${displayTierObj.threshold}`)
+                      : 'Locked'}
                 </span>
               </div>
 
@@ -486,101 +514,121 @@ export function AchievementsPage({
                 flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: 8,
+                gap: hasStackedTiers && !isShownTierUnlocked ? 6 : 8,
               }}
             >
-              {!active.unlocked && isOwner ? (
-                <div style={{ width: '100%', maxWidth: 260, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-                  <div style={{ width: '100%', height: 6, borderRadius: 999, background: 'var(--bg-card)', overflow: 'hidden' }}>
-                    <div
-                      style={{
-                        width: `${Math.min(100, Math.round((Math.min(active.progress, active.target) / Math.max(1, active.target)) * 100))}%`,
-                        height: '100%',
-                        background: 'var(--brand)',
-                        borderRadius: 999,
-                      }}
-                    />
-                  </div>
-                  <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)' }}>
-                    {Math.min(active.progress, active.target)} / {active.target} ({Math.min(100, Math.round((Math.min(active.progress, active.target) / Math.max(1, active.target)) * 100))}%)
-                  </span>
-                </div>
-              ) : !active.unlocked ? (
-                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)' }}>
-                  Locked · {active.difficulty.charAt(0).toUpperCase() + active.difficulty.slice(1)} tier
-                </span>
-              ) : (
-                <>
-                  {active.isStacked && active.tiers.length > 1 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
-                      {active.tiers.map((t) => {
-                        const selected = (tierOverride ?? active.tierLevel) === t.tier;
-                        return (
-                          <button
-                            key={t.tier}
-                            type="button"
-                            onClick={() => {
-                              setTierOverride(t.tier);
-                              const base = Math.round(canonicalRotRef.current / 360) * 360;
-                              setCanonicalAngle(base + 360);
-                            }}
-                            style={{
-                              height: 24,
-                              padding: '0 10px',
-                              borderRadius: 999,
-                              fontSize: 11,
-                              fontWeight: 700,
-                              border: 'none',
-                              background: selected ? 'var(--ink-primary)' : 'var(--bg-card)',
-                              color: selected ? 'var(--bg-canvas)' : 'var(--ink-secondary)',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            {t.label} · {t.threshold}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    {isOwner && (
+              {hasStackedTiers && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
+                  {active.tiers.map((t) => {
+                    const isTierEarned = active.unlocked && t.tier <= active.tierLevel;
+                    const selected = selectedTierNum === t.tier;
+                    return (
                       <button
+                        key={t.tier}
                         type="button"
-                        onClick={() => onTogglePin(active.slug)}
+                        onClick={() => {
+                          setTierOverride(t.tier);
+                          const base = Math.round(canonicalRotRef.current / 360) * 360;
+                          setCanonicalAngle(base + 360);
+                        }}
                         style={{
-                          height: 34,
-                          padding: '0 18px',
+                          height: 24,
+                          padding: '0 10px',
                           borderRadius: 999,
-                          border: 'none',
-                          background: active.isPinned ? 'var(--ink-primary)' : 'var(--bg-card)',
-                          color: active.isPinned ? 'var(--bg-canvas)' : 'var(--ink-primary)',
-                          fontSize: 13,
+                          fontSize: 11,
                           fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          border: selected && !isTierEarned ? '1px solid var(--ink-muted)' : 'none',
+                          background: selected && isTierEarned ? 'var(--ink-primary)' : 'var(--bg-card)',
+                          color: selected && isTierEarned
+                            ? 'var(--bg-canvas)'
+                            : selected
+                              ? 'var(--ink-primary)'
+                              : isTierEarned
+                                ? 'var(--ink-secondary)'
+                                : 'var(--ink-muted)',
+                          opacity: !selected && !isTierEarned ? 0.6 : 1,
                           cursor: 'pointer',
                         }}
                       >
-                        {active.isPinned ? 'Pinned' : 'Pin'}
+                        {!isTierEarned && <LockSimple size={10} weight="bold" />}
+                        <span>{t.label} · {t.threshold}</span>
                       </button>
-                    )}
+                    );
+                  })}
+                </div>
+              )}
+
+              {isShownTierUnlocked ? (
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {isOwner && (
                     <button
                       type="button"
-                      onClick={() => onShareBadge(active)}
+                      onClick={() => onTogglePin(active.slug)}
                       style={{
-                        height: 34,
+                        height: 32,
                         padding: '0 18px',
                         borderRadius: 999,
                         border: 'none',
-                        background: isOwner && !active.isPinned ? 'var(--ink-primary)' : 'var(--bg-card)',
-                        color: isOwner && !active.isPinned ? 'var(--bg-canvas)' : 'var(--ink-primary)',
+                        background: active.isPinned ? 'var(--ink-primary)' : 'var(--bg-card)',
+                        color: active.isPinned ? 'var(--bg-canvas)' : 'var(--ink-primary)',
                         fontSize: 13,
                         fontWeight: 700,
                         cursor: 'pointer',
                       }}
                     >
-                      Share
+                      {active.isPinned ? 'Pinned' : 'Pin'}
                     </button>
-                  </div>
-                </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onShareBadge(active)}
+                    style={{
+                      height: 32,
+                      padding: '0 18px',
+                      borderRadius: 999,
+                      border: 'none',
+                      background: isOwner && !active.isPinned ? 'var(--ink-primary)' : 'var(--bg-card)',
+                      color: isOwner && !active.isPinned ? 'var(--bg-canvas)' : 'var(--ink-primary)',
+                      fontSize: 13,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Share
+                  </button>
+                </div>
+              ) : isOwner ? (
+                (() => {
+                  const tierTarget = Math.max(1, displayTierObj?.threshold ?? active.target);
+                  const clamped = Math.min(Math.max(0, active.progress), tierTarget);
+                  const pct = Math.min(100, Math.round((clamped / tierTarget) * 100));
+                  return (
+                    <div style={{ width: '100%', maxWidth: 260, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: hasStackedTiers ? 4 : 6 }}>
+                      <div style={{ width: '100%', height: 6, borderRadius: 999, background: 'var(--bg-card)', overflow: 'hidden' }}>
+                        <div
+                          style={{
+                            width: `${pct}%`,
+                            height: '100%',
+                            background: 'var(--brand)',
+                            borderRadius: 999,
+                          }}
+                        />
+                      </div>
+                      <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)' }}>
+                        {clamped} / {tierTarget} ({pct}%)
+                      </span>
+                    </div>
+                  );
+                })()
+              ) : (
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)' }}>
+                  {displayTierObj
+                    ? `Locked · Need ${displayTierObj.threshold}`
+                    : `Locked · ${active.difficulty.charAt(0).toUpperCase() + active.difficulty.slice(1)} tier`}
+                </span>
               )}
             </div>
           </div>
@@ -593,7 +641,10 @@ export function AchievementsPage({
                 <button
                   key={tab.key}
                   type="button"
-                  onClick={() => setActiveDiff(tab.key)}
+                  onClick={() => {
+                    setActiveDiff(tab.key);
+                    setTierOverride(null);
+                  }}
                   style={{
                     height: 32,
                     padding: '0 14px',

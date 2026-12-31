@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -93,6 +94,10 @@ fun AchievementsScreen(
     val active = filtered.getOrNull(activeIdx) ?: items.firstOrNull()
     val unlockedCount = remember(items) { items.count { it.unlocked } }
 
+    LaunchedEffect(active?.slug) {
+        previewTierOverride = null
+    }
+
     fun animateToExact(targetDeg: Float, durationMs: Int = 460) {
         canonicalTarget = targetDeg
         spinJob?.cancel()
@@ -177,9 +182,13 @@ fun AchievementsScreen(
                 ) {
                     if (active != null) {
                         item(key = "hero_stage") {
-                            val shownTierObj = previewTierOverride?.let { pt -> active.tiers.firstOrNull { it.tier == pt } }
-                            val shownRim = if (active.unlocked) (shownTierObj?.rim ?: active.rim) else "locked"
-                            val shownTierLabel = if (active.unlocked) (shownTierObj?.label ?: active.tierLabel) else null
+                            val hasStackedTiers = active.isStacked && active.tiers.size > 1
+                            val defaultTierNum = if (active.unlocked && active.tierLevel > 0) active.tierLevel else active.tiers.firstOrNull()?.tier
+                            val selectedTierNum = if (hasStackedTiers) (previewTierOverride ?: defaultTierNum) else null
+                            val shownTierObj = selectedTierNum?.let { st -> active.tiers.firstOrNull { it.tier == st } }
+                            val isShownTierUnlocked = if (shownTierObj != null) (active.unlocked && shownTierObj.tier <= active.tierLevel) else active.unlocked
+                            val shownRim = if (isShownTierUnlocked) (shownTierObj?.rim ?: active.rim) else "locked"
+                            val shownTierLabel = if (isShownTierUnlocked) (shownTierObj?.label ?: active.tierLabel) else null
                             val shownDate = active.unlockedAt?.let { formatProfileDayMonthYear(it) }.orEmpty()
                             val rimPal = achievementRimPalette(shownRim)
 
@@ -253,11 +262,11 @@ fun AchievementsScreen(
                                             rim = shownRim,
                                             size = 164.dp,
                                             rotationYDeg = rotationY.value,
-                                            unlocked = active.unlocked,
+                                            unlocked = isShownTierUnlocked,
                                             tierLabel = shownTierLabel,
                                             ringBg = p.bgCanvas,
                                             backTitle = active.name,
-                                            backSubtitle = if (active.unlocked) shownDate.ifBlank { "Unlocked" } else "Locked",
+                                            backSubtitle = if (isShownTierUnlocked) shownDate.ifBlank { "Unlocked" } else "Locked",
                                         )
                                     }
 
@@ -296,21 +305,25 @@ fun AchievementsScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Text(
-                                            text = if (active.unlocked) {
-                                                "${rimPal.label.uppercase()}${if (!shownTierLabel.isNullOrBlank()) " · $shownTierLabel" else ""}"
-                                            } else {
-                                                active.difficulty.uppercase()
+                                            text = when {
+                                                isShownTierUnlocked -> "${rimPal.label.uppercase()}${if (!shownTierLabel.isNullOrBlank()) " · $shownTierLabel" else ""}"
+                                                shownTierObj != null -> "LOCKED · ${shownTierObj.label}"
+                                                else -> active.difficulty.uppercase()
                                             },
-                                            color = if (active.unlocked) rimPal.pillBg else p.inkMuted,
+                                            color = if (isShownTierUnlocked) rimPal.pillBg else p.inkMuted,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             letterSpacing = 0.6.sp,
                                         )
                                         Text("·", color = p.inkMuted, fontSize = 11.sp)
                                         Text(
-                                            text = if (active.unlocked && shownDate.isNotBlank()) "Earned $shownDate"
-                                            else if (active.unlocked) "Unlocked"
-                                            else "Locked",
+                                            text = when {
+                                                isShownTierUnlocked && shownDate.isNotBlank() -> "Earned $shownDate"
+                                                isShownTierUnlocked -> "Unlocked"
+                                                shownTierObj != null && isOwner -> "${active.progress.coerceAtMost(shownTierObj.threshold)} / ${shownTierObj.threshold}"
+                                                shownTierObj != null -> "Need ${shownTierObj.threshold}"
+                                                else -> "Locked"
+                                            },
                                             color = p.inkMuted,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -344,7 +357,7 @@ fun AchievementsScreen(
                                     }
                                 }
 
-                                // Fixed Slot 3: Unified Footer (76dp — progress bar OR tier pills + actions)
+                                // Fixed Slot 3: Unified Footer (76dp — tier pills + progress bar or actions)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -352,68 +365,66 @@ fun AchievementsScreen(
                                         .padding(horizontal = 12.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (!active.unlocked && isOwner) {
-                                        val frac = (active.progress.toFloat() / active.target.toFloat()).coerceIn(0f, 1f)
-                                        Column(
-                                            modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth(),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(6.dp)
-                                                    .clip(CircleShape)
-                                                    .background(p.bgCard),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxHeight()
-                                                        .fillMaxWidth(frac)
-                                                        .clip(CircleShape)
-                                                        .background(p.brand),
-                                                )
-                                            }
-                                            Text(
-                                                "${active.progress} / ${active.target} (${(frac * 100).roundToInt()}%)",
-                                                color = p.inkMuted,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                        }
-                                    } else if (!active.unlocked) {
-                                        Text(
-                                            "Locked · ${active.difficulty.replaceFirstChar { it.uppercase() }} tier",
-                                            color = p.inkMuted,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    } else {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            if (active.isStacked && active.tiers.size > 1) {
-                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    active.tiers.forEach { t ->
-                                                        val sel = (previewTierOverride ?: active.tierLevel) == t.tier
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(if (hasStackedTiers && !isShownTierUnlocked) 6.dp else 8.dp),
+                                    ) {
+                                        if (hasStackedTiers) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                active.tiers.forEach { t ->
+                                                    val isTierEarned = active.unlocked && t.tier <= active.tierLevel
+                                                    val sel = selectedTierNum == t.tier
+                                                    val pillBg = when {
+                                                        sel && isTierEarned -> p.btnSolidBg
+                                                        sel -> p.bgCard
+                                                        isTierEarned -> p.bgCard
+                                                        else -> p.bgCard.copy(alpha = 0.58f)
+                                                    }
+                                                    val pillInk = when {
+                                                        sel && isTierEarned -> p.btnSolidInk
+                                                        sel -> p.inkPrimary
+                                                        isTierEarned -> p.inkSecondary
+                                                        else -> p.inkMuted
+                                                    }
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .background(pillBg)
+                                                            .then(
+                                                                if (sel && !isTierEarned) {
+                                                                    Modifier.border(1.dp, p.inkMuted.copy(alpha = 0.55f), CircleShape)
+                                                                } else {
+                                                                    Modifier
+                                                                },
+                                                            )
+                                                            .clickable {
+                                                                previewTierOverride = t.tier
+                                                                animateToExact(normalizeNavTargetAngle(canonicalTarget, 1), 460)
+                                                            }
+                                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                    ) {
+                                                        if (!isTierEarned) {
+                                                            Icon(
+                                                                KruzIcons.LockSimpleFill,
+                                                                contentDescription = "Locked",
+                                                                tint = pillInk,
+                                                                modifier = Modifier.size(10.dp),
+                                                            )
+                                                        }
                                                         Text(
                                                             "${t.label} · ${t.threshold}",
-                                                            color = if (sel) p.btnSolidInk else p.inkSecondary,
+                                                            color = pillInk,
                                                             fontSize = 11.sp,
                                                             fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier
-                                                                .clip(CircleShape)
-                                                                .background(if (sel) p.btnSolidBg else p.bgCard)
-                                                                .clickable {
-                                                                    previewTierOverride = t.tier
-                                                                    animateToExact(normalizeNavTargetAngle(canonicalTarget, 1), 460)
-                                                                }
-                                                                .padding(horizontal = 10.dp, vertical = 4.dp),
                                                         )
                                                     }
                                                 }
                                             }
+                                        }
+
+                                        if (isShownTierUnlocked) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 if (isOwner) {
                                                     Text(
@@ -425,7 +436,7 @@ fun AchievementsScreen(
                                                             .clip(CircleShape)
                                                             .background(if (active.isPinned) p.btnSolidBg else p.bgCard)
                                                             .clickable { onTogglePin(active.slug) }
-                                                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                                                            .padding(horizontal = 18.dp, vertical = 7.dp),
                                                     )
                                                 }
                                                 Text(
@@ -437,9 +448,48 @@ fun AchievementsScreen(
                                                         .clip(CircleShape)
                                                         .background(if (isOwner && !active.isPinned) p.btnSolidBg else p.bgCard)
                                                         .clickable { onShareBadge(active) }
-                                                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                                                        .padding(horizontal = 18.dp, vertical = 7.dp),
                                                 )
                                             }
+                                        } else if (isOwner) {
+                                            val tierTarget = (shownTierObj?.threshold ?: active.target).coerceAtLeast(1)
+                                            val clamped = active.progress.coerceIn(0, tierTarget)
+                                            val frac = (clamped.toFloat() / tierTarget.toFloat()).coerceIn(0f, 1f)
+                                            Column(
+                                                modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth(),
+                                                verticalArrangement = Arrangement.spacedBy(if (hasStackedTiers) 4.dp else 6.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(p.bgCard),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxHeight()
+                                                            .fillMaxWidth(frac)
+                                                            .clip(CircleShape)
+                                                            .background(p.brand),
+                                                    )
+                                                }
+                                                Text(
+                                                    "$clamped / $tierTarget (${(frac * 100).roundToInt()}%)",
+                                                    color = p.inkMuted,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
+                                        } else {
+                                            Text(
+                                                shownTierObj?.let { "Locked · Need ${it.threshold}" }
+                                                    ?: "Locked · ${active.difficulty.replaceFirstChar { it.uppercase() }} tier",
+                                                color = p.inkMuted,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
                                         }
                                     }
                                 }
@@ -467,7 +517,10 @@ fun AchievementsScreen(
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(if (sel) p.btnSolidBg else p.bgCard)
-                                        .clickable { activeDiff = id }
+                                        .clickable {
+                                            activeDiff = id
+                                            previewTierOverride = null
+                                        }
                                         .padding(horizontal = 14.dp, vertical = 7.dp),
                                 )
                             }

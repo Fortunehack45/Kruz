@@ -126,6 +126,9 @@ struct AchievementsView: View {
                 selectedSlug = items.first(where: { $0.unlocked })?.slug ?? items.first?.slug ?? ""
             }
         }
+        .onChange(of: activeItem?.slug) { _ in
+            tierOverride = nil
+        }
         .onChange(of: items) { _ in
             if selectedSlug.isEmpty || !items.contains(where: { $0.slug == selectedSlug }) {
                 if let initSlug = initialSlug, items.contains(where: { $0.slug == initSlug }) {
@@ -139,9 +142,15 @@ struct AchievementsView: View {
 
     @ViewBuilder
     private func inspectorStage(active: KruzAchievementItem) -> some View {
-        let overrideTier = tierOverride.flatMap { level in active.tiers.first(where: { $0.tier == level }) }
-        let activeTier = overrideTier ?? (active.unlocked ? active.tiers.first(where: { $0.tier == active.tierLevel }) : nil)
-        let displayRim = activeTier?.rim ?? active.rim
+        let hasStackedTiers = active.isStacked && active.tiers.count > 1
+        let defaultTierNum = (active.unlocked && active.tierLevel > 0) ? active.tierLevel : active.tiers.first?.tier
+        let selectedTierNum = hasStackedTiers ? (tierOverride ?? defaultTierNum) : nil
+        let shownTierObj = selectedTierNum.flatMap { level in active.tiers.first(where: { $0.tier == level }) }
+        let isShownTierUnlocked = shownTierObj != nil
+            ? (active.unlocked && (shownTierObj?.tier ?? Int.max) <= active.tierLevel)
+            : active.unlocked
+        let displayRim = isShownTierUnlocked ? (shownTierObj?.rim ?? active.rim) : "locked"
+        let shownTierLabel = isShownTierUnlocked ? (shownTierObj?.label ?? active.tierLabel) : nil
         let rimPal = KruzRimPalette.forRim(displayRim)
         let earnedDate = KruzAchievementParser.formatDayMonthYear(active.unlockedAt)
 
@@ -171,11 +180,11 @@ struct AchievementsView: View {
                     rim: displayRim,
                     size: 164,
                     rotationY: rotationY,
-                    unlocked: active.unlocked || tierOverride != nil,
-                    tierLabel: activeTier?.label ?? active.tierLabel,
+                    unlocked: isShownTierUnlocked,
+                    tierLabel: shownTierLabel,
                     ringBg: palette.bgCanvas,
                     backTitle: active.name,
-                    backSubtitle: active.unlocked ? (earnedDate.isEmpty ? "Unlocked" : earnedDate) : "Locked"
+                    backSubtitle: isShownTierUnlocked ? (earnedDate.isEmpty ? "Unlocked" : earnedDate) : "Locked"
                 )
                 .gesture(
                     DragGesture(minimumDistance: 6)
@@ -215,11 +224,19 @@ struct AchievementsView: View {
             // Fixed Slot 2: Eyebrow + Title + 2-Line Description (104pt — zero shift)
             VStack(spacing: 5) {
                 HStack(spacing: 6) {
-                    Text(active.unlocked ? rimPal.label.uppercased() : active.difficulty.uppercased())
-                        .foregroundColor(active.unlocked ? rimPal.accent : palette.inkMuted)
+                    Text(
+                        isShownTierUnlocked
+                            ? "\(rimPal.label.uppercased())\(shownTierLabel.map { " · \($0)" } ?? "")"
+                            : (shownTierObj.map { "LOCKED · \($0.label)" } ?? active.difficulty.uppercased())
+                    )
+                    .foregroundColor(isShownTierUnlocked ? rimPal.accent : palette.inkMuted)
                     Text("·").foregroundColor(palette.inkMuted)
-                    Text(active.unlocked ? (earnedDate.isEmpty ? "Unlocked" : "Earned \(earnedDate)") : "Locked")
-                        .foregroundColor(palette.inkMuted)
+                    Text(
+                        isShownTierUnlocked
+                            ? (earnedDate.isEmpty ? "Unlocked" : "Earned \(earnedDate)")
+                            : (shownTierObj.map { isOwner ? "\(min(active.progress, $0.threshold)) / \($0.threshold)" : "Need \($0.threshold)" } ?? "Locked")
+                    )
+                    .foregroundColor(palette.inkMuted)
                 }
                 .font(.system(size: 11, weight: .heavy))
                 .frame(height: 22)
@@ -240,51 +257,54 @@ struct AchievementsView: View {
             .frame(height: 104, alignment: .top)
 
             // Fixed Slot 3: Unified Footer (76pt — zero shift)
-            VStack(spacing: 8) {
-                if !active.unlocked && isOwner {
-                    VStack(spacing: 6) {
-                        GeometryReader { geo in
-                            let pct = min(1.0, Double(min(active.progress, active.target)) / Double(max(1, active.target)))
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(palette.bgCard)
-                                Capsule().fill(palette.brand).frame(width: geo.size.width * pct)
-                            }
-                        }
-                        .frame(height: 6)
-                        Text("\(min(active.progress, active.target)) / \(active.target) (\(Int((min(1.0, Double(min(active.progress, active.target)) / Double(max(1, active.target))) * 100).rounded()))%)")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(palette.inkMuted)
-                    }
-                    .frame(maxWidth: 260)
-                } else if !active.unlocked {
-                    Text("Locked · \(active.difficulty.capitalized) tier")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(palette.inkMuted)
-                } else {
-                    if active.isStacked && active.tiers.count > 1 {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(active.tiers) { tier in
-                                    let sel = (tierOverride ?? active.tierLevel) == tier.tier
-                                    Button {
-                                        tierOverride = tier.tier
-                                        let base = (canonicalTarget / 360.0).rounded() * 360.0
-                                        animateToExact(base + 360.0, duration: 0.46)
-                                    } label: {
+            VStack(spacing: hasStackedTiers && !isShownTierUnlocked ? 6 : 8) {
+                if hasStackedTiers {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(active.tiers) { tier in
+                                let isTierEarned = active.unlocked && tier.tier <= active.tierLevel
+                                let sel = selectedTierNum == tier.tier
+                                Button {
+                                    tierOverride = tier.tier
+                                    let base = (canonicalTarget / 360.0).rounded() * 360.0
+                                    animateToExact(base + 360.0, duration: 0.46)
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        if !isTierEarned {
+                                            Image(systemName: "lock.fill")
+                                                .font(.system(size: 8.5, weight: .bold))
+                                        }
                                         Text("\(tier.label) · \(tier.threshold)")
                                             .font(.system(size: 11, weight: .bold))
-                                            .foregroundColor(sel ? palette.bgCanvas : palette.inkSecondary)
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 4)
-                                            .background(Capsule().fill(sel ? palette.inkPrimary : palette.bgCard))
                                     }
-                                    .buttonStyle(.plain)
+                                    .foregroundColor(
+                                        sel && isTierEarned
+                                            ? palette.bgCanvas
+                                            : sel
+                                                ? palette.inkPrimary
+                                                : isTierEarned
+                                                    ? palette.inkSecondary
+                                                    : palette.inkMuted
+                                    )
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        Capsule()
+                                            .fill(sel && isTierEarned ? palette.inkPrimary : palette.bgCard.opacity(isTierEarned || sel ? 1.0 : 0.58))
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .stroke(sel && !isTierEarned ? palette.inkMuted.opacity(0.55) : Color.clear, lineWidth: 1)
+                                    )
                                 }
+                                .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 16)
                         }
+                        .padding(.horizontal, 16)
                     }
+                }
 
+                if isShownTierUnlocked {
                     HStack(spacing: 8) {
                         if isOwner {
                             Button {
@@ -294,7 +314,7 @@ struct AchievementsView: View {
                                     .font(.system(size: 13, weight: .bold))
                                     .foregroundColor(active.isPinned ? palette.bgCanvas : palette.inkPrimary)
                                     .padding(.horizontal, 18)
-                                    .frame(height: 36)
+                                    .frame(height: 32)
                                     .background(Capsule().fill(active.isPinned ? palette.inkPrimary : palette.bgCard))
                             }
                             .buttonStyle(.plain)
@@ -306,11 +326,35 @@ struct AchievementsView: View {
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundColor((isOwner && !active.isPinned) ? palette.bgCanvas : palette.inkPrimary)
                                 .padding(.horizontal, 18)
-                                .frame(height: 36)
+                                .frame(height: 32)
                                 .background(Capsule().fill((isOwner && !active.isPinned) ? palette.inkPrimary : palette.bgCard))
                         }
                         .buttonStyle(.plain)
                     }
+                } else if isOwner {
+                    let tierTarget = max(1, shownTierObj?.threshold ?? active.target)
+                    let clamped = min(max(0, active.progress), tierTarget)
+                    let pct = min(1.0, Double(clamped) / Double(tierTarget))
+                    VStack(spacing: hasStackedTiers ? 4 : 6) {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(palette.bgCard)
+                                Capsule().fill(palette.brand).frame(width: geo.size.width * pct)
+                            }
+                        }
+                        .frame(height: 6)
+                        Text("\(clamped) / \(tierTarget) (\(Int((pct * 100).rounded()))%)")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(palette.inkMuted)
+                    }
+                    .frame(maxWidth: 260)
+                } else {
+                    Text(
+                        shownTierObj.map { "Locked · Need \($0.threshold)" }
+                            ?? "Locked · \(active.difficulty.capitalized) tier"
+                    )
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(palette.inkMuted)
                 }
             }
             .frame(height: 76, alignment: .center)
@@ -326,6 +370,7 @@ struct AchievementsView: View {
                     let sel = activeDiff == tab.key
                     Button {
                         activeDiff = tab.key
+                        tierOverride = nil
                     } label: {
                         Text(tab.label)
                             .font(.system(size: 12.5, weight: .bold))
