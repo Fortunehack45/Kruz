@@ -85,9 +85,12 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import com.kruz.app.ui.theme.KruzPalette
+import com.kruz.app.ui.theme.LocalKruzPalette
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -312,6 +315,8 @@ fun KruzProfileShareCardDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val palette = LocalKruzPalette.current
+    val stageTheme = remember(palette) { palette.toPassStageTheme() }
     val scope = rememberCoroutineScope()
     var finish by remember(initialFinish) { mutableStateOf(initialFinish) }
     var viewMode by remember { mutableStateOf("card") }
@@ -394,6 +399,7 @@ fun KruzProfileShareCardDialog(
         followingCount = followingCount,
         karmaCount = karmaCount,
         finish = finish,
+        stageTheme = stageTheme,
         qr = qr,
         barcode = barcode,
         avatarBitmap = avBmp,
@@ -522,14 +528,15 @@ fun KruzProfileShareCardDialog(
     }
 
     val view = LocalView.current
+    val lightBars = !palette.isDark
     if (!view.isInEditMode) {
-        DisposableEffect(view) {
+        DisposableEffect(view, lightBars) {
             val activity = view.context.findKruzActivity()
             val controller = activity?.let { WindowCompat.getInsetsController(it.window, view) }
             val prevLightStatus = controller?.isAppearanceLightStatusBars
             val prevLightNav = controller?.isAppearanceLightNavigationBars
-            controller?.isAppearanceLightStatusBars = false
-            controller?.isAppearanceLightNavigationBars = false
+            controller?.isAppearanceLightStatusBars = lightBars
+            controller?.isAppearanceLightNavigationBars = lightBars
             onDispose {
                 if (controller != null) {
                     if (prevLightStatus != null) controller.isAppearanceLightStatusBars = prevLightStatus
@@ -540,15 +547,15 @@ fun KruzProfileShareCardDialog(
         SideEffect {
             val activity = view.context.findKruzActivity()
             val controller = activity?.let { WindowCompat.getInsetsController(it.window, view) }
-            controller?.isAppearanceLightStatusBars = false
-            controller?.isAppearanceLightNavigationBars = false
+            controller?.isAppearanceLightStatusBars = lightBars
+            controller?.isAppearanceLightNavigationBars = lightBars
         }
     }
 
     KruzOverlayContainer(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0B0B0E)),
+            .background(palette.bgCanvas),
     ) {
         Column(
             modifier = Modifier
@@ -570,19 +577,19 @@ fun KruzProfileShareCardDialog(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF1B1B20))
-                        .border(1.dp, Color(0x14FFFFFF), CircleShape)
+                        .background(palette.bgSubtle)
+                        .border(1.dp, palette.borderHairline, CircleShape)
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(KruzIcons.XBold, contentDescription = "Close", tint = Color(0xFFF5F5F7), modifier = Modifier.size(16.dp))
+                    Icon(KruzIcons.XBold, contentDescription = "Close", tint = palette.inkPrimary, modifier = Modifier.size(16.dp))
                 }
 
                 Row(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Color(0xFF16161C))
-                        .border(1.dp, Color(0x17FFFFFF), CircleShape)
+                        .background(palette.bgSubtle)
+                        .border(1.dp, palette.borderHairline, CircleShape)
                         .padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -598,7 +605,7 @@ fun KruzProfileShareCardDialog(
                         ) {
                             Text(
                                 label,
-                                color = if (selected) Color.White else Color(0x9EF5F5F7),
+                                color = if (selected) Color.White else palette.inkSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -610,12 +617,12 @@ fun KruzProfileShareCardDialog(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF1B1B20))
-                        .border(1.dp, Color(0x14FFFFFF), CircleShape)
+                        .background(palette.bgSubtle)
+                        .border(1.dp, palette.borderHairline, CircleShape)
                         .clickable(enabled = busy == null) { exportMenu = "download" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    PassDownloadGlyph(tint = Color(0xFFF5F5F7), modifier = Modifier.size(16.dp))
+                    PassDownloadGlyph(tint = palette.inkPrimary, modifier = Modifier.size(16.dp))
                 }
             }
 
@@ -653,7 +660,7 @@ fun KruzProfileShareCardDialog(
                                 Spacer(modifier = Modifier.width(7.dp))
                                 Text(
                                     text = "Kruz Pass",
-                                    color = Color(0xFFF5F5F7),
+                                    color = palette.inkPrimary,
                                     fontSize = 19.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = (-0.4).sp,
@@ -678,8 +685,18 @@ fun KruzProfileShareCardDialog(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .shadow(elevation = 16.dp, shape = RoundedCornerShape(s * 52f))
+                                        .shadow(
+                                            elevation = if (palette.isDark) 16.dp else 10.dp,
+                                            shape = RoundedCornerShape(s * 52f),
+                                        )
                                         .clip(RoundedCornerShape(s * 52f))
+                                        .then(
+                                            if (!palette.isDark) {
+                                                Modifier.border(1.dp, Color(0x1F0C0C0E), RoundedCornerShape(s * 52f))
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
                                         .background(finish.lowerBg),
                                 ) {
                                     // Upper warm alabaster plate with dot grid
@@ -1046,7 +1063,14 @@ fun KruzProfileShareCardDialog(
                                             .offset(x = -(s * 12f), y = s * 238f)
                                             .size(s * 24f)
                                             .clip(CircleShape)
-                                            .background(Color(0xFF0B0B0E)),
+                                            .background(palette.bgCanvas)
+                                            .then(
+                                                if (!palette.isDark) {
+                                                    Modifier.border(1.dp, Color(0x1F0C0C0E), CircleShape)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
                                     )
                                     Box(
                                         modifier = Modifier
@@ -1054,7 +1078,14 @@ fun KruzProfileShareCardDialog(
                                             .offset(x = s * 12f, y = s * 238f)
                                             .size(s * 24f)
                                             .clip(CircleShape)
-                                            .background(Color(0xFF0B0B0E)),
+                                            .background(palette.bgCanvas)
+                                            .then(
+                                                if (!palette.isDark) {
+                                                    Modifier.border(1.dp, Color(0x1F0C0C0E), CircleShape)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
                                     )
                                 }
 
@@ -1111,7 +1142,7 @@ fun KruzProfileShareCardDialog(
                                 ) {
                                     Text(
                                         text = "Profile Snapshot",
-                                        color = Color(0x8FF5F5F7),
+                                        color = palette.inkSecondary,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         style = PassNoFontPadStyle,
@@ -1126,7 +1157,7 @@ fun KruzProfileShareCardDialog(
                                                     .background(item.swatch)
                                                     .border(
                                                         width = if (sel) 2.5.dp else 1.5.dp,
-                                                        color = if (sel) Color.White else Color(0x47FFFFFF),
+                                                        color = if (sel) palette.inkPrimary else palette.borderStrong,
                                                         shape = CircleShape,
                                                     )
                                                     .clickable { selectFinish(item) },
@@ -1149,14 +1180,14 @@ fun KruzProfileShareCardDialog(
                                                 .weight(1f)
                                                 .heightIn(min = 74.dp)
                                                 .clip(RoundedCornerShape(16.dp))
-                                                .background(if (idx == 0) Color(0xFF18181E) else Color(0xFF131318))
-                                                .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(16.dp))
+                                                .background(if (idx == 0 && palette.isDark) palette.bgCard else palette.bgSubtle)
+                                                .border(1.dp, palette.borderHairline, RoundedCornerShape(16.dp))
                                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                                             verticalArrangement = Arrangement.SpaceBetween,
                                         ) {
                                             Text(
                                                 text = num,
-                                                color = Color(0xFFF5F5F7),
+                                                color = palette.inkPrimary,
                                                 fontSize = 21.sp,
                                                 lineHeight = 24.sp,
                                                 fontWeight = FontWeight.ExtraBold,
@@ -1167,7 +1198,7 @@ fun KruzProfileShareCardDialog(
                                             Spacer(modifier = Modifier.height(4.dp))
                                             Text(
                                                 text = lbl,
-                                                color = Color(0x80F5F5F7),
+                                                color = palette.inkSecondary,
                                                 fontSize = 12.sp,
                                                 lineHeight = 15.sp,
                                                 fontWeight = FontWeight.SemiBold,
@@ -1188,7 +1219,7 @@ fun KruzProfileShareCardDialog(
                     val stageWFromH = maxStageH * (STAGE_W / STAGE_H)
                     val videoW = minOf((availWidth - 28.dp).coerceAtLeast(180.dp), stageWFromH, 420.dp)
                     val params = remember(
-                        finish, safeDisplayName, cleanHandle, shareUrl, passId, campusLabel,
+                        finish, stageTheme, safeDisplayName, cleanHandle, shareUrl, passId, campusLabel,
                         joinedLabel, identityLabel, clusterLabel, hasSeal, isOrg, isGov,
                         effectiveSquare, cleanAffOrg, followersCount, followingCount, karmaCount,
                         previewAvatarBmp, previewAffBmp,
@@ -1205,8 +1236,8 @@ fun KruzProfileShareCardDialog(
                                 .fillMaxWidth()
                                 .aspectRatio(STAGE_W / STAGE_H)
                                 .clip(RoundedCornerShape(22.dp))
-                                .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(22.dp))
-                                .background(Color(0xFF0B0B0E)),
+                                .border(1.dp, palette.borderHairline, RoundedCornerShape(22.dp))
+                                .background(palette.bgCanvas),
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 val nc = drawContext.canvas.nativeCanvas
@@ -1220,8 +1251,8 @@ fun KruzProfileShareCardDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(CircleShape)
-                                .background(Color(0xFF16161C))
-                                .border(1.dp, Color(0x17FFFFFF), CircleShape)
+                                .background(palette.bgSubtle)
+                                .border(1.dp, palette.borderHairline, CircleShape)
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1246,7 +1277,7 @@ fun KruzProfileShareCardDialog(
                                     .weight(1f)
                                     .height(5.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0x1FFFFFFF)),
+                                    .background(palette.borderStrong),
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -1257,7 +1288,7 @@ fun KruzProfileShareCardDialog(
                             }
                             Text(
                                 text = "0:0${(effectivePhase * VIDEO_SECONDS).toInt().coerceIn(0, 4)}",
-                                color = Color(0xADF5F5F7),
+                                color = palette.inkSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -1270,7 +1301,7 @@ fun KruzProfileShareCardDialog(
             if (viewMode == "card") {
                 Text(
                     text = shareUrl.removePrefix("https://").removePrefix("http://"),
-                    color = Color(0x61F5F5F7),
+                    color = palette.inkMuted,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,
@@ -1295,7 +1326,7 @@ fun KruzProfileShareCardDialog(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0x9E000000))
+                    .background(if (palette.isDark) Color(0x9E000000) else Color(0x73000000))
                     .clickable { exportMenu = null },
                 contentAlignment = Alignment.BottomCenter,
             ) {
@@ -1306,8 +1337,8 @@ fun KruzProfileShareCardDialog(
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 22.dp)
                         .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xFF141418))
-                        .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(22.dp))
+                        .background(palette.sheetBg)
+                        .border(1.dp, palette.borderHairline, RoundedCornerShape(22.dp))
                         .clickable(enabled = false) {}
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1319,7 +1350,7 @@ fun KruzProfileShareCardDialog(
                     ) {
                         Text(
                             text = if (exportMenu == "download") "Download Kruz Pass" else "Share Kruz Pass",
-                            color = Color(0xFFF5F5F7),
+                            color = palette.inkPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.ExtraBold,
                         )
@@ -1327,11 +1358,11 @@ fun KruzProfileShareCardDialog(
                             modifier = Modifier
                                 .size(30.dp)
                                 .clip(CircleShape)
-                                .background(Color(0x14FFFFFF))
+                                .background(palette.bgCard)
                                 .clickable { exportMenu = null },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(KruzIcons.XBold, contentDescription = "Close", tint = Color(0xFFF5F5F7), modifier = Modifier.size(13.dp))
+                            Icon(KruzIcons.XBold, contentDescription = "Close", tint = palette.inkPrimary, modifier = Modifier.size(13.dp))
                         }
                     }
 
@@ -1411,12 +1442,13 @@ private fun PassExportRow(
     glyph: @Composable (Color, Modifier) -> Unit,
     onClick: () -> Unit,
 ) {
+    val palette = LocalKruzPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF1B1B21))
-            .border(1.dp, Color(0x0FFFFFFF), RoundedCornerShape(14.dp))
+            .background(if (palette.isDark) palette.bgCard else palette.bgCanvas)
+            .border(1.dp, palette.borderHairline, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1426,14 +1458,20 @@ private fun PassExportRow(
             modifier = Modifier
                 .size(38.dp)
                 .clip(RoundedCornerShape(11.dp))
-                .background(if (accent) Color(0x24FF4F04) else Color(0x14FFFFFF)),
+                .background(
+                    when {
+                        accent -> Color(0x24FF4F04)
+                        palette.isDark -> Color(0x14FFFFFF)
+                        else -> palette.bgCard
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            glyph(if (accent) Color(0xFFFF4F04) else Color(0xFFF5F5F7), Modifier.size(18.dp))
+            glyph(if (accent) Color(0xFFFF4F04) else palette.inkPrimary, Modifier.size(18.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color(0xFFF5F5F7), fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-            Text(subtitle, color = Color(0x85F5F5F7), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = palette.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = palette.inkSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -1609,6 +1647,34 @@ private fun PassPdfGlyph(tint: Color, modifier: Modifier) {
     }
 }
 
+private data class PassStageTheme(
+    val isDark: Boolean,
+    val backdropHex: Int,
+    val headerInkHex: Int,
+    val snapLabelHex: Int,
+    val tilePrimaryBgHex: Int,
+    val tileSecondaryBgHex: Int,
+    val tileBorderHex: Int,
+    val tileValueHex: Int,
+    val tileLabelHex: Int,
+    val footerUrlHex: Int,
+    val cardBorderHex: Int,
+)
+
+private fun KruzPalette.toPassStageTheme(): PassStageTheme = PassStageTheme(
+    isDark = isDark,
+    backdropHex = bgCanvas.toArgb(),
+    headerInkHex = inkPrimary.toArgb(),
+    snapLabelHex = inkSecondary.toArgb(),
+    tilePrimaryBgHex = (if (isDark) bgCard else bgSubtle).toArgb(),
+    tileSecondaryBgHex = bgSubtle.toArgb(),
+    tileBorderHex = borderHairline.toArgb(),
+    tileValueHex = inkPrimary.toArgb(),
+    tileLabelHex = inkSecondary.toArgb(),
+    footerUrlHex = inkMuted.toArgb(),
+    cardBorderHex = if (isDark) 0x00000000 else 0x1F0C0C0E,
+)
+
 private data class PassDrawParams(
     val displayName: String,
     val initials: String,
@@ -1628,6 +1694,7 @@ private data class PassDrawParams(
     val followingCount: Int,
     val karmaCount: Int,
     val finish: KruzPassFinish,
+    val stageTheme: PassStageTheme,
     val qr: KruzQrEncoder.QrMatrix,
     val barcode: KruzBarcodeEncoder.EncodedBarcode,
     val avatarBitmap: Bitmap?,
@@ -1827,18 +1894,19 @@ private fun drawKruzPassFrame(
     animated: Boolean,
 ) {
     val f = params.finish
+    val t = params.stageTheme
     val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.DITHER_FLAG)
     val bold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     val regular = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
 
-    // 1. Solid matte obsidian backdrop
-    c.drawColor(AndroidColor.parseColor("#0B0B0E"))
+    // 1. Theme-adaptive stage backdrop
+    c.drawColor(t.backdropHex)
 
     // 2. Top wordmark
     drawKruzMarkAndroidCanvas(c, STAGE_W / 2f - 84f, 38f, 28f, AndroidColor.parseColor("#FF4F04"), AndroidColor.WHITE)
     p.typeface = bold
     p.textSize = 28f
-    p.color = AndroidColor.parseColor("#F5F5F7")
+    p.color = t.headerInkHex
     val headerFm = p.fontMetrics
     c.drawText("Kruz Pass", STAGE_W / 2f - 46f, 52f - (headerFm.ascent + headerFm.descent) / 2f, p)
 
@@ -2052,10 +2120,29 @@ private fun drawKruzPassFrame(
 
     c.restore() // End unified shell clip
 
+    if (!t.isDark) {
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 2f
+        p.color = t.cardBorderHex
+        c.drawPath(shellPath, p)
+        p.style = Paint.Style.FILL
+    }
+
     // Ticket punch notches (r=12)
-    p.color = AndroidColor.parseColor("#0B0B0E")
+    p.color = t.backdropHex
     c.drawCircle(cardX, lowerY, 12f, p)
     c.drawCircle(cardX + cardW, lowerY, 12f, p)
+    if (!t.isDark) {
+        c.save()
+        c.clipPath(shellPath)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 2f
+        p.color = t.cardBorderHex
+        c.drawCircle(cardX, lowerY, 12f, p)
+        c.drawCircle(cardX + cardW, lowerY, 12f, p)
+        p.style = Paint.Style.FILL
+        c.restore()
+    }
 
     // Elevated Portrait strictly matching org-only profile frame
     val avSize = 176f
@@ -2124,7 +2211,7 @@ private fun drawKruzPassFrame(
     val snapY = 858f
     p.typeface = bold
     p.textSize = 20f
-    p.color = 0x8FF5F5F7.toInt()
+    p.color = t.snapLabelHex
     c.drawText("Profile Snapshot", cardX + 4f, snapY - p.fontMetrics.ascent, p)
 
     val tileGap = 16f
@@ -2138,26 +2225,26 @@ private fun drawKruzPassFrame(
     ).forEachIndexed { idx, (num, lbl) ->
         val tx = cardX + idx * (tileW + tileGap)
         val rect = RectF(tx, tileY, tx + tileW, tileY + tileH)
-        p.color = if (idx == 0) AndroidColor.parseColor("#18181E") else AndroidColor.parseColor("#131318")
+        p.color = if (idx == 0) t.tilePrimaryBgHex else t.tileSecondaryBgHex
         c.drawRoundRect(rect, 24f, 24f, p)
         p.style = Paint.Style.STROKE
         p.strokeWidth = 1.5f
-        p.color = 0x14FFFFFF
+        p.color = t.tileBorderHex
         c.drawRoundRect(rect, 24f, 24f, p)
         p.style = Paint.Style.FILL
         p.typeface = bold
         p.textSize = 34f
-        p.color = AndroidColor.parseColor("#F5F5F7")
+        p.color = t.tileValueHex
         c.drawText(num, tx + 22f, tileY + 20f - p.fontMetrics.ascent, p)
         p.textSize = 18f
-        p.color = 0x80F5F5F7.toInt()
+        p.color = t.tileLabelHex
         c.drawText(lbl, tx + 22f, tileY + 64f - p.fontMetrics.ascent, p)
     }
 
     // Quiet footer URL
     p.typeface = bold
     p.textSize = 18f
-    p.color = 0x61F5F5F7.toInt()
+    p.color = t.footerUrlHex
     p.textAlign = Paint.Align.CENTER
     c.drawText(params.shareUrl.removePrefix("https://").removePrefix("http://"), STAGE_W / 2f, STAGE_H - 40f, p)
     p.textAlign = Paint.Align.LEFT

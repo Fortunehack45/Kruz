@@ -572,6 +572,34 @@ private func loadRemoteUIImage(_ urlString: String?) async -> UIImage? {
     }
 }
 
+private struct PassStageTheme {
+    let isDark: Bool
+    let backdrop: UIColor
+    let headerInk: UIColor
+    let snapLabel: UIColor
+    let tilePrimaryBg: UIColor
+    let tileSecondaryBg: UIColor
+    let tileBorder: UIColor
+    let tileValue: UIColor
+    let tileLabel: UIColor
+    let footerUrl: UIColor
+    let cardBorder: UIColor
+
+    init(palette: KruzPalette) {
+        self.isDark = palette.isDark
+        self.backdrop = UIColor(palette.bgCanvas)
+        self.headerInk = UIColor(palette.inkPrimary)
+        self.snapLabel = UIColor(palette.inkSecondary)
+        self.tilePrimaryBg = UIColor(palette.isDark ? palette.bgCard : palette.bgSubtle)
+        self.tileSecondaryBg = UIColor(palette.bgSubtle)
+        self.tileBorder = UIColor(palette.borderHairline)
+        self.tileValue = UIColor(palette.inkPrimary)
+        self.tileLabel = UIColor(palette.inkSecondary)
+        self.footerUrl = UIColor(palette.inkMuted)
+        self.cardBorder = palette.isDark ? .clear : uiColor(hex: 0x0C0C0E, alpha: 0.12)
+    }
+}
+
 private struct PassRenderParams {
     let displayName: String
     let initials: String
@@ -591,6 +619,7 @@ private struct PassRenderParams {
     let followingCount: Int
     let karmaCount: Int
     let finish: KruzPassFinish
+    let stageTheme: PassStageTheme
     let avatarImage: UIImage?
     let affiliateImage: UIImage?
     let qrImage: UIImage?
@@ -599,17 +628,18 @@ private struct PassRenderParams {
 
 private func drawKruzPassFrame(in ctx: CGContext, params: PassRenderParams, phase: CGFloat, animated: Bool) {
     let f = params.finish
+    let t = params.stageTheme
     let W = passStageW
     let H = passStageH
 
-    ctx.setFillColor(uiColor(hex: 0x0B0B0E).cgColor)
+    ctx.setFillColor(t.backdrop.cgColor)
     ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
 
     // Top wordmark
     drawKruzMarkCG(in: ctx, left: W / 2 - 84, top: 38, size: 28, fill: uiColor(hex: 0xFF4F04), eyeFill: .white)
     let hdrAttrs: [NSAttributedString.Key: Any] = [
         .font: UIFont.systemFont(ofSize: 28, weight: .heavy),
-        .foregroundColor: uiColor(hex: 0xF5F5F7),
+        .foregroundColor: t.headerInk,
     ]
     let hdrStr = "Kruz Pass" as NSString
     let hdrSz = hdrStr.size(withAttributes: hdrAttrs)
@@ -821,10 +851,29 @@ private func drawKruzPassFrame(in ctx: CGContext, params: PassRenderParams, phas
 
     ctx.restoreGState()
 
+    if !t.isDark {
+        ctx.saveGState()
+        ctx.setStrokeColor(t.cardBorder.cgColor)
+        ctx.setLineWidth(2)
+        ctx.addPath(shellPath.cgPath)
+        ctx.strokePath()
+        ctx.restore()
+    }
+
     // Punch notches (r=12)
-    ctx.setFillColor(uiColor(hex: 0x0B0B0E).cgColor)
+    ctx.setFillColor(t.backdrop.cgColor)
     ctx.fillEllipse(in: CGRect(x: cardX - 12, y: lowerY - 12, width: 24, height: 24))
     ctx.fillEllipse(in: CGRect(x: cardX + cardW - 12, y: lowerY - 12, width: 24, height: 24))
+    if !t.isDark {
+        ctx.saveGState()
+        ctx.addPath(shellPath.cgPath)
+        ctx.clip()
+        ctx.setStrokeColor(t.cardBorder.cgColor)
+        ctx.setLineWidth(2)
+        ctx.strokeEllipse(in: CGRect(x: cardX - 12, y: lowerY - 12, width: 24, height: 24))
+        ctx.strokeEllipse(in: CGRect(x: cardX + cardW - 12, y: lowerY - 12, width: 24, height: 24))
+        ctx.restore()
+    }
 
     // Elevated portrait (strictly org-only square frame)
     let avSize: CGFloat = 176
@@ -891,7 +940,7 @@ private func drawKruzPassFrame(in ctx: CGContext, params: PassRenderParams, phas
     let snapY: CGFloat = 858
     let snapAttrs: [NSAttributedString.Key: Any] = [
         .font: UIFont.systemFont(ofSize: 20, weight: .semibold),
-        .foregroundColor: uiColor(hex: 0xF5F5F7, alpha: 0.56),
+        .foregroundColor: t.snapLabel,
     ]
     ("Profile Snapshot" as NSString).draw(at: CGPoint(x: cardX + 4, y: snapY), withAttributes: snapAttrs)
 
@@ -907,19 +956,19 @@ private func drawKruzPassFrame(in ctx: CGContext, params: PassRenderParams, phas
     for (idx, tile) in tiles.enumerated() {
         let tx = cardX + CGFloat(idx) * (tileW + tileGap)
         let tPath = UIBezierPath(roundedRect: CGRect(x: tx, y: tileY, width: tileW, height: tileH), cornerRadius: 24)
-        ctx.setFillColor(uiColor(hex: idx == 0 ? 0x18181E : 0x131318).cgColor)
+        ctx.setFillColor((idx == 0 ? t.tilePrimaryBg : t.tileSecondaryBg).cgColor)
         ctx.addPath(tPath.cgPath); ctx.fillPath()
-        ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.08).cgColor)
+        ctx.setStrokeColor(t.tileBorder.cgColor)
         ctx.setLineWidth(1.5)
         ctx.addPath(tPath.cgPath); ctx.strokePath()
 
         let valAttrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: 34, weight: .heavy),
-            .foregroundColor: uiColor(hex: 0xF5F5F7),
+            .foregroundColor: t.tileValue,
         ]
         let lblAttrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: 18, weight: .semibold),
-            .foregroundColor: uiColor(hex: 0xF5F5F7, alpha: 0.50),
+            .foregroundColor: t.tileLabel,
         ]
         (tile.0 as NSString).draw(at: CGPoint(x: tx + 22, y: tileY + 20), withAttributes: valAttrs)
         (tile.1 as NSString).draw(at: CGPoint(x: tx + 22, y: tileY + 64), withAttributes: lblAttrs)
@@ -928,7 +977,7 @@ private func drawKruzPassFrame(in ctx: CGContext, params: PassRenderParams, phas
     // Quiet footer URL
     let urlAttrs: [NSAttributedString.Key: Any] = [
         .font: UIFont.systemFont(ofSize: 18, weight: .semibold),
-        .foregroundColor: uiColor(hex: 0xF5F5F7, alpha: 0.38),
+        .foregroundColor: t.footerUrl,
     ]
     let cleanUrl = params.shareUrl.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "") as NSString
     cleanUrl.draw(at: CGPoint(x: W / 2 - cleanUrl.size(withAttributes: urlAttrs).width / 2, y: H - 46), withAttributes: urlAttrs)
@@ -1139,7 +1188,7 @@ struct ProfileShareCardView: View {
 
     var body: some View {
         ZStack {
-            Color(hex: 0x0B0B0E).ignoresSafeArea()
+            palette.bgCanvas.ignoresSafeArea()
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 12) {
@@ -1148,10 +1197,10 @@ struct ProfileShareCardView: View {
                         Button { dismiss() } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(Color(hex: 0xF5F5F7))
+                                .foregroundColor(palette.inkPrimary)
                                 .frame(width: 36, height: 36)
-                                .background(Circle().fill(Color(hex: 0x1B1B20)))
-                                .overlay(Circle().stroke(Color.white.opacity(0.08), lineWidth: 1))
+                                .background(Circle().fill(palette.bgSubtle))
+                                .overlay(Circle().stroke(palette.borderHairline, lineWidth: 1))
                         }
                         Spacer()
                         HStack(spacing: 2) {
@@ -1159,7 +1208,7 @@ struct ProfileShareCardView: View {
                                 Button { viewMode = id } label: {
                                     Text(label)
                                         .font(.system(size: 12, weight: .bold))
-                                        .foregroundColor(viewMode == id ? .white : Color(hex: 0xF5F5F7).opacity(0.62))
+                                        .foregroundColor(viewMode == id ? .white : palette.inkSecondary)
                                         .padding(.horizontal, 14)
                                         .padding(.vertical, 5)
                                         .background(Capsule().fill(viewMode == id ? Color(hex: 0xFF4F04) : .clear))
@@ -1168,16 +1217,16 @@ struct ProfileShareCardView: View {
                             }
                         }
                         .padding(3)
-                        .background(Capsule().fill(Color(hex: 0x16161C)))
-                        .overlay(Capsule().stroke(Color.white.opacity(0.09), lineWidth: 1))
+                        .background(Capsule().fill(palette.bgSubtle))
+                        .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
                         Spacer()
                         Button { exportMenu = "download" } label: {
                             Image(systemName: "arrow.down.to.line")
                                 .font(.system(size: 14, weight: .bold))
-                                .foregroundColor(Color(hex: 0xF5F5F7))
+                                .foregroundColor(palette.inkPrimary)
                                 .frame(width: 36, height: 36)
-                                .background(Circle().fill(Color(hex: 0x1B1B20)))
-                                .overlay(Circle().stroke(Color.white.opacity(0.08), lineWidth: 1))
+                                .background(Circle().fill(palette.bgSubtle))
+                                .overlay(Circle().stroke(palette.borderHairline, lineWidth: 1))
                         }
                         .disabled(busyAction != nil)
                     }
@@ -1193,7 +1242,7 @@ struct ProfileShareCardView: View {
                     }
                     .aspectRatio(passStageW / passStageH, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 22))
-                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.10), lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(palette.borderHairline, lineWidth: 1))
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
@@ -1203,19 +1252,19 @@ struct ProfileShareCardView: View {
 
             if let mode = exportMenu {
                 ZStack(alignment: .bottom) {
-                    Color.black.opacity(0.62).ignoresSafeArea().onTapGesture { exportMenu = nil }
+                    Color.black.opacity(palette.isDark ? 0.62 : 0.42).ignoresSafeArea().onTapGesture { exportMenu = nil }
                     VStack(spacing: 8) {
                         HStack {
                             Text(mode == "download" ? "Download Kruz Pass" : "Share Kruz Pass")
                                 .font(.system(size: 15, weight: .heavy))
-                                .foregroundColor(Color(hex: 0xF5F5F7))
+                                .foregroundColor(palette.inkPrimary)
                             Spacer()
                             Button { exportMenu = nil } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(Color(hex: 0xF5F5F7))
+                                    .foregroundColor(palette.inkPrimary)
                                     .frame(width: 30, height: 30)
-                                    .background(Circle().fill(Color.white.opacity(0.08)))
+                                    .background(Circle().fill(palette.bgCard))
                             }
                         }
                         .padding(.horizontal, 6)
@@ -1243,8 +1292,8 @@ struct ProfileShareCardView: View {
                     }
                     .padding(14)
                     .frame(maxWidth: 400)
-                    .background(RoundedRectangle(cornerRadius: 22).fill(Color(hex: 0x141418)))
-                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.10), lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: 22).fill(palette.sheetBg))
+                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(palette.borderHairline, lineWidth: 1))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 22)
                 }
@@ -1270,7 +1319,7 @@ struct ProfileShareCardView: View {
     @ViewBuilder
     private func cardStage(scale s: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
-            Color(hex: 0x0B0B0E)
+            palette.bgCanvas
 
             // Header wordmark
             HStack(spacing: 10 * s) {
@@ -1278,7 +1327,7 @@ struct ProfileShareCardView: View {
                     .frame(width: 28 * s, height: 28 * s)
                 Text("Kruz Pass")
                     .font(.system(size: 28 * s, weight: .heavy))
-                    .foregroundColor(Color(hex: 0xF5F5F7))
+                    .foregroundColor(palette.inkPrimary)
             }
             .frame(width: passStageW * s)
             .offset(y: 38 * s)
@@ -1472,11 +1521,20 @@ struct ProfileShareCardView: View {
                 .offset(y: 250 * s)
 
                 // Semicircular punch notches (r=12)
-                Circle().fill(Color(hex: 0x0B0B0E)).frame(width: 24 * s, height: 24 * s).offset(x: -12 * s, y: 238 * s)
-                Circle().fill(Color(hex: 0x0B0B0E)).frame(width: 24 * s, height: 24 * s).offset(x: (676 - 12) * s, y: 238 * s)
+                Circle()
+                    .fill(palette.bgCanvas)
+                    .overlay(Circle().stroke(palette.isDark ? Color.clear : Color.black.opacity(0.12), lineWidth: 1.5 * s))
+                    .frame(width: 24 * s, height: 24 * s)
+                    .offset(x: -12 * s, y: 238 * s)
+                Circle()
+                    .fill(palette.bgCanvas)
+                    .overlay(Circle().stroke(palette.isDark ? Color.clear : Color.black.opacity(0.12), lineWidth: 1.5 * s))
+                    .frame(width: 24 * s, height: 24 * s)
+                    .offset(x: (676 - 12) * s, y: 238 * s)
             }
             .frame(width: 676 * s, height: 732 * s)
             .clipShape(RoundedRectangle(cornerRadius: 52 * s))
+            .overlay(RoundedRectangle(cornerRadius: 52 * s).stroke(palette.isDark ? Color.clear : Color.black.opacity(0.12), lineWidth: 1.5 * s))
             .offset(x: 52 * s, y: 92 * s)
 
             // Elevated portrait (strictly org-only square frame)
@@ -1488,7 +1546,7 @@ struct ProfileShareCardView: View {
                 HStack {
                     Text("Profile Snapshot")
                         .font(.system(size: 20 * s, weight: .semibold))
-                        .foregroundColor(Color(hex: 0xF5F5F7).opacity(0.56))
+                        .foregroundColor(palette.inkSecondary)
                     Spacer()
                     HStack(spacing: 12 * s) {
                         ForEach(KruzPassFinish.allCases) { item in
@@ -1496,7 +1554,7 @@ struct ProfileShareCardView: View {
                                 Circle()
                                     .fill(item.swatch)
                                     .frame(width: 28 * s, height: 28 * s)
-                                    .overlay(Circle().stroke(item == finish ? Color.white : Color.white.opacity(0.28), lineWidth: (item == finish ? 3.5 : 2) * s))
+                                    .overlay(Circle().stroke(item == finish ? palette.inkPrimary : palette.borderStrong, lineWidth: (item == finish ? 3.5 : 2) * s))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1515,7 +1573,7 @@ struct ProfileShareCardView: View {
 
             Text(shareUrl.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: ""))
                 .font(.system(size: 18 * s, weight: .semibold))
-                .foregroundColor(Color(hex: 0xF5F5F7).opacity(0.38))
+                .foregroundColor(palette.inkMuted)
                 .frame(width: passStageW * s)
                 .offset(y: 1020 * s)
         }
@@ -1567,6 +1625,7 @@ struct ProfileShareCardView: View {
             followingCount: profile.followingCount,
             karmaCount: profile.karmaCount,
             finish: finish,
+            stageTheme: PassStageTheme(palette: palette),
             avatarImage: cachedAvatarImg,
             affiliateImage: cachedAffImg,
             qrImage: makeKruzQRCodeImage(payload: shareUrl, inkHex: finish.inkHex, targetSize: 720),
@@ -1633,14 +1692,14 @@ struct ProfileShareCardView: View {
 
     private func snapshotTile(value: String, label: String, primary: Bool, scale s: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 8 * s) {
-            Text(value).font(.system(size: 34 * s, weight: .heavy).monospacedDigit()).foregroundColor(Color(hex: 0xF5F5F7)).lineLimit(1)
-            Text(label).font(.system(size: 18 * s, weight: .semibold)).foregroundColor(Color(hex: 0xF5F5F7).opacity(0.50)).lineLimit(1)
+            Text(value).font(.system(size: 34 * s, weight: .heavy).monospacedDigit()).foregroundColor(palette.inkPrimary).lineLimit(1)
+            Text(label).font(.system(size: 18 * s, weight: .semibold)).foregroundColor(palette.inkSecondary).lineLimit(1)
         }
         .padding(.horizontal, 22 * s)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 104 * s)
-        .background(RoundedRectangle(cornerRadius: 24 * s).fill(Color(hex: primary ? 0x18181E : 0x131318)))
-        .overlay(RoundedRectangle(cornerRadius: 24 * s).stroke(Color.white.opacity(0.08), lineWidth: 1.5 * s))
+        .background(RoundedRectangle(cornerRadius: 24 * s).fill((primary && palette.isDark) ? palette.bgCard : palette.bgSubtle))
+        .overlay(RoundedRectangle(cornerRadius: 24 * s).stroke(palette.borderHairline, lineWidth: 1.5 * s))
     }
 
     private func exportOptionRow(icon: String, title: String, subtitle: String, accent: Bool, action: @escaping () -> Void) -> some View {
@@ -1648,18 +1707,18 @@ struct ProfileShareCardView: View {
             HStack(spacing: 12) {
                 Image(systemName: icon)
                     .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(accent ? Color(hex: 0xFF4F04) : Color(hex: 0xF5F5F7))
+                    .foregroundColor(accent ? Color(hex: 0xFF4F04) : palette.inkPrimary)
                     .frame(width: 38, height: 38)
-                    .background(RoundedRectangle(cornerRadius: 11).fill(accent ? Color(hex: 0xFF4F04).opacity(0.14) : Color.white.opacity(0.08)))
+                    .background(RoundedRectangle(cornerRadius: 11).fill(accent ? Color(hex: 0xFF4F04).opacity(0.14) : (palette.isDark ? Color.white.opacity(0.08) : palette.bgCard)))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 14.5, weight: .bold)).foregroundColor(Color(hex: 0xF5F5F7))
-                    Text(subtitle).font(.system(size: 12)).foregroundColor(Color(hex: 0xF5F5F7).opacity(0.52)).lineLimit(1)
+                    Text(title).font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                    Text(subtitle).font(.system(size: 12)).foregroundColor(palette.inkSecondary).lineLimit(1)
                 }
                 Spacer()
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color(hex: 0x1B1B21)))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.06), lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 14).fill(palette.isDark ? palette.bgCard : palette.bgCanvas))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.borderHairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }

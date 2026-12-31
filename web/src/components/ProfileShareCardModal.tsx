@@ -341,9 +341,83 @@ function loadImageCorsSafe(src: string): Promise<HTMLImageElement | null> {
   });
 }
 
+interface PassStageTheme {
+  isLight: boolean;
+  backdrop: string;
+  headerInk: string;
+  snapLabel: string;
+  tilePrimaryBg: string;
+  tileSecondaryBg: string;
+  tileBorder: string;
+  tileValue: string;
+  tileLabel: string;
+  footerUrl: string;
+  cardShadow: string;
+  cardBorder: string;
+}
+
+function readPassStageTheme(): PassStageTheme {
+  const mode =
+    typeof document !== 'undefined'
+      ? document.documentElement.getAttribute('data-theme') || 'dark'
+      : 'dark';
+  const isLight = mode === 'light';
+  const isOled = mode === 'oled';
+  const fallbackBackdrop = isLight ? '#F5F5F7' : isOled ? '#12151C' : '#0C0C0E';
+  const fallbackSubtle = isLight ? '#FFFFFF' : isOled ? '#1A1E28' : '#151518';
+  const fallbackInput = isLight ? '#ECECEF' : isOled ? '#232836' : '#1E1E23';
+  const fallbackInk = isLight ? '#111114' : '#F4F4F6';
+  const fallbackSecondary = isLight ? '#5C5C66' : isOled ? '#98A0B0' : '#9A9AA3';
+  const fallbackMuted = isLight ? '#7C7C86' : isOled ? '#6C7485' : '#6E6E78';
+  const fallbackBorder = isLight ? 'rgba(15, 20, 25, 0.07)' : 'rgba(255, 255, 255, 0.065)';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return {
+      isLight,
+      backdrop: fallbackBackdrop,
+      headerInk: fallbackInk,
+      snapLabel: fallbackSecondary,
+      tilePrimaryBg: isLight ? fallbackSubtle : fallbackInput,
+      tileSecondaryBg: fallbackSubtle,
+      tileBorder: fallbackBorder,
+      tileValue: fallbackInk,
+      tileLabel: fallbackSecondary,
+      footerUrl: fallbackMuted,
+      cardShadow: isLight ? 'rgba(12,12,14,0.14)' : 'rgba(0,0,0,0.52)',
+      cardBorder: isLight ? 'rgba(12,12,14,0.12)' : 'transparent',
+    };
+  }
+
+  const cs = window.getComputedStyle(document.documentElement);
+  const pick = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+  const backdrop = pick('--bg-canvas', fallbackBackdrop);
+  const subtle = pick('--bg-subtle', fallbackSubtle);
+  const input = pick('--bg-input', fallbackInput);
+  const ink = pick('--ink-primary', fallbackInk);
+  const secondary = pick('--ink-secondary', fallbackSecondary);
+  const muted = pick('--ink-muted', fallbackMuted);
+  const border = pick('--border-hairline', fallbackBorder);
+
+  return {
+    isLight,
+    backdrop,
+    headerInk: ink,
+    snapLabel: secondary,
+    tilePrimaryBg: isLight ? subtle : input,
+    tileSecondaryBg: subtle,
+    tileBorder: border,
+    tileValue: ink,
+    tileLabel: secondary,
+    footerUrl: muted,
+    cardShadow: isLight ? 'rgba(12,12,14,0.14)' : 'rgba(0,0,0,0.52)',
+    cardBorder: isLight ? 'rgba(12,12,14,0.12)' : 'transparent',
+  };
+}
+
 interface PassDrawParams {
   profile: UserProfile;
   finish: FinishTokens;
+  stageTheme: PassStageTheme;
   shareUrl: string;
   passId: string;
   campusLabel: string;
@@ -373,6 +447,7 @@ function drawKruzPassFrame(
   const {
     profile,
     finish,
+    stageTheme,
     shareUrl,
     passId,
     campusLabel,
@@ -401,16 +476,16 @@ function drawKruzPassFrame(
   const hasSeal = Boolean(profile.verified || isOrg || isGov);
   const sealVariant: 'org' | 'gov' | 'premium' = isOrg ? 'org' : isGov ? 'gov' : 'premium';
 
-  // 1. Pure solid matte obsidian backdrop
+  // 1. Theme-adaptive stage backdrop
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.fillStyle = '#0B0B0E';
+  ctx.fillStyle = stageTheme.backdrop;
   ctx.fillRect(0, 0, W, H);
 
   // 2. Top header wordmark
   ctx.save();
   drawKruzMarkCanvas(ctx, W / 2 - 84, 38, 28, '#FF4F04', '#FFFFFF');
-  ctx.fillStyle = '#F5F5F7';
+  ctx.fillStyle = stageTheme.headerInk;
   ctx.font = '800 28px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.textBaseline = 'middle';
   ctx.fillText('Kruz Pass', W / 2 - 46, 53);
@@ -427,9 +502,9 @@ function drawKruzPassFrame(
   const cardR = 52;
 
   ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.52)';
-  ctx.shadowBlur = 42;
-  ctx.shadowOffsetY = 18;
+  ctx.shadowColor = stageTheme.cardShadow;
+  ctx.shadowBlur = stageTheme.isLight ? 30 : 42;
+  ctx.shadowOffsetY = stageTheme.isLight ? 12 : 18;
   roundRect(ctx, cardX, cardY, cardW, cardH, cardR);
   ctx.fillStyle = finish.lowerBg;
   ctx.fill();
@@ -613,10 +688,29 @@ function drawKruzPassFrame(
 
   ctx.restore(); // End unified shell clip
 
+  if (stageTheme.isLight) {
+    ctx.save();
+    roundRect(ctx, cardX, cardY, cardW, cardH, cardR);
+    ctx.strokeStyle = stageTheme.cardBorder;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Semicircular ticket-pass punch notches (r=12)
-  ctx.fillStyle = '#0B0B0E';
+  ctx.fillStyle = stageTheme.backdrop;
   ctx.beginPath(); ctx.arc(cardX, lowerY, 12, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(cardX + cardW, lowerY, 12, 0, Math.PI * 2); ctx.fill();
+  if (stageTheme.isLight) {
+    ctx.save();
+    roundRect(ctx, cardX, cardY, cardW, cardH, cardR);
+    ctx.clip();
+    ctx.strokeStyle = stageTheme.cardBorder;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cardX, lowerY, 12, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cardX + cardW, lowerY, 12, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
 
   // Elevated Portrait strictly matching user's org-only profile frame
   const avSize = 176;
@@ -684,7 +778,7 @@ function drawKruzPassFrame(
 
   // Profile Snapshot strip
   const snapY = 858;
-  ctx.fillStyle = 'rgba(245,245,247,0.56)';
+  ctx.fillStyle = stageTheme.snapLabel;
   ctx.font = '600 20px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.textBaseline = 'top';
   ctx.fillText('Profile Snapshot', cardX + 4, snapY);
@@ -701,22 +795,22 @@ function drawKruzPassFrame(
   stats.forEach(([num, lbl], idx) => {
     const tx = cardX + idx * (tileW + tileGap);
     roundRect(ctx, tx, tileY, tileW, tileH, 24);
-    ctx.fillStyle = idx === 0 ? '#18181E' : '#131318';
+    ctx.fillStyle = idx === 0 ? stageTheme.tilePrimaryBg : stageTheme.tileSecondaryBg;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.strokeStyle = stageTheme.tileBorder;
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    ctx.fillStyle = '#F5F5F7';
+    ctx.fillStyle = stageTheme.tileValue;
     ctx.font = '800 34px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.fillText(num, tx + 22, tileY + 20);
-    ctx.fillStyle = 'rgba(245,245,247,0.50)';
+    ctx.fillStyle = stageTheme.tileLabel;
     ctx.font = '600 18px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.fillText(lbl, tx + 22, tileY + 64);
   });
 
   // Footer URL
-  ctx.fillStyle = 'rgba(245,245,247,0.38)';
+  ctx.fillStyle = stageTheme.footerUrl;
   ctx.font = '600 18px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(shareUrl.replace(/^https?:\/\//, ''), W / 2, H - 40);
@@ -838,6 +932,23 @@ export function ProfileShareCardModal({
     'share-png' | 'share-video' | 'share-pdf' | 'save-png' | 'save-video' | 'save-pdf' | null
   >(null);
   const [exportMenu, setExportMenu] = useState<'share' | 'download' | null>(null);
+  const [themeMode, setThemeMode] = useState<string>(() =>
+    typeof document !== 'undefined' ? document.documentElement.getAttribute('data-theme') || 'dark' : 'dark',
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const syncTheme = () => {
+      setThemeMode(document.documentElement.getAttribute('data-theme') || 'dark');
+    };
+    syncTheme();
+    const obs = new MutationObserver(syncTheme);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => obs.disconnect();
+  }, []);
+
+  const isLight = themeMode === 'light';
+  const stageTheme = useMemo(() => readPassStageTheme(), [themeMode]);
 
   const stageWrapRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -964,6 +1075,7 @@ export function ProfileShareCardModal({
           {
             profile,
             finish,
+            stageTheme,
             shareUrl,
             passId,
             campusLabel,
@@ -997,6 +1109,7 @@ export function ProfileShareCardModal({
     playing,
     profile,
     finish,
+    stageTheme,
     shareUrl,
     passId,
     campusLabel,
@@ -1046,6 +1159,7 @@ export function ProfileShareCardModal({
     return {
       profile,
       finish,
+      stageTheme,
       shareUrl,
       passId,
       campusLabel,
@@ -1219,7 +1333,7 @@ export function ProfileShareCardModal({
         position: 'fixed',
         inset: 0,
         zIndex: 1400,
-        background: '#0B0B0E',
+        background: 'var(--bg-canvas)',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
@@ -1248,9 +1362,9 @@ export function ProfileShareCardModal({
               width: 36,
               height: 36,
               borderRadius: '50%',
-              background: '#1B1B20',
-              border: '1px solid rgba(255,255,255,0.08)',
-              color: '#F5F5F7',
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-hairline)',
+              color: 'var(--ink-primary)',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -1267,8 +1381,8 @@ export function ProfileShareCardModal({
               display: 'inline-flex',
               padding: 3,
               borderRadius: 999,
-              background: '#16161C',
-              border: '1px solid rgba(255,255,255,0.09)',
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-hairline)',
             }}
           >
             {(['card', 'video'] as const).map((m) => (
@@ -1285,7 +1399,7 @@ export function ProfileShareCardModal({
                   fontSize: 12,
                   fontWeight: 700,
                   background: viewMode === m ? '#FF4F04' : 'transparent',
-                  color: viewMode === m ? '#FFFFFF' : 'rgba(245,245,247,0.62)',
+                  color: viewMode === m ? '#FFFFFF' : 'var(--ink-secondary)',
                   cursor: 'pointer',
                 }}
               >
@@ -1303,9 +1417,9 @@ export function ProfileShareCardModal({
               width: 36,
               height: 36,
               borderRadius: '50%',
-              background: '#1B1B20',
-              border: '1px solid rgba(255,255,255,0.08)',
-              color: '#F5F5F7',
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-hairline)',
+              color: 'var(--ink-primary)',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -1325,8 +1439,8 @@ export function ProfileShareCardModal({
               aspectRatio: `${STAGE_W}/${STAGE_H}`,
               borderRadius: 22,
               overflow: 'hidden',
-              border: '1px solid rgba(255,255,255,0.10)',
-              background: '#0B0B0E',
+              border: '1px solid var(--border-hairline)',
+              background: 'var(--bg-canvas)',
               position: 'relative',
             }}
           >
@@ -1339,7 +1453,7 @@ export function ProfileShareCardModal({
                 width: STAGE_W,
                 height: STAGE_H,
                 transformOrigin: 'top left',
-                background: '#0B0B0E',
+                background: 'var(--bg-canvas)',
               }}
             >
               {/* Header */}
@@ -1349,7 +1463,7 @@ export function ProfileShareCardModal({
                   <rect x="39.4" y="36.8" width="5.6" height="12.8" rx="2.8" fill="#FFFFFF" transform="rotate(23 42.2 43.2)" />
                   <rect x="55" y="36.8" width="5.6" height="12.8" rx="2.8" fill="#FFFFFF" transform="rotate(-23 57.8 43.2)" />
                 </svg>
-                <span style={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.025em', color: '#F5F5F7', lineHeight: 1 }}>
+                <span style={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.025em', color: 'var(--ink-primary)', lineHeight: 1 }}>
                   Kruz Pass
                 </span>
               </div>
@@ -1365,7 +1479,8 @@ export function ProfileShareCardModal({
                   borderRadius: 52,
                   overflow: 'hidden',
                   background: finish.lowerBg,
-                  boxShadow: '0 18px 42px rgba(0,0,0,0.52)',
+                  border: isLight ? '1.5px solid rgba(12,12,14,0.12)' : 'none',
+                  boxShadow: isLight ? '0 14px 32px rgba(12,12,14,0.12)' : '0 18px 42px rgba(0,0,0,0.52)',
                 }}
               >
                 {/* Upper warm alabaster plate with dot grid */}
@@ -1609,8 +1724,8 @@ export function ProfileShareCardModal({
                 </div>
 
                 {/* Semicircular punch notches */}
-                <div aria-hidden="true" style={{ position: 'absolute', left: -12, top: 238, width: 24, height: 24, borderRadius: '50%', background: '#0B0B0E', zIndex: 5 }} />
-                <div aria-hidden="true" style={{ position: 'absolute', right: -12, top: 238, width: 24, height: 24, borderRadius: '50%', background: '#0B0B0E', zIndex: 5 }} />
+                <div aria-hidden="true" style={{ position: 'absolute', left: -12, top: 238, width: 24, height: 24, borderRadius: '50%', background: 'var(--bg-canvas)', border: isLight ? '1.5px solid rgba(12,12,14,0.12)' : 'none', zIndex: 5 }} />
+                <div aria-hidden="true" style={{ position: 'absolute', right: -12, top: 238, width: 24, height: 24, borderRadius: '50%', background: 'var(--bg-canvas)', border: isLight ? '1.5px solid rgba(12,12,14,0.12)' : 'none', zIndex: 5 }} />
               </div>
 
               {/* Elevated Portrait */}
@@ -1642,7 +1757,7 @@ export function ProfileShareCardModal({
               {/* Profile Snapshot Strip */}
               <div style={{ position: 'absolute', left: 52, top: 858, width: 676 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px' }}>
-                  <span style={{ fontSize: 20, fontWeight: 600, color: 'rgba(245,245,247,0.56)', lineHeight: 1 }}>Profile Snapshot</span>
+                  <span style={{ fontSize: 20, fontWeight: 600, color: 'var(--ink-secondary)', lineHeight: 1 }}>Profile Snapshot</span>
                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }} role="radiogroup" aria-label="Card finish">
                     {(Object.keys(FINISHES) as KruzPassFinish[]).map((key) => {
                       const f = FINISHES[key];
@@ -1660,8 +1775,8 @@ export function ProfileShareCardModal({
                             height: 28,
                             borderRadius: '50%',
                             background: f.swatch,
-                            border: selected ? '3.5px solid #FFFFFF' : '2px solid rgba(255,255,255,0.28)',
-                            boxShadow: selected ? '0 0 0 3px rgba(255,79,4,0.50)' : 'none',
+                            border: selected ? '3.5px solid var(--ink-primary)' : '2px solid var(--border-strong)',
+                            boxShadow: selected ? '0 0 0 3px rgba(255,79,4,0.45)' : 'none',
                             padding: 0,
                             cursor: 'pointer',
                           }}
@@ -1682,25 +1797,25 @@ export function ProfileShareCardModal({
                         height: 104,
                         borderRadius: 24,
                         padding: '20px 22px',
-                        background: idx === 0 ? '#18181E' : '#131318',
-                        border: '1.5px solid rgba(255,255,255,0.08)',
+                        background: idx === 0 && !isLight ? 'var(--bg-input)' : 'var(--bg-subtle)',
+                        border: '1.5px solid var(--border-hairline)',
                       }}
                     >
-                      <div style={{ fontSize: 34, fontWeight: 800, color: '#F5F5F7', lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{num}</div>
-                      <div style={{ fontSize: 18, fontWeight: 600, color: 'rgba(245,245,247,0.50)', marginTop: 10, lineHeight: 1 }}>{lbl}</div>
+                      <div style={{ fontSize: 34, fontWeight: 800, color: 'var(--ink-primary)', lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{num}</div>
+                      <div style={{ fontSize: 18, fontWeight: 600, color: 'var(--ink-secondary)', marginTop: 10, lineHeight: 1 }}>{lbl}</div>
                     </div>
                   ))}
                 </div>
               </div>
 
-              <div style={{ position: 'absolute', left: 0, right: 0, top: 1022, textAlign: 'center', fontSize: 18, fontWeight: 600, color: 'rgba(245,245,247,0.38)', lineHeight: 1 }}>
+              <div style={{ position: 'absolute', left: 0, right: 0, top: 1022, textAlign: 'center', fontSize: 18, fontWeight: 600, color: 'var(--ink-muted)', lineHeight: 1 }}>
                 {shareUrl.replace(/^https?:\/\//, '')}
               </div>
             </div>
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ width: '100%', borderRadius: 22, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.10)', background: '#0B0B0E' }}>
+            <div style={{ width: '100%', borderRadius: 22, overflow: 'hidden', border: '1px solid var(--border-hairline)', background: 'var(--bg-canvas)' }}>
               <canvas ref={videoCanvasRef} width={STAGE_W} height={STAGE_H} style={{ width: '100%', height: 'auto', display: 'block' }} />
             </div>
             <div
@@ -1710,8 +1825,8 @@ export function ProfileShareCardModal({
                 gap: 10,
                 padding: '8px 12px',
                 borderRadius: 999,
-                background: '#16161C',
-                border: '1px solid rgba(255,255,255,0.09)',
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-hairline)',
               }}
             >
               <button
@@ -1734,10 +1849,10 @@ export function ProfileShareCardModal({
               >
                 {playing ? <Pause size={13} weight="fill" /> : <Play size={13} weight="fill" />}
               </button>
-              <div style={{ flex: 1, height: 5, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
+              <div style={{ flex: 1, height: 5, borderRadius: 99, background: 'var(--border-strong)', overflow: 'hidden' }}>
                 <div style={{ width: `${(videoProgress * 100).toFixed(1)}%`, height: '100%', background: '#FF4F04' }} />
               </div>
-              <span style={{ fontSize: 12, fontWeight: 700, color: 'rgba(245,245,247,0.68)', minWidth: 32, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-secondary)', minWidth: 32, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                 0:0{Math.min(4, Math.floor(videoProgress * 5))}
               </span>
             </div>
@@ -1753,7 +1868,7 @@ export function ProfileShareCardModal({
             position: 'fixed',
             inset: 0,
             zIndex: 1450,
-            background: 'rgba(0,0,0,0.62)',
+            background: isLight ? 'rgba(0,0,0,0.42)' : 'rgba(0,0,0,0.62)',
             display: 'flex',
             alignItems: 'flex-end',
             justifyContent: 'center',
@@ -1767,8 +1882,8 @@ export function ProfileShareCardModal({
             style={{
               width: '100%',
               maxWidth: 400,
-              background: '#141418',
-              border: '1px solid rgba(255,255,255,0.10)',
+              background: 'var(--sheet-bg)',
+              border: '1px solid var(--border-hairline)',
               borderRadius: 22,
               padding: 14,
               display: 'flex',
@@ -1777,7 +1892,7 @@ export function ProfileShareCardModal({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 6px 8px' }}>
-              <span style={{ fontSize: 15, fontWeight: 800, color: '#F5F5F7', letterSpacing: '-0.02em' }}>
+              <span style={{ fontSize: 15, fontWeight: 800, color: 'var(--ink-primary)', letterSpacing: '-0.02em' }}>
                 {exportMenu === 'download' ? 'Download Kruz Pass' : 'Share Kruz Pass'}
               </span>
               <button
@@ -1788,9 +1903,9 @@ export function ProfileShareCardModal({
                   width: 30,
                   height: 30,
                   borderRadius: '50%',
-                  background: 'rgba(255,255,255,0.08)',
+                  background: 'var(--bg-input)',
                   border: 'none',
-                  color: '#F5F5F7',
+                  color: 'var(--ink-primary)',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -1803,56 +1918,56 @@ export function ProfileShareCardModal({
 
             {exportMenu === 'download' ? (
               <>
-                <button type="button" role="menuitem" onClick={() => void handleDownload('png')} style={sheetBtnStyle}>
-                  <span style={sheetIconWrap(true)}><ImageIcon size={19} weight="bold" /></span>
+                <button type="button" role="menuitem" onClick={() => void handleDownload('png')} style={sheetBtnStyle(isLight)}>
+                  <span style={sheetIconWrap(true, isLight)}><ImageIcon size={19} weight="bold" /></span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 14.5, fontWeight: 700 }}>Image (PNG)</div>
-                    <div style={{ fontSize: 12, color: 'rgba(245,245,247,0.52)', marginTop: 1 }}>Save pass as image</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 1 }}>Save pass as image</div>
                   </div>
                 </button>
-                <button type="button" role="menuitem" onClick={() => void handleDownload('video')} style={sheetBtnStyle}>
-                  <span style={sheetIconWrap(false)}><VideoCamera size={19} weight="bold" /></span>
+                <button type="button" role="menuitem" onClick={() => void handleDownload('video')} style={sheetBtnStyle(isLight)}>
+                  <span style={sheetIconWrap(false, isLight)}><VideoCamera size={19} weight="bold" /></span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 14.5, fontWeight: 700 }}>Video</div>
-                    <div style={{ fontSize: 12, color: 'rgba(245,245,247,0.52)', marginTop: 1 }}>Animated motion pass</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 1 }}>Animated motion pass</div>
                   </div>
                 </button>
-                <button type="button" role="menuitem" onClick={() => void handleDownload('pdf')} style={sheetBtnStyle}>
-                  <span style={sheetIconWrap(false)}><FilePdf size={19} weight="bold" /></span>
+                <button type="button" role="menuitem" onClick={() => void handleDownload('pdf')} style={sheetBtnStyle(isLight)}>
+                  <span style={sheetIconWrap(false, isLight)}><FilePdf size={19} weight="bold" /></span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 14.5, fontWeight: 700 }}>PDF Document</div>
-                    <div style={{ fontSize: 12, color: 'rgba(245,245,247,0.52)', marginTop: 1 }}>Print &amp; share-ready PDF</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 1 }}>Print &amp; share-ready PDF</div>
                   </div>
                 </button>
               </>
             ) : (
               <>
-                <button type="button" role="menuitem" onClick={() => void handleShareFormat('png')} style={sheetBtnStyle}>
-                  <span style={sheetIconWrap(true)}><ImageIcon size={19} weight="bold" /></span>
+                <button type="button" role="menuitem" onClick={() => void handleShareFormat('png')} style={sheetBtnStyle(isLight)}>
+                  <span style={sheetIconWrap(true, isLight)}><ImageIcon size={19} weight="bold" /></span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 14.5, fontWeight: 700 }}>Share as Image (PNG)</div>
-                    <div style={{ fontSize: 12, color: 'rgba(245,245,247,0.52)', marginTop: 1 }}>Best for socials &amp; chats</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 1 }}>Best for socials &amp; chats</div>
                   </div>
                 </button>
-                <button type="button" role="menuitem" onClick={() => void handleShareFormat('video')} style={sheetBtnStyle}>
-                  <span style={sheetIconWrap(false)}><VideoCamera size={19} weight="bold" /></span>
+                <button type="button" role="menuitem" onClick={() => void handleShareFormat('video')} style={sheetBtnStyle(isLight)}>
+                  <span style={sheetIconWrap(false, isLight)}><VideoCamera size={19} weight="bold" /></span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 14.5, fontWeight: 700 }}>Share as Video</div>
-                    <div style={{ fontSize: 12, color: 'rgba(245,245,247,0.52)', marginTop: 1 }}>Smooth looping card video</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 1 }}>Smooth looping card video</div>
                   </div>
                 </button>
-                <button type="button" role="menuitem" onClick={() => void handleShareFormat('pdf')} style={sheetBtnStyle}>
-                  <span style={sheetIconWrap(false)}><FilePdf size={19} weight="bold" /></span>
+                <button type="button" role="menuitem" onClick={() => void handleShareFormat('pdf')} style={sheetBtnStyle(isLight)}>
+                  <span style={sheetIconWrap(false, isLight)}><FilePdf size={19} weight="bold" /></span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 14.5, fontWeight: 700 }}>Share as PDF</div>
-                    <div style={{ fontSize: 12, color: 'rgba(245,245,247,0.52)', marginTop: 1 }}>Send as printable document</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 1 }}>Send as printable document</div>
                   </div>
                 </button>
-                <button type="button" role="menuitem" onClick={() => void handleShareLink()} style={sheetBtnStyle}>
-                  <span style={sheetIconWrap(false)}><LinkSimple size={19} weight="bold" /></span>
+                <button type="button" role="menuitem" onClick={() => void handleShareLink()} style={sheetBtnStyle(isLight)}>
+                  <span style={sheetIconWrap(false, isLight)}><LinkSimple size={19} weight="bold" /></span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 14.5, fontWeight: 700 }}>Share Profile Link</div>
-                    <div style={{ fontSize: 12, color: 'rgba(245,245,247,0.52)', marginTop: 1 }}>{shareUrl.replace(/^https?:\/\//, '')}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 1 }}>{shareUrl.replace(/^https?:\/\//, '')}</div>
                   </div>
                 </button>
               </>
@@ -1864,27 +1979,28 @@ export function ProfileShareCardModal({
   );
 }
 
-const sheetBtnStyle = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 12,
-  width: '100%',
-  padding: '12px 12px',
-  borderRadius: 14,
-  border: '1px solid rgba(255,255,255,0.06)',
-  background: '#1B1B21',
-  color: '#F5F5F7',
-  textAlign: 'left',
-  cursor: 'pointer',
-} as const;
+const sheetBtnStyle = (isLight: boolean) =>
+  ({
+    display: 'flex',
+    alignItems: 'center',
+    gap: 12,
+    width: '100%',
+    padding: '12px 12px',
+    borderRadius: 14,
+    border: '1px solid var(--border-hairline)',
+    background: isLight ? 'var(--bg-canvas)' : 'var(--bg-input)',
+    color: 'var(--ink-primary)',
+    textAlign: 'left',
+    cursor: 'pointer',
+  }) as const;
 
-const sheetIconWrap = (accent: boolean) =>
+const sheetIconWrap = (accent: boolean, isLight: boolean) =>
   ({
     width: 38,
     height: 38,
     borderRadius: 11,
-    background: accent ? 'rgba(255,79,4,0.14)' : 'rgba(255,255,255,0.08)',
-    color: accent ? '#FF4F04' : '#F5F5F7',
+    background: accent ? 'rgba(255,79,4,0.14)' : isLight ? 'var(--bg-input)' : 'rgba(255,255,255,0.08)',
+    color: accent ? '#FF4F04' : 'var(--ink-primary)',
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
