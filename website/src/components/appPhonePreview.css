@@ -1,0 +1,831 @@
+/* Scoped 1:1 replica of Kruz web app (web/src/styles/app.css) design system v5.
+   Strictly scoped under .kz-phone-app so website Tailwind styles are untouched. */
+
+.kz-phone-app {
+  --bg-canvas: #0C0C0E;
+  --bg-subtle: #151518;
+  --bg-card: #151518;
+  --bg-input: #1E1E23;
+  --bg-hover: #1A1A1F;
+  --ink-primary: #F4F4F6;
+  --ink-secondary: #9A9AA3;
+  --ink-muted: #6E6E78;
+  --border-hairline: rgba(255, 255, 255, 0.065);
+  --border-strong: rgba(255, 255, 255, 0.13);
+  --brand: #FF5A36;
+  --emerald: #22C55E;
+  --emerald-bg: rgba(34, 197, 94, 0.12);
+  --upvote: #FF5A36;
+  --downvote: #818CF8;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
+
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  overflow: hidden;
+  position: relative;
+}
+
+.kz-phone-app,
+.kz-phone-app * {
+  box-sizing: border-box;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.kz-phone-app::-webkit-scrollbar,
+.kz-phone-app *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* ── Top Bar (matches web/src/components/TopBar.tsx) ── */
+.kz-top-bar {
+  height: 46px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  background: var(--bg-canvas);
+}
+
+.kz-top-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.kz-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  font-size: 18.5px;
+  letter-spacing: -0.04em;
+  color: var(--ink-primary);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.kz-wordmark-dot {
+  color: #FF4F04;
+}
+
+.kz-top-title {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--ink-primary);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.kz-top-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.kz-top-circle-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.kz-badge-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brand);
+}
+
+.kz-top-pill-accent {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(255, 90, 54, 0.14);
+  color: var(--brand);
+  font-size: 9.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  border: none;
+  cursor: pointer;
+}
+
+.kz-top-pill-muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  color: var(--ink-primary);
+  font-size: 9.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  border: none;
+  cursor: pointer;
+}
+
+/* ── Filter Pill Strip ── */
+.kz-pill-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 12px 9px;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.kz-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 27px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid var(--border-hairline);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.kz-filter-pill.active {
+  background: var(--ink-primary);
+  color: var(--bg-canvas);
+  border-color: var(--ink-primary);
+}
+
+/* ── Scrollable Feed Container ── */
+.kz-scroll-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+  z-index: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+/* ── Stories Rail ── */
+.kz-stories-rail {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 2px 2px 6px;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.kz-story-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.kz-story-ring {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  padding: 2px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kz-story-ring.has-story {
+  background: linear-gradient(135deg, #FF4F04, #FF8A4C);
+}
+
+.kz-story-ring.is-self {
+  background: var(--bg-input);
+}
+
+.kz-story-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 11px;
+  object-fit: cover;
+  border: 2px solid var(--bg-canvas);
+  display: block;
+}
+
+.kz-story-plus {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #FF4F04;
+  color: #FFF;
+  border: 2px solid var(--bg-canvas);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kz-story-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  max-width: 50px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Pulse Post Card (matches .k-card in web/src/styles/app.css) ── */
+.kz-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: 18px;
+  padding: 11px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kz-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kz-author-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kz-author-sub {
+  font-size: 10px;
+  color: var(--ink-muted);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kz-card-body {
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--ink-primary);
+  font-weight: 400;
+  word-wrap: break-word;
+}
+
+.kz-media-frame {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border-hairline);
+  margin-top: 2px;
+  background: #0A0A0D;
+}
+
+.kz-media-frame img {
+  width: 100%;
+  height: 132px;
+  object-fit: cover;
+  display: block;
+}
+
+/* ── Poll inside Pulse Post (matches .x-poll) ── */
+.kz-poll {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.kz-poll-row {
+  position: relative;
+  width: 100%;
+  height: 31px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 11px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  overflow: hidden;
+  cursor: pointer;
+  text-align: left;
+}
+
+.kz-poll-row.voted {
+  border-color: var(--border-hairline);
+  background: var(--bg-input);
+}
+
+.kz-poll-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: rgba(255, 255, 255, 0.08);
+  z-index: 0;
+  transition: width 0.25s ease;
+}
+
+.kz-poll-row.winner .kz-poll-bar {
+  background: rgba(255, 90, 54, 0.28);
+}
+
+.kz-poll-row > span {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+/* ── Embedded Space Card ── */
+.kz-space-card {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 13px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.kz-space-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 90, 54, 0.14);
+  color: var(--brand);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+/* ── Quote Card ── */
+.kz-quote-card {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* ── Pulse Card Footer (tuned so nothing wraps or overlaps at 280px card width) ── */
+.kz-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 2px;
+  min-width: 0;
+  width: 100%;
+}
+
+.kz-footer-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.kz-footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.kz-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.kz-action.liked {
+  color: var(--brand);
+}
+
+.kz-action.reposted {
+  color: var(--emerald);
+}
+
+.kz-action.bookmarked {
+  color: var(--ink-primary);
+}
+
+.kz-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-primary);
+  font-size: 8.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* ── Squad Post Card (matches .r-post in web/src/styles/app.css) ── */
+.kz-r-post {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: 18px;
+  padding: 11px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kz-r-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kz-r-comm-avatar {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8.5px;
+  font-weight: 800;
+  color: #FFF;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.kz-r-join {
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  color: var(--ink-primary);
+  font-size: 10px;
+  font-weight: 700;
+  border: none;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.kz-r-join.joined {
+  color: var(--ink-muted);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+}
+
+.kz-r-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.28;
+  letter-spacing: -0.02em;
+  margin-top: 2px;
+}
+
+.kz-r-body {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  line-height: 1.4;
+}
+
+.kz-r-flair {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+/* Squad Action Row (compactly scaled so all 6 pills + share fit inside 250px with zero clipping) */
+.kz-r-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 7px;
+  width: 100%;
+  min-width: 0;
+}
+
+.kz-r-actions-scroll {
+  display: flex;
+  align-items: center;
+  gap: 3.5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.kz-r-vote-pill {
+  width: 60px;
+  min-width: 60px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.kz-r-vote-pill.up {
+  background: var(--upvote);
+  color: #FFFFFF;
+}
+
+.kz-r-vote-pill.down {
+  background: var(--downvote);
+  color: #FFFFFF;
+}
+
+.kz-r-vote-btn {
+  width: 19px;
+  height: 24px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.kz-r-vote-count {
+  flex: 1;
+  text-align: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.kz-r-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  height: 24px;
+  padding: 0 5.5px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  border: none;
+  color: var(--ink-primary);
+  font-size: 9px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.kz-r-share-btn {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
+/* ── VibeMatch View ── */
+.kz-vibe-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px 13px 14px;
+  background:
+    radial-gradient(circle at 38% 36%, rgba(180, 52, 22, 0.56) 0%, rgba(72, 18, 12, 0.34) 48%, #0C0C0E 100%);
+  overflow: hidden;
+}
+
+/* ── Reels View ── */
+.kz-reels-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: #000000;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.kz-reel-rail {
+  position: absolute;
+  right: 8px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  z-index: 3;
+}
+
+.kz-reel-action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: none;
+  border: none;
+  color: #FFF;
+  font-size: 9.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+/* ── Chat Inbox Row ── */
+.kz-chat-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 14px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink-primary);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.kz-chat-row:hover {
+  background: var(--bg-hover);
+}
+
+/* ── Bottom Tab Bar (exact 5-column grid from web/src/styles/app.css) ── */
+.kz-bottom-bar {
+  position: relative;
+  z-index: 5;
+  height: 54px;
+  padding: 0 10px 2px;
+  background: var(--bg-canvas);
+  border-top: none;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.kz-bottom-bar.dark-surface {
+  background: #000000;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.kz-tab-btn {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: none;
+  border: none;
+  color: var(--ink-muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.kz-bottom-bar.dark-surface .kz-tab-btn {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.kz-tab-btn.active {
+  color: var(--ink-primary);
+}
+
+.kz-bottom-bar.dark-surface .kz-tab-btn.active {
+  color: #FFFFFF;
+}
+
+.kz-tab-pill-wrap {
+  position: relative;
+  width: 24px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kz-tab-label {
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.01em;
+}
+
+.kz-tab-btn.active .kz-tab-label {
+  font-weight: 700;
+}
+
+.kz-tab-badge {
+  position: absolute;
+  top: -3px;
+  right: -7px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #FFF;
+  font-size: 8.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
