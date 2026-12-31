@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { CaretRight, CheckCircle, Coins, Crown, EyeSlash, Flag, Globe, PencilSimple, PushPin, Repeat, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
+import { recordPostAnalyticsEvent } from '../services/kruzApi';
 import { EmbeddedSpaceCard } from './CreateSpaceModal';
 import type { AudioSpace, PostMediaItem, PostReply, PulsePost, RepostedCommentItem, UserProfile } from '../types';
 import { fmtCompactCount } from '../utils/formatCount';
@@ -335,6 +336,8 @@ export const PulsePostCard = memo(function PulsePostCard({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
+                const selfClick = Boolean(currentUserHandle && post.author.handle.toLowerCase() === currentUserHandle.toLowerCase());
+                if (!selfClick && post.id) void recordPostAnalyticsEvent(post.id, 'profile_visit');
                 onOpenProfile?.(post.author);
               }}
               aria-label={`View ${post.author.name}'s profile`}
@@ -351,6 +354,8 @@ export const PulsePostCard = memo(function PulsePostCard({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
+                const selfClick = Boolean(currentUserHandle && post.author.handle.toLowerCase() === currentUserHandle.toLowerCase());
+                if (!selfClick && post.id) void recordPostAnalyticsEvent(post.id, 'profile_visit');
                 onOpenProfile?.(post.author);
               }}
               style={{ textAlign: 'left', minWidth: 0, flex: 1 }}
@@ -665,6 +670,8 @@ export const PulsePostCard = memo(function PulsePostCard({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      const partIsSelf = Boolean(currentUserHandle && part.author.handle.toLowerCase() === currentUserHandle.toLowerCase());
+                      if (!partIsSelf && part.id) void recordPostAnalyticsEvent(part.id, 'profile_visit');
                       onOpenProfile?.(part.author);
                     }}
                     aria-label={`View ${part.author.name}'s profile`}
@@ -685,6 +692,8 @@ export const PulsePostCard = memo(function PulsePostCard({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
+                        const partIsSelf = Boolean(currentUserHandle && part.author.handle.toLowerCase() === currentUserHandle.toLowerCase());
+                        if (!partIsSelf && part.id) void recordPostAnalyticsEvent(part.id, 'profile_visit');
                         onOpenProfile?.(part.author);
                       }}
                       style={{ textAlign: 'left', minWidth: 0, flex: 1 }}

@@ -2535,7 +2535,7 @@ const server = http.createServer(async (req, res) => {
           p_device_name: String(body.device_name || `${parsedUa.browser || 'Kruz'} on ${parsedUa.osName || 'device'}`).trim(),
           p_os_name: String(body.os_name || parsedUa.osName || '').trim(),
           p_os_version: String(body.os_version || parsedUa.osVersion || '').trim(),
-          p_browser_or_app: String(body.browser_or_app || parsedUa.browser || '').trim(),
+          p_browser_or_app: String(body.browser_or_app || body.app_or_browser || parsedUa.browser || '').trim(),
           p_app_version: String(body.app_version || '').trim(),
           p_ip_address: ipAddress,
           p_location_label: locationLabel,

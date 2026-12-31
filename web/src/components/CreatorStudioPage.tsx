@@ -117,7 +117,9 @@ function MiniSparkline({ points, positive }: { points: number[]; positive: boole
 }
 
 function BarSeriesChart({ points, height = 122 }: { points: number[]; height?: number }) {
-  const max = Math.max(1, ...points);
+  const rawMax = Math.max(0, ...points);
+  const hasPositive = rawMax > 0;
+  const max = hasPositive ? rawMax : 1;
   const w = 320;
   const slot = w / Math.max(1, points.length);
   const barW = Math.max(6, slot * 0.58);
@@ -127,10 +129,10 @@ function BarSeriesChart({ points, height = 122 }: { points: number[]; height?: n
       <line x1="0" y1={height / 2} x2={w} y2={height / 2} stroke="var(--border-hairline)" strokeWidth="1" />
       <line x1="0" y1={height} x2={w} y2={height} stroke="var(--border-hairline)" strokeWidth="1" />
       {points.map((v, i) => {
-        const bh = Math.max(4, (v / max) * (height - 8));
+        const bh = !hasPositive || v <= 0 ? 4 : Math.max(4, (v / max) * (height - 8));
         const x = i * slot + (slot - barW) / 2;
         const y = height - bh;
-        const isPeak = v === max;
+        const isPeak = hasPositive && v === rawMax;
         return (
           <rect
             key={i}
@@ -139,8 +141,8 @@ function BarSeriesChart({ points, height = 122 }: { points: number[]; height?: n
             width={barW}
             height={bh}
             rx={barW / 3}
-            fill={isPeak ? 'var(--brand)' : 'var(--emerald)'}
-            fillOpacity={isPeak ? 1 : 0.78}
+            fill={!hasPositive || v <= 0 ? 'var(--ink-muted)' : isPeak ? 'var(--brand)' : 'var(--emerald)'}
+            fillOpacity={!hasPositive || v <= 0 ? 0.25 : isPeak ? 1 : 0.78}
           />
         );
       })}
@@ -322,8 +324,14 @@ export function CreatorStudioPage({
 }: CreatorStudioPageProps) {
   const [view, setView] = useState<StudioView>(initialView);
   const [range, setRange] = useState<'7D' | '28D' | '90D' | '1Y'>('28D');
-  const [analyticsMetric, setAnalyticsMetric] = useState<'impressions' | 'engagements' | 'visits' | 'followers'>('impressions');
+  const [analyticsMetric, setAnalyticsMetric] = useState<
+    'impressions' | 'engagements' | 'visits' | 'followers' | 'likes' | 'replies' | 'reposts' | 'bookmarks'
+  >('impressions');
   const [chartMode, setChartMode] = useState<'line' | 'bar'>('line');
+  const [scrubIndex, setScrubIndex] = useState<number | null>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+  const [analyticsReloadTick, setAnalyticsReloadTick] = useState(0);
   const [marketFilter, setMarketFilter] = useState<'all' | 'trending' | 'early' | 'campus' | 'owned'>('all');
   const [marketQuery, setMarketQuery] = useState('');
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
@@ -387,6 +395,10 @@ export function CreatorStudioPage({
     pulse_count?: number;
     squad_count?: number;
     reel_count?: number;
+    total_posts_count?: number;
+    total_pulse_count?: number;
+    total_squad_count?: number;
+    total_reel_count?: number;
   } | null>(null);
   const [remoteTopPosts, setRemoteTopPosts] = useState<Array<{
     id: string;
@@ -430,9 +442,29 @@ export function CreatorStudioPage({
   }>>([]);
 
   useEffect(() => {
+    setScrubIndex(null);
+  }, [range, analyticsMetric]);
+
+  const selfHandleClean = (currentUser?.handle || '').trim().replace(/^@+/, '').toLowerCase();
+  const myPosts = selfHandleClean ? posts.filter((p) => (p.author.handle || '').toLowerCase() === selfHandleClean) : [];
+  const mySquads = selfHandleClean ? squads.filter((s) => (s.author || '').toLowerCase() === selfHandleClean) : [];
+  const myReels = selfHandleClean ? reels.filter((r) => (r.creator.handle || '').toLowerCase() === selfHandleClean) : [];
+
+  useEffect(() => {
     let active = true;
-    void supabase.rpc('fetch_my_analytics', { p_range: range }).then(({ data }) => {
-      if (!active || !data || typeof data !== 'object') return;
+    setAnalyticsLoading(true);
+    setAnalyticsError(null);
+    void supabase.rpc('fetch_my_analytics', { p_range: range }).then(({ data, error }) => {
+      if (!active) return;
+      if (error) {
+        setAnalyticsError(error.message || 'Could not load analytics right now.');
+        setAnalyticsLoading(false);
+        return;
+      }
+      if (!data || typeof data !== 'object') {
+        setAnalyticsLoading(false);
+        return;
+      }
       const d = data as Record<string, any>;
       setRemoteTotals(d.totals && typeof d.totals === 'object' ? d.totals : d);
       if (d.deltas && typeof d.deltas === 'object') setRemoteDeltas(d.deltas);
@@ -485,17 +517,30 @@ export function CreatorStudioPage({
           })),
         );
       }
+      setAnalyticsLoading(false);
     });
     return () => {
       active = false;
     };
-  }, [range, posts.length]);
+  }, [range, myPosts.length, mySquads.length, myReels.length, analyticsReloadTick]);
 
-  const localViews = posts.reduce((s, p) => s + (p.views || 0), 0);
-  const localLikes = posts.reduce((s, p) => s + (p.likes || 0), 0);
-  const localReplies = posts.reduce((s, p) => s + (p.replies?.length || 0), 0);
-  const localReposts = posts.reduce((s, p) => s + (p.reposts || 0), 0);
-  const localBookmarks = posts.filter((p) => p.bookmarked).length;
+  const localViews =
+    myPosts.reduce((s, p) => s + (p.views || 0), 0) +
+    mySquads.reduce((s, sq) => s + (sq.views || 0), 0) +
+    myReels.reduce((s, r) => s + (r.views || 0), 0);
+  const localLikes =
+    myPosts.reduce((s, p) => s + (p.likes || 0), 0) +
+    mySquads.reduce((s, sq) => s + Math.max(0, sq.score || 0), 0) +
+    myReels.reduce((s, r) => s + (r.likes || 0), 0);
+  const localReplies =
+    myPosts.reduce((s, p) => s + (p.replies?.length || 0), 0) +
+    mySquads.reduce((s, sq) => s + (sq.replyCount || 0), 0) +
+    myReels.reduce((s, r) => s + (r.commentCount || 0), 0);
+  const localReposts =
+    myPosts.reduce((s, p) => s + (p.reposts || 0), 0) +
+    mySquads.reduce((s, sq) => s + (sq.reposts || 0), 0) +
+    myReels.reduce((s, r) => s + (r.shares || 0), 0);
+  const localBookmarks = myPosts.filter((p) => p.bookmarked).length;
 
   const views = remoteTotals?.impressions ?? remoteTotals?.views ?? localViews;
   const likes = remoteTotals?.likes ?? localLikes;
@@ -531,14 +576,30 @@ export function CreatorStudioPage({
           ? remoteSeries.map((pt) => pt.profile_visits)
           : analyticsMetric === 'followers'
             ? remoteSeries.map((pt) => pt.new_followers)
-            : remoteSeries.map((pt) => pt.impressions)
+            : analyticsMetric === 'likes'
+              ? remoteSeries.map((pt) => pt.likes)
+              : analyticsMetric === 'replies'
+                ? remoteSeries.map((pt) => pt.replies)
+                : analyticsMetric === 'reposts'
+                  ? remoteSeries.map((pt) => pt.reposts)
+                  : analyticsMetric === 'bookmarks'
+                    ? remoteSeries.map((pt) => pt.bookmarks)
+                    : remoteSeries.map((pt) => pt.impressions)
       : analyticsMetric === 'engagements'
         ? Array.from({ length: bucketCount }, (_, i) => (i === bucketCount - 1 ? engTotal : 0))
         : analyticsMetric === 'visits'
           ? Array.from({ length: bucketCount }, (_, i) => (i === bucketCount - 1 ? visits : 0))
           : analyticsMetric === 'followers'
             ? Array.from({ length: bucketCount }, (_, i) => (i === bucketCount - 1 ? newFollowers : 0))
-            : reachCurve;
+            : analyticsMetric === 'likes'
+              ? Array.from({ length: bucketCount }, (_, i) => (i === bucketCount - 1 ? likes : 0))
+              : analyticsMetric === 'replies'
+                ? Array.from({ length: bucketCount }, (_, i) => (i === bucketCount - 1 ? replies : 0))
+                : analyticsMetric === 'reposts'
+                  ? Array.from({ length: bucketCount }, (_, i) => (i === bucketCount - 1 ? reposts : 0))
+                  : analyticsMetric === 'bookmarks'
+                    ? Array.from({ length: bucketCount }, (_, i) => (i === bucketCount - 1 ? bookmarks : 0))
+                    : reachCurve;
 
   const activeHeadline =
     analyticsMetric === 'engagements'
@@ -547,11 +608,19 @@ export function CreatorStudioPage({
         ? visits.toLocaleString()
         : analyticsMetric === 'followers'
           ? newFollowers.toLocaleString()
-          : views >= 1_000_000
-            ? `${(views / 1_000_000).toFixed(2)}M`
-            : views >= 1_000
-              ? `${(views / 1000).toFixed(1)}K`
-              : views.toLocaleString();
+          : analyticsMetric === 'likes'
+            ? likes.toLocaleString()
+            : analyticsMetric === 'replies'
+              ? replies.toLocaleString()
+              : analyticsMetric === 'reposts'
+                ? reposts.toLocaleString()
+                : analyticsMetric === 'bookmarks'
+                  ? bookmarks.toLocaleString()
+                  : views >= 1_000_000
+                    ? `${(views / 1_000_000).toFixed(2)}M`
+                    : views >= 1_000
+                      ? `${(views / 1000).toFixed(1)}K`
+                      : views.toLocaleString();
 
   const activeDeltaRaw =
     analyticsMetric === 'engagements'
@@ -701,20 +770,43 @@ export function CreatorStudioPage({
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
-                <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>28-day reach</span>
+                <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>
+                  {range === '7D' ? '7-day reach' : range === '90D' ? '90-day reach' : range === '1Y' ? '12-month reach' : '28-day reach'}
+                </span>
                 <span style={{ color: 'var(--brand)', fontWeight: 700 }}>Analytics →</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <strong style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--ink-primary)' }}>{views >= 1000 ? `${(views / 1000).toFixed(1)}K` : views}</strong>
-                <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--emerald)', background: 'rgba(16,185,129,0.14)', borderRadius: 99, padding: '3px 8px' }}>
-                  +24.8%
-                </span>
+                <strong style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--ink-primary)' }}>{views >= 1000 ? `${(views / 1000).toFixed(1)}K` : views.toLocaleString()}</strong>
+                {(() => {
+                  const totalMyPosts = remoteBreakdown?.total_posts_count ?? remoteBreakdown?.posts_count ?? (myPosts.length + mySquads.length + myReels.length);
+                  const vp = remoteDeltas?.views_pct;
+                  if (vp !== null && vp !== undefined && !Number.isNaN(Number(vp))) {
+                    const isNeg = Number(vp) < 0;
+                    return (
+                      <span style={{ fontSize: 11.5, fontWeight: 700, color: isNeg ? 'var(--crimson)' : 'var(--emerald)', background: isNeg ? 'rgba(239,68,68,0.14)' : 'rgba(16,185,129,0.14)', borderRadius: 99, padding: '3px 8px' }}>
+                        {isNeg ? '' : '+'}{Number(vp).toFixed(1)}%
+                      </span>
+                    );
+                  }
+                  if (totalMyPosts > 0) {
+                    return (
+                      <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--emerald)', background: 'rgba(16,185,129,0.14)', borderRadius: 99, padding: '3px 8px' }}>
+                        {totalMyPosts} {totalMyPosts === 1 ? 'post' : 'posts'}
+                      </span>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
-              <AreaLineChart points={reachCurve} positive height={64} />
+              <AreaLineChart points={reachCurve} positive={(remoteDeltas?.views_pct ?? 0) >= 0} height={64} />
               <div style={{ height: 1, background: 'var(--border-hairline)' }} />
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
                 <span><span style={{ color: 'var(--ink-muted)' }}>Eng. rate </span><strong>{engPct.toFixed(1)}%</strong></span>
-                <span><span style={{ color: 'var(--ink-muted)' }}>Followers </span><strong style={{ color: 'var(--emerald)' }}>+684</strong></span>
+                <span>
+                  <span style={{ color: 'var(--ink-muted)' }}>Followers </span>
+                  <strong>{followers.toLocaleString()}</strong>
+                  {newFollowers > 0 && <strong style={{ color: 'var(--emerald)', marginLeft: 4 }}>+{newFollowers}</strong>}
+                </span>
               </div>
             </button>
             </div>
@@ -805,6 +897,13 @@ export function CreatorStudioPage({
               ))}
             </div>
 
+            {analyticsError && !remoteTotals && (
+              <div style={{ borderRadius: 14, background: 'var(--bg-subtle)', border: '1px solid rgba(239,68,68,0.35)', padding: '12px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>{analyticsError}</span>
+                <button type="button" onClick={() => setAnalyticsReloadTick((t) => t + 1)} style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--brand)' }}>Retry</button>
+              </div>
+            )}
+
             <div style={{ borderRadius: 20, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <div className="h-scroll" style={{ gap: 4 }}>
@@ -813,6 +912,10 @@ export function CreatorStudioPage({
                     ['engagements', 'Engagements'],
                     ['visits', 'Visits'],
                     ['followers', 'Followers'],
+                    ['likes', 'Likes'],
+                    ['replies', 'Replies'],
+                    ['reposts', 'Reposts'],
+                    ['bookmarks', 'Saves'],
                   ] as const).map(([id, lbl]) => (
                     <button
                       key={id}
@@ -852,17 +955,50 @@ export function CreatorStudioPage({
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <strong style={{ fontSize: 30, fontWeight: 800, letterSpacing: '-0.03em' }}>{activeHeadline}</strong>
-                <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--emerald)', background: 'rgba(16,185,129,0.14)', borderRadius: 99, padding: '3px 8px' }}>
-                  {activeDelta}
-                </span>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  {scrubIndex !== null && activeSeries[scrubIndex] !== undefined ? (
+                    <>
+                      <strong style={{ fontSize: 30, fontWeight: 800, letterSpacing: '-0.03em' }}>
+                        {Math.round(activeSeries[scrubIndex]).toLocaleString()}
+                      </strong>
+                      <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', borderRadius: 99, padding: '3px 8px' }}>
+                        {remoteSeries[scrubIndex]?.label || ''}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <strong style={{ fontSize: 30, fontWeight: 800, letterSpacing: '-0.03em' }}>{activeHeadline}</strong>
+                      <span
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          color: activeDeltaRaw !== null && activeDeltaRaw !== undefined ? (Number(activeDeltaRaw) < 0 ? 'var(--crimson)' : 'var(--emerald)') : 'var(--ink-muted)',
+                          background: activeDeltaRaw !== null && activeDeltaRaw !== undefined ? (Number(activeDeltaRaw) < 0 ? 'rgba(239,68,68,0.14)' : 'rgba(16,185,129,0.14)') : 'var(--bg-card)',
+                          borderRadius: 99,
+                          padding: '3px 8px',
+                        }}
+                      >
+                        {activeDelta}
+                      </span>
+                    </>
+                  )}
+                </div>
+                {analyticsLoading && (
+                  <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Updating…</span>
+                )}
               </div>
 
               {chartMode === 'bar' ? (
                 <BarSeriesChart points={activeSeries} height={124} />
               ) : (
-                <AreaLineChart points={activeSeries} positive height={124} />
+                <AreaLineChart
+                  points={activeSeries}
+                  positive={activeDeltaRaw === null || activeDeltaRaw === undefined || Number(activeDeltaRaw) >= 0}
+                  height={124}
+                  scrubIndex={scrubIndex}
+                  onScrub={setScrubIndex}
+                />
               )}
 
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--ink-muted)' }}>
@@ -898,11 +1034,11 @@ export function CreatorStudioPage({
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>Engagement breakdown</strong>
                     <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600 }}>
-                      {remoteBreakdown?.posts_count ?? posts.length} published
+                      {remoteBreakdown?.total_posts_count ?? remoteBreakdown?.posts_count ?? (myPosts.length + mySquads.length + myReels.length)} published
                     </span>
                   </div>
                   {[
-                    { label: 'Likes', value: likes, color: 'var(--brand)' },
+                    { label: 'Likes & upvotes', value: likes, color: 'var(--brand)' },
                     { label: 'Replies', value: replies, color: 'var(--emerald)' },
                     { label: 'Reposts', value: reposts, color: '#3B82F6' },
                     { label: 'Bookmarks', value: bookmarks, color: '#A855F7' },
@@ -919,9 +1055,9 @@ export function CreatorStudioPage({
                   ))}
                   {remoteBreakdown && (
                     <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: 6, borderTop: '1px solid var(--border-hairline)', fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                      <span>Pulse: {remoteBreakdown.pulse_count ?? 0}</span>
-                      <span>Squads: {remoteBreakdown.squad_count ?? 0}</span>
-                      <span>Reels: {remoteBreakdown.reel_count ?? 0}</span>
+                      <span>Pulse: {remoteBreakdown.total_pulse_count ?? remoteBreakdown.pulse_count ?? 0}</span>
+                      <span>Squads: {remoteBreakdown.total_squad_count ?? remoteBreakdown.squad_count ?? 0}</span>
+                      <span>Reels: {remoteBreakdown.total_reel_count ?? remoteBreakdown.reel_count ?? 0}</span>
                     </div>
                   )}
                 </div>
@@ -982,7 +1118,7 @@ export function CreatorStudioPage({
                         body: tp.body,
                         imageUrl: tp.media_json?.[0]?.type === 'image' ? tp.media_json[0].url : undefined,
                         mediaItems: tp.media_json?.length ? tp.media_json : undefined,
-                        score: tp.upvotes_count,
+                        score: tp.upvotes_count - tp.downvotes_count,
                         downvotes: tp.downvotes_count,
                         reposts: tp.reposts,
                         replyCount: tp.replies,

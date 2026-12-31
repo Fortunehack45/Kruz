@@ -30,12 +30,16 @@ struct CreatorStudioView: View {
 
     @State private var section = "analytics" // "analytics" | "drafts" | "market" | "academy" | "payouts"
     @State private var range = "28D"
+    @State private var analyticsMetric = "impressions"
     @State private var remoteTotals: [String: Any]? = nil
     @State private var remoteDeltas: [String: Any]? = nil
     @State private var remoteBreakdown: [String: Any]? = nil
     @State private var topPosts: [TopPostAnalyticsItem] = []
     @State private var seriesPoints: [Double] = []
+    @State private var seriesLabels: [String] = []
+    @State private var seriesRows: [[String: Any]] = []
     @State private var loading = false
+    @State private var analyticsError: String? = nil
 
     init(
         palette: KruzPalette,
@@ -103,27 +107,82 @@ struct CreatorStudioView: View {
         return fallback
     }
 
+    private var selfHandleClean: String {
+        (currentProfile?.handle ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
+    }
+    private var myPosts: [PulsePostItem] {
+        guard !selfHandleClean.isEmpty else { return [] }
+        return posts.filter { $0.handle.lowercased() == selfHandleClean }
+    }
+    private var mySquads: [SquadThreadItem] {
+        guard !selfHandleClean.isEmpty else { return [] }
+        return squads.filter { $0.author.lowercased() == selfHandleClean }
+    }
+    private var myReels: [ReelCardItem] {
+        guard !selfHandleClean.isEmpty else { return [] }
+        return reels.filter { $0.creatorHandle.lowercased() == selfHandleClean }
+    }
+
     private var viewsCount: Int {
         if let rt = remoteTotals {
             return intVal(rt, "impressions", fallback: intVal(rt, "views"))
         }
-        return posts.reduce(0) { $0 + $1.views }
+        return myPosts.reduce(0) { $0 + $1.views } + mySquads.reduce(0) { $0 + $1.views } + myReels.reduce(0) { $0 + $1.views }
     }
-    private var likesCount: Int { remoteTotals != nil ? intVal(remoteTotals, "likes") : posts.reduce(0) { $0 + $1.likes } }
-    private var repliesCount: Int { remoteTotals != nil ? intVal(remoteTotals, "replies") : posts.reduce(0) { $0 + $1.replies.count } }
-    private var repostsCount: Int { remoteTotals != nil ? intVal(remoteTotals, "reposts") : posts.reduce(0) { $0 + $1.reposts } }
-    private var bookmarksCount: Int { remoteTotals != nil ? intVal(remoteTotals, "bookmarks") : posts.reduce(0) { $0 + $1.bookmarks } }
+    private var likesCount: Int {
+        remoteTotals != nil ? intVal(remoteTotals, "likes")
+            : myPosts.reduce(0) { $0 + $1.likes } + mySquads.reduce(0) { $0 + max(0, $1.score) } + myReels.reduce(0) { $0 + $1.likes }
+    }
+    private var repliesCount: Int {
+        remoteTotals != nil ? intVal(remoteTotals, "replies")
+            : myPosts.reduce(0) { $0 + $1.replies.count } + mySquads.reduce(0) { $0 + $1.commentCount } + myReels.reduce(0) { $0 + $1.commentCount }
+    }
+    private var repostsCount: Int {
+        remoteTotals != nil ? intVal(remoteTotals, "reposts")
+            : myPosts.reduce(0) { $0 + $1.reposts } + mySquads.reduce(0) { $0 + $1.reposts } + myReels.reduce(0) { $0 + $1.shares }
+    }
+    private var bookmarksCount: Int { remoteTotals != nil ? intVal(remoteTotals, "bookmarks") : myPosts.reduce(0) { $0 + $1.bookmarks } }
     private var profileVisitsCount: Int { intVal(remoteTotals, "profile_visits") }
     private var newFollowersCount: Int { intVal(remoteTotals, "new_followers") }
     private var detailExpandsCount: Int { intVal(remoteTotals, "detail_expands") }
     private var linkClicksCount: Int { intVal(remoteTotals, "link_clicks") }
     private var engagementsTotal: Int {
-        let fallback = likesCount + repliesCount + repostsCount + bookmarksCount + detailExpandsCount + profileVisitsCount + linkClicksCount
+        let fallback = likesCount + repliesCount + repostsCount + bookmarksCount + detailExpandsCount + linkClicksCount
         return remoteTotals != nil ? intVal(remoteTotals, "engagements", fallback: fallback) : fallback
     }
     private var engagementRate: Double {
+        if let rt = remoteTotals, rt["engagement_rate"] != nil {
+            return doubleVal(rt, "engagement_rate")
+        }
         guard viewsCount > 0 else { return 0 }
         return Double(engagementsTotal) * 100.0 / Double(viewsCount)
+    }
+
+    private var activeSeriesValues: [Double] {
+        guard !seriesRows.isEmpty else { return seriesPoints }
+        switch analyticsMetric {
+        case "engagements": return seriesRows.map { doubleVal($0, "engagements") }
+        case "visits": return seriesRows.map { doubleVal($0, "profile_visits") }
+        case "followers": return seriesRows.map { doubleVal($0, "new_followers") }
+        case "likes": return seriesRows.map { doubleVal($0, "likes") }
+        case "replies": return seriesRows.map { doubleVal($0, "replies") }
+        case "reposts": return seriesRows.map { doubleVal($0, "reposts") }
+        case "bookmarks": return seriesRows.map { doubleVal($0, "bookmarks") }
+        default: return seriesRows.map { doubleVal($0, "impressions", fallback: doubleVal($0, "views")) }
+        }
+    }
+
+    private var activeSeriesLabel: String {
+        switch analyticsMetric {
+        case "engagements": return "Engagements"
+        case "visits": return "Profile visits"
+        case "followers": return "New followers"
+        case "likes": return "Likes & upvotes"
+        case "replies": return "Replies"
+        case "reposts": return "Reposts"
+        case "bookmarks": return "Saves"
+        default: return "Impressions"
+        }
     }
 
     var body: some View {
@@ -186,7 +245,7 @@ struct CreatorStudioView: View {
                     .font(.system(size: 16, weight: .heavy))
                     .foregroundColor(palette.inkPrimary)
                 Spacer()
-                ForEach(["7D", "28D", "90D"], id: \.self) { r in
+                ForEach(["7D", "28D", "90D", "1Y"], id: \.self) { r in
                     Button(r) { range = r }
                         .font(.system(size: 12, weight: range == r ? .bold : .medium))
                         .foregroundColor(range == r ? palette.btnSolidInk : palette.inkSecondary)
@@ -195,32 +254,81 @@ struct CreatorStudioView: View {
                 }
             }
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                metricCard("Impressions", "\(viewsCount)", deltaKey: "impressions")
-                metricCard("Engagement", String(format: "%.1f%%", engagementRate), deltaKey: "engagement_rate")
-                metricCard("Profile visits", "\(profileVisitsCount)", deltaKey: "profile_visits")
-                metricCard("New followers", "\(newFollowersCount)", deltaKey: "new_followers")
-                metricCard("Detail expands", "\(detailExpandsCount)", deltaKey: "detail_expands")
-                metricCard("Link clicks", "\(linkClicksCount)", deltaKey: "link_clicks")
+            if let err = analyticsError, remoteTotals == nil {
+                HStack {
+                    Text(err).font(.system(size: 12.5)).foregroundColor(palette.inkSecondary)
+                    Spacer()
+                    Button("Retry") { Task { await loadAnalytics() } }
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundColor(palette.brand)
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgSubtle))
             }
 
-            if seriesPoints.count >= 2 {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                metricCard("Impressions", "\(viewsCount)", deltaKey: "views_pct")
+                metricCard("Engagement", String(format: "%.1f%%", engagementRate), deltaKey: "engagements_pct")
+                metricCard("Profile visits", "\(profileVisitsCount)", deltaKey: "profile_visits_pct")
+                metricCard("New followers", "\(newFollowersCount)", deltaKey: "new_followers_pct")
+                metricCard("Detail expands", "\(detailExpandsCount)")
+                metricCard("Link clicks", "\(linkClicksCount)")
+            }
+
+            if activeSeriesValues.count >= 2 {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Impressions trend")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(palette.inkMuted)
+                    HStack {
+                        Text("\(activeSeriesLabel) trend")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(palette.inkMuted)
+                        Spacer()
+                        if loading { ProgressView().scaleEffect(0.7).tint(palette.brand) }
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach([
+                                ("impressions", "Impressions"),
+                                ("engagements", "Engagements"),
+                                ("visits", "Visits"),
+                                ("followers", "Followers"),
+                                ("likes", "Likes"),
+                                ("replies", "Replies"),
+                                ("reposts", "Reposts"),
+                                ("bookmarks", "Saves"),
+                            ], id: \.0) { id, lbl in
+                                Button(lbl) { analyticsMetric = id }
+                                    .font(.system(size: 11, weight: analyticsMetric == id ? .bold : .medium))
+                                    .foregroundColor(analyticsMetric == id ? palette.inkPrimary : palette.inkMuted)
+                                    .padding(.horizontal, 9).padding(.vertical, 4)
+                                    .background(Capsule().fill(analyticsMetric == id ? palette.bgCard : Color.clear))
+                            }
+                        }
+                    }
                     GeometryReader { geo in
-                        let maxV = max(1, seriesPoints.max() ?? 1)
+                        let rawMax = activeSeriesValues.max() ?? 0
+                        let hasPos = rawMax > 0
+                        let maxV = hasPos ? rawMax : 1
                         HStack(alignment: .bottom, spacing: 6) {
-                            ForEach(Array(seriesPoints.enumerated()), id: \.offset) { _, val in
+                            ForEach(Array(activeSeriesValues.enumerated()), id: \.offset) { _, val in
                                 RoundedRectangle(cornerRadius: 4)
-                                    .fill(val > 0 ? palette.brand : palette.bgCard)
+                                    .fill(!hasPos || val <= 0 ? palette.bgCard : (val == rawMax ? palette.brand : palette.emerald.opacity(0.78)))
                                     .frame(maxWidth: .infinity)
-                                    .frame(height: max(4, geo.size.height * CGFloat(val / maxV)))
+                                    .frame(height: !hasPos || val <= 0 ? 4 : max(4, geo.size.height * CGFloat(val / maxV)))
                             }
                         }
                     }
                     .frame(height: 110)
+                    if let first = seriesLabels.first, let last = seriesLabels.last {
+                        HStack {
+                            Text(first).font(.system(size: 10.5)).foregroundColor(palette.inkMuted)
+                            Spacer()
+                            if seriesLabels.count >= 3 {
+                                Text(seriesLabels[seriesLabels.count / 2]).font(.system(size: 10.5)).foregroundColor(palette.inkMuted)
+                                Spacer()
+                            }
+                            Text(last).font(.system(size: 10.5)).foregroundColor(palette.inkMuted)
+                        }
+                    }
                 }
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
@@ -231,7 +339,7 @@ struct CreatorStudioView: View {
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundColor(palette.inkPrimary)
                 let maxBar = max(1, max(likesCount, max(repliesCount, max(repostsCount, max(bookmarksCount, detailExpandsCount)))))
-                breakdownRow("Likes", likesCount, maxBar)
+                breakdownRow("Likes & upvotes", likesCount, maxBar)
                 breakdownRow("Replies", repliesCount, maxBar)
                 breakdownRow("Reposts", repostsCount, maxBar)
                 breakdownRow("Bookmarks", bookmarksCount, maxBar)
@@ -242,9 +350,9 @@ struct CreatorStudioView: View {
 
             if let bd = remoteBreakdown {
                 HStack(spacing: 10) {
-                    mixChip("Pulse", intVal(bd, "pulse"))
-                    mixChip("Squads", intVal(bd, "squad"))
-                    mixChip("Reels", intVal(bd, "reel"))
+                    mixChip("Pulse", intVal(bd, "total_pulse_count", fallback: intVal(bd, "pulse_count")))
+                    mixChip("Squads", intVal(bd, "total_squad_count", fallback: intVal(bd, "squad_count")))
+                    mixChip("Reels", intVal(bd, "total_reel_count", fallback: intVal(bd, "reel_count")))
                 }
             }
 
@@ -319,7 +427,7 @@ struct CreatorStudioView: View {
                                             KruzMediaFrame(imageName: nil, urlString: coverUrl, isVideo: false)
                                         }
                                         HStack(spacing: 6) {
-                                            Text("↑ \(KruzFormat.compactCount(found?.score ?? tp.upvotes)) ↓")
+                                            Text("↑ \(KruzFormat.compactCount(found?.score ?? (tp.upvotes - tp.downvotes))) ↓")
                                                 .font(.system(size: 12, weight: .bold)).monospacedDigit()
                                                 .padding(.horizontal, 10).frame(height: 30)
                                                 .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
@@ -586,12 +694,14 @@ struct CreatorStudioView: View {
             HStack {
                 Text(label).font(.system(size: 12)).foregroundColor(palette.inkMuted).lineLimit(1)
                 Spacer()
-                if let deltaKey, let rawDelta = remoteDeltas?[deltaKey] {
-                    let pct: Double = (rawDelta as? Double) ?? ((rawDelta as? NSNumber)?.doubleValue ?? 0)
-                    let pos = pct >= 0
-                    Text(String(format: "%+.0f%%", pct))
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundColor(pos ? palette.emerald : palette.crimson)
+                if let deltaKey, let rawDelta = remoteDeltas?[deltaKey], !(rawDelta is NSNull) {
+                    let pct: Double? = (rawDelta as? Double) ?? (rawDelta as? NSNumber)?.doubleValue
+                    if let pct {
+                        let pos = pct >= 0
+                        Text(String(format: "%+.0f%%", pct))
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(pos ? palette.emerald : palette.crimson)
+                    }
                 }
             }
             Text(value).font(.system(size: 22, weight: .heavy)).foregroundColor(palette.inkPrimary)
@@ -643,17 +753,19 @@ struct CreatorStudioView: View {
     private func loadAnalytics() async {
         guard KruzBackendClient.shared.isSignedIn else { return }
         loading = true
+        analyticsError = nil
         defer { loading = false }
         if let res = await KruzBackendClient.shared.fetchMyAnalytics(range: range) {
             remoteTotals = (res["totals"] as? [String: Any]) ?? res
             remoteDeltas = res["deltas"] as? [String: Any]
             remoteBreakdown = res["content_breakdown"] as? [String: Any]
             if let arr = res["series"] as? [[String: Any]] {
-                seriesPoints = arr.map {
-                    let imp = doubleVal($0, "impressions", fallback: doubleVal($0, "views"))
-                    return imp
-                }
+                seriesRows = arr
+                seriesLabels = arr.map { ($0["label"] as? String) ?? "" }
+                seriesPoints = arr.map { doubleVal($0, "impressions", fallback: doubleVal($0, "views")) }
             } else {
+                seriesRows = []
+                seriesLabels = []
                 seriesPoints = []
             }
             if let tpArr = res["top_posts"] as? [[String: Any]] {
@@ -698,6 +810,8 @@ struct CreatorStudioView: View {
             } else {
                 topPosts = []
             }
+        } else if remoteTotals == nil {
+            analyticsError = "Could not load analytics right now."
         }
     }
 }

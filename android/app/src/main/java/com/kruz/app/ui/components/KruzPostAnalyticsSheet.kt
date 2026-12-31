@@ -51,15 +51,21 @@ fun KruzPostAnalyticsSheet(
     var errorMsg by remember(postId) { mutableStateOf<String?>(null) }
     var data by remember(postId) { mutableStateOf<PostAnalyticsModel?>(null) }
     var infoPopup by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var reloadTick by remember(postId) { mutableIntStateOf(0) }
 
     BackHandler(onBack = onClose)
 
-    LaunchedEffect(postId) {
+    LaunchedEffect(postId, reloadTick) {
         loading = true
         errorMsg = null
         val res = KruzSupabaseClient.fetchPostAnalytics(postId)
         res.onSuccess { data = it }
-            .onFailure { errorMsg = it.message ?: "Could not load post analytics." }
+            .onFailure {
+                errorMsg = com.kruz.app.util.KruzErrorFormatter.friendly(
+                    it,
+                    "Could not load post analytics right now.",
+                )
+            }
         loading = false
     }
 
@@ -125,17 +131,30 @@ fun KruzPostAnalyticsSheet(
                             fontSize = 14.5.sp,
                         )
                         Spacer(Modifier.height(16.dp))
-                        Text(
-                            "Close",
-                            color = p.btnSolidInk,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(p.btnSolidBg)
-                                .clickable(onClick = onClose)
-                                .padding(horizontal = 20.dp, vertical = 9.dp),
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "Retry",
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(p.brand)
+                                    .clickable { reloadTick++ }
+                                    .padding(horizontal = 20.dp, vertical = 9.dp),
+                            )
+                            Text(
+                                "Close",
+                                color = p.btnSolidInk,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(p.btnSolidBg)
+                                    .clickable(onClick = onClose)
+                                    .padding(horizontal = 20.dp, vertical = 9.dp),
+                            )
+                        }
                     }
                 }
                 else -> {
@@ -483,7 +502,9 @@ fun KruzPostAnalyticsSheet(
                         }
 
                         // 7-day reach bar mini-chart
-                        if (m.series.isNotEmpty() && m.series.any { it.second > 0 }) {
+                        if (m.series.isNotEmpty()) {
+                            val rawMax = m.series.maxOfOrNull { it.second } ?: 0
+                            val hasViews = rawMax > 0
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -493,20 +514,43 @@ fun KruzPostAnalyticsSheet(
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text("Last 7 days impressions", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                                val maxV = (m.series.maxOfOrNull { it.second } ?: 1).coerceAtLeast(1)
-                                Canvas(modifier = Modifier.fillMaxWidth().height(92.dp)) {
-                                    val slot = size.width / m.series.size
-                                    val barW = (slot * 0.56f).coerceAtLeast(8f)
-                                    m.series.forEachIndexed { i, pair ->
-                                        val h = if (pair.second == 0) 3f else (pair.second.toFloat() / maxV) * (size.height - 8f)
-                                        val x = i * slot + (slot - barW) / 2f
-                                        drawRoundRect(
-                                            color = if (pair.second == maxV) p.brand else p.inkMuted.copy(alpha = 0.55f),
-                                            topLeft = Offset(x, size.height - h),
-                                            size = Size(barW, h),
-                                            cornerRadius = CornerRadius(barW / 3f, barW / 3f),
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Last 7 days impressions", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    if (hasViews) {
+                                        Text(
+                                            "Peak ${String.format(Locale.US, "%,d", rawMax)}",
+                                            color = p.brand,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
                                         )
+                                    }
+                                }
+                                if (!hasViews) {
+                                    Text(
+                                        "No impressions logged in the last 7 days",
+                                        color = p.inkMuted,
+                                        fontSize = 12.5.sp,
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                    )
+                                } else {
+                                    val maxV = rawMax.coerceAtLeast(1)
+                                    Canvas(modifier = Modifier.fillMaxWidth().height(92.dp)) {
+                                        val slot = size.width / m.series.size
+                                        val barW = (slot * 0.56f).coerceAtLeast(8f)
+                                        m.series.forEachIndexed { i, pair ->
+                                            val h = if (pair.second <= 0) 3f else (pair.second.toFloat() / maxV) * (size.height - 8f)
+                                            val x = i * slot + (slot - barW) / 2f
+                                            drawRoundRect(
+                                                color = if (pair.second > 0 && pair.second == maxV) p.brand else p.inkMuted.copy(alpha = if (pair.second > 0) 0.55f else 0.22f),
+                                                topLeft = Offset(x, size.height - h),
+                                                size = Size(barW, h),
+                                                cornerRadius = CornerRadius(barW / 3f, barW / 3f),
+                                            )
+                                        }
                                     }
                                 }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

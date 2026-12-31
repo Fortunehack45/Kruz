@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -52,6 +53,28 @@ private data class SettingsCategory(
     val title: String,
     val subtitle: String,
 )
+
+private data class SettingsSearchEntry(
+    val id: String,
+    val sectionId: String,
+    val sectionTitle: String,
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val keywords: List<String> = emptyList(),
+)
+
+private fun formatSessionTime(iso: String): String {
+    if (iso.isBlank()) return ""
+    return runCatching {
+        val clean = iso.replace(Regex("\\.\\d+"), "").replace("+00:00", "Z")
+        val inFmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        val d = inFmt.parse(clean) ?: return@runCatching ""
+        java.text.SimpleDateFormat("MMM d, h:mm a", Locale.US).format(d)
+    }.getOrDefault("")
+}
 
 private val AI_HUMAN_LABELS = mapOf(
     "allow_post_media" to "Post media",
@@ -157,8 +180,135 @@ fun SettingsPrivacySheet(
         add(SettingsCategory("about", KruzIcons.Info, "Additional resources", "About Kruz · Version ${KruzAppUpdater.currentVersionName} · Campus terms"))
     }
 
-    val filtered = categories.filter {
-        query.isBlank() || it.title.contains(query, ignoreCase = true) || it.subtitle.contains(query, ignoreCase = true)
+    val queryTokens = remember(query) {
+        query.trim().lowercase(Locale.US).split(Regex("\\s+")).filter { it.isNotBlank() }
+    }
+    val isSearching = queryTokens.isNotEmpty()
+
+    val subSettingIndex = remember(
+        showOrgAffiliates,
+        isOrgAccount,
+        aiSwitches,
+        userEmail,
+        userHandle,
+        campus,
+        themeMode,
+        dataSaver,
+        affiliatedOrg,
+        isCheckingUpdates,
+    ) {
+        buildList {
+            // Account sub-settings
+            add(SettingsSearchEntry("acc-name", "account", "Your account", "Display name", "View your profile display name", KruzIcons.User, listOf("name", "profile", "identity")))
+            add(SettingsSearchEntry("acc-handle", "account", "Your account", "Username", if (userHandle.isNotBlank()) "@$userHandle" else "Your unique handle", KruzIcons.User, listOf("username", "handle", "@", "tag")))
+            add(SettingsSearchEntry("acc-email", "account", "Your account", "Email", userEmail.ifBlank { "Email address linked to your account" }, KruzIcons.User, listOf("email", "mail", "login")))
+            add(SettingsSearchEntry("acc-campus", "account", "Your account", "Campus / School", campus.ifBlank { "Selected university or campus" }, KruzIcons.User, listOf("school", "university", "campus", "college")))
+            add(SettingsSearchEntry("acc-dept", "account", "Your account", "Department & level", "Academic department and current level", KruzIcons.User, listOf("department", "faculty", "level", "study")))
+            add(SettingsSearchEntry("acc-bio", "account", "Your account", "Bio", "About text shown on your profile", KruzIcons.User, listOf("bio", "about", "description")))
+            add(SettingsSearchEntry("acc-location", "account", "Your account", "Location", "City or campus location", KruzIcons.User, listOf("location", "city", "area")))
+            add(SettingsSearchEntry("acc-website", "account", "Your account", "Website", "External link on your profile", KruzIcons.User, listOf("website", "link", "url")))
+            add(SettingsSearchEntry("acc-tier", "account", "Your account", "Account tier & verification", "Manage Kruz Premium, org tier & blue check", KruzIcons.User, listOf("tier", "verified", "verification", "badge", "premium", "pro", "subscription", "plan")))
+            if (!affiliatedOrg.isNullOrBlank()) {
+                add(SettingsSearchEntry("acc-aff", "account", "Your account", "Affiliated organization", affiliatedOrg, KruzIcons.UsersThreeFill, listOf("affiliate", "organization", "org", "badge")))
+            }
+            add(SettingsSearchEntry("acc-joined", "account", "Your account", "Joined date", "When you created your Kruz account", KruzIcons.User, listOf("joined", "created", "date")))
+            add(SettingsSearchEntry("acc-id", "account", "Your account", "Account ID", "Tap to copy your unique account identifier", KruzIcons.User, listOf("id", "uuid", "copy", "support")))
+            if (isOrgAccount) {
+                add(SettingsSearchEntry("acc-shape", "account", "Your account", "Avatar shape", "Choose circle or square profile frame", KruzIcons.PaintBrush, listOf("avatar", "square", "circle", "frame", "shape", "org")))
+            }
+            add(SettingsSearchEntry("acc-edit", "account", "Your account", "Edit profile", "Update name, photo, banner, bio & campus", KruzIcons.User, listOf("edit", "photo", "banner", "picture", "avatar", "change")))
+            add(SettingsSearchEntry("acc-switch", "account", "Your account", "Switch or add account", "Manage up to 10 signed-in Kruz accounts", KruzIcons.User, listOf("switch", "add account", "multi", "accounts", "sign in")))
+            add(SettingsSearchEntry("acc-reset", "account", "Your account", "Reset password via email", "Send a password reset link to your email", KruzIcons.LockSimpleFill, listOf("password", "reset", "forgot", "security", "change password")))
+            add(SettingsSearchEntry("acc-logout", "account", "Your account", "Log out", "Sign out of this account", KruzIcons.User, listOf("logout", "log out", "sign out", "exit")))
+
+            // Org affiliates
+            if (showOrgAffiliates) {
+                add(SettingsSearchEntry("aff-invite", "affiliates", "Organization affiliates", "Invite an account", "Send affiliate badge invite by @username", KruzIcons.UsersThreeFill, listOf("invite", "affiliate", "org", "organization", "badge", "team")))
+                add(SettingsSearchEntry("aff-list", "affiliates", "Organization affiliates", "Affiliated & invited accounts", "Review or remove organization affiliates", KruzIcons.UsersThreeFill, listOf("affiliates", "members", "remove", "pending")))
+            }
+
+            // Direct messages privacy
+            add(SettingsSearchEntry("dm-who", "dm_privacy", "Direct messages", "Who can message you", "Everyone, verified, campus, following, mutuals, subscribers or no one", KruzIcons.ChatCircle, listOf("dm", "dms", "message", "messages", "inbox", "everyone", "verified", "campus", "following", "mutuals", "subscribers", "nobody", "no one", "privacy")))
+            add(SettingsSearchEntry("dm-age", "dm_privacy", "Direct messages", "Minimum account age", "Block throwaway accounts (Any age, 7+ days, 30+ days)", KruzIcons.ChatCircle, listOf("spam", "throwaway", "new accounts", "age", "filter", "7", "30", "days")))
+            add(SettingsSearchEntry("dm-route", "dm_privacy", "Direct messages", "Filter non-mutuals to Requests", "Review first messages before they enter your inbox", KruzIcons.ChatCircle, listOf("requests", "non-mutual", "filter", "inbox", "spam")))
+            add(SettingsSearchEntry("dm-media", "dm_privacy", "Direct messages", "Allow media in requests", "Photos, videos & voice notes from pending senders", KruzIcons.ChatCircle, listOf("media", "photos", "videos", "voice", "requests")))
+            add(SettingsSearchEntry("dm-receipts", "dm_privacy", "Direct messages", "Read receipts in requests", "Keep pending messages unseen until accepted", KruzIcons.ChatCircle, listOf("read", "receipts", "seen", "requests", "typing")))
+            add(SettingsSearchEntry("dm-groups", "dm_privacy", "Direct messages", "Who can add you to groups", "Control group chat invite permissions", KruzIcons.ChatCircle, listOf("group", "groups", "invite", "add", "chat")))
+
+            // Privacy & AI permissions (dynamic)
+            aiSwitches.forEach { sw ->
+                val label = AI_HUMAN_LABELS[sw.key] ?: sw.label
+                add(
+                    SettingsSearchEntry(
+                        id = "ai-${sw.key}",
+                        sectionId = "privacy",
+                        sectionTitle = "Privacy & AI permissions",
+                        title = label,
+                        subtitle = sw.description,
+                        icon = KruzIcons.LockSimpleFill,
+                        keywords = listOf("ai", "agent", "agents", "privacy", "permission", "permissions", "data", sw.key, sw.label),
+                    ),
+                )
+            }
+
+            // Devices & active sessions
+            add(SettingsSearchEntry("dev-active", "devices", "Devices & active sessions", "Active logged-in devices", "Inspect phones & browsers signed into your account", KruzIcons.ShieldCheckFill, listOf("device", "devices", "session", "sessions", "login", "logged in", "active", "security", "phone", "browser")))
+            add(SettingsSearchEntry("dev-confirm", "devices", "Devices & active sessions", "Verify login (Yes, it was me)", "Confirm recognized devices from security alerts", KruzIcons.ShieldCheckFill, listOf("verify", "recognize", "was me", "alert", "login alert")))
+            add(SettingsSearchEntry("dev-revoke", "devices", "Devices & active sessions", "Log out a device remotely", "Revoke access on any single device", KruzIcons.ShieldCheckFill, listOf("revoke", "remote", "sign out", "kick", "remove device")))
+            add(SettingsSearchEntry("dev-revoke-all", "devices", "Devices & active sessions", "Log out all other devices", "Sign out everywhere else or on all devices", KruzIcons.ShieldCheckFill, listOf("logout all", "log out all", "everywhere", "sessions", "security")))
+            add(SettingsSearchEntry("dev-history", "devices", "Devices & active sessions", "Recently signed out devices", "View revoked session history", KruzIcons.ShieldCheckFill, listOf("recent", "revoked", "signed out", "history")))
+
+            // Notifications (all 15 alert toggles + device push + contacts + test)
+            add(SettingsSearchEntry("nt-push", "notifications", "Notifications", "Push notifications", "Master switch for device notification shade alerts", KruzIcons.Bell, listOf("push", "alerts", "banner", "notifications", "pause", "mute", "enable")))
+            add(SettingsSearchEntry("nt-mentions", "notifications", "Notifications", "Mentions & replies", "Alerts for @mentions, replies & comments", KruzIcons.Bell, listOf("mentions", "replies", "comments", "reply", "@")))
+            add(SettingsSearchEntry("nt-likes", "notifications", "Notifications", "Likes, reposts & quotes", "Alerts for reactions and quote posts", KruzIcons.Bell, listOf("likes", "reposts", "quotes", "hearts", "upvotes", "votes")))
+            add(SettingsSearchEntry("nt-followers", "notifications", "Notifications", "New followers", "Alerts when someone follows you", KruzIcons.Bell, listOf("followers", "follow", "new follower")))
+            add(SettingsSearchEntry("nt-contacts-joined", "notifications", "Notifications", "Contacts joined Kruz", "Alerts when saved phonebook contacts join", KruzIcons.Bell, listOf("contact", "contacts", "joined", "friends", "phonebook")))
+            add(SettingsSearchEntry("nt-visits", "notifications", "Notifications", "Profile visits", "Alerts when someone visits your profile", KruzIcons.Bell, listOf("profile visits", "views", "visited")))
+            add(SettingsSearchEntry("nt-dms", "notifications", "Notifications", "Direct & group messages", "Message, reaction, pin & group alerts", KruzIcons.Bell, listOf("dm", "messages", "chat", "group", "reactions", "pinned")))
+            add(SettingsSearchEntry("nt-calls", "notifications", "Notifications", "VibeMatch & calls", "Incoming calls, scheduled calls & matches", KruzIcons.Bell, listOf("vibe", "vibematch", "calls", "voice", "video", "ring")))
+            add(SettingsSearchEntry("nt-spaces", "notifications", "Notifications", "Live Spaces & live streams", "When people you follow go live", KruzIcons.Bell, listOf("spaces", "live", "audio", "stream", "room")))
+            add(SettingsSearchEntry("nt-posts", "notifications", "Notifications", "Posts from accounts you follow", "Alerts for new posts from subscribed accounts", KruzIcons.Bell, listOf("posts", "following", "subscribed", "bell")))
+            add(SettingsSearchEntry("nt-suggested", "notifications", "Notifications", "Suggested posts", "Trending posts and reels tailored to your campus", KruzIcons.Bell, listOf("suggested", "trending", "recommendations", "reels")))
+            add(SettingsSearchEntry("nt-comm", "notifications", "Notifications", "Community posts", "New posts in Squads and communities you joined", KruzIcons.Bell, listOf("squad", "squads", "community", "communities")))
+            add(SettingsSearchEntry("nt-campus", "notifications", "Notifications", "Campus highlights", "Campus news and community joins", KruzIcons.Bell, listOf("campus", "highlights", "school", "news")))
+            add(SettingsSearchEntry("nt-wallet", "notifications", "Notifications", "Wallet, tips & subscriptions", "Money received, tips, payouts & KZ rewards", KruzIcons.Bell, listOf("wallet", "tips", "subscriptions", "payouts", "money", "kz", "naira", "monetization")))
+            add(SettingsSearchEntry("nt-account", "notifications", "Notifications", "Verification & affiliate alerts", "Account status, verification & org badge updates", KruzIcons.Bell, listOf("verification", "affiliate", "account status", "security")))
+            add(SettingsSearchEntry("nt-drafts", "notifications", "Notifications", "Draft reminders", "Reminders for saved drafts to finish later", KruzIcons.Bell, listOf("draft", "drafts", "reminder", "reminders", "scheduled")))
+            add(SettingsSearchEntry("nt-sync", "notifications", "Notifications", "Sync contacts", "Automatically sync hashed contacts to find friends", KruzIcons.Bell, listOf("sync", "contacts", "discovery", "address book", "phonebook", "friends")))
+            add(SettingsSearchEntry("nt-sync-now", "notifications", "Notifications", "Sync contacts now", "Run an immediate phonebook contact match", KruzIcons.Bell, listOf("sync now", "contacts", "match", "import")))
+            add(SettingsSearchEntry("nt-sync-del", "notifications", "Notifications", "Delete synced contacts", "Remove hashed contact data stored on Kruz", KruzIcons.Bell, listOf("delete contacts", "clear contacts", "remove", "hashed")))
+            add(SettingsSearchEntry("nt-test", "notifications", "Notifications", "Send test notification", "Verify alerts appear immediately on this device", KruzIcons.Bell, listOf("test", "diagnostics", "debug", "verify push")))
+
+            // Display & data saver
+            add(SettingsSearchEntry("dsp-theme", "display", "Display & data saver", "Appearance & theme", "Switch between Light, Dim and Black (currently ${themeMode.label})", KruzIcons.PaintBrush, listOf("appearance", "theme", "dark", "dark mode", "light", "dim", "black", "amoled", "oled", "color", "contrast", "mode")))
+            add(SettingsSearchEntry("dsp-saver", "display", "Display & data saver", "Data Saver Mode", "Drops Reels to 360p & defaults VibeMatch to Voice (${if (dataSaver) "ON" else "OFF"})", KruzIcons.PaintBrush, listOf("data", "saver", "bandwidth", "360p", "video", "low data", "voice", "reels", "internet")))
+
+            // About / Additional resources
+            add(SettingsSearchEntry("abt-ver", "about", "Additional resources", "About Kruz & version", "Version ${KruzAppUpdater.currentVersionName} · ${KruzAppUpdater.distributionLabel}", KruzIcons.Info, listOf("about", "version", "build", "kruz", "info", "terms", "campus terms")))
+            if (KruzAppUpdater.isSupported) {
+                add(SettingsSearchEntry("abt-upd", "about", "Additional resources", "Check for updates", "Download the latest Kruz APK directly", KruzIcons.Info, listOf("update", "updates", "apk", "download", "latest", "upgrade")))
+            }
+        }
+    }
+
+    val filteredCategories = categories.filter { cat ->
+        !isSearching || queryTokens.all { tok ->
+            cat.title.lowercase(Locale.US).contains(tok) || cat.subtitle.lowercase(Locale.US).contains(tok)
+        }
+    }
+
+    val filteredSubSettings = subSettingIndex.filter { entry ->
+        if (!isSearching) false
+        else {
+            val hay = buildString {
+                append(entry.title).append(' ')
+                append(entry.subtitle).append(' ')
+                append(entry.sectionTitle).append(' ')
+                entry.keywords.forEach { append(it).append(' ') }
+            }.lowercase(Locale.US)
+            queryTokens.all { hay.contains(it) }
+        }
     }
 
     val headerTitle = when (section) {
@@ -216,60 +366,186 @@ fun SettingsPrivacySheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .height(40.dp)
+                                .height(44.dp)
                                 .clip(CircleShape)
-                                .background(p.bgSubtle)
+                                .background(p.bgCard)
+                                .border(1.dp, p.borderHairline, CircleShape)
                                 .padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Icon(KruzIcons.MagnifyingGlassBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
                             BasicTextField(
                                 value = query,
                                 onValueChange = { query = it },
-                                textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
+                                singleLine = true,
+                                textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.5.sp),
                                 cursorBrush = SolidColor(p.brand),
                                 modifier = Modifier.weight(1f),
-                                decorationBox = { inner -> if (query.isEmpty()) Text("Search settings", color = p.inkMuted, fontSize = 14.sp); inner() },
+                                decorationBox = { inner ->
+                                    if (query.isEmpty()) Text("Search settings & options", color = p.inkMuted, fontSize = 14.5.sp)
+                                    inner()
+                                },
                             )
-                        }
-                    }
-
-                    items(filtered, key = { it.id }) { cat ->
-                        Column(
-                            modifier = Modifier.fillMaxWidth().clickable { section = cat.id },
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            ) {
-                                Icon(cat.icon, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(22.dp))
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(cat.title, color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                                    Text(cat.subtitle, color = p.inkMuted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (query.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(p.bgSubtle)
+                                        .clickable { query = "" },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(KruzIcons.XBold, contentDescription = "Clear search", tint = p.inkSecondary, modifier = Modifier.size(11.dp))
                                 }
-                                Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
                             }
-                            HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
                         }
                     }
 
-                    item(key = "logout-row") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(onClick = onLogout)
-                                .padding(horizontal = 16.dp, vertical = 18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Text(
-                                "Log out",
-                                color = p.crimson,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
+                    if (!isSearching) {
+                        items(categories, key = { it.id }) { cat ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth().clickable { section = cat.id },
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    Icon(cat.icon, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(22.dp))
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(cat.title, color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                        Text(cat.subtitle, color = p.inkMuted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                                }
+                                HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                            }
+                        }
+
+                        item(key = "logout-row") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onLogout)
+                                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Text(
+                                    "Log out",
+                                    color = p.crimson,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    } else if (filteredCategories.isEmpty() && filteredSubSettings.isEmpty()) {
+                        item(key = "empty-search") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 48.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(KruzIcons.MagnifyingGlassBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(28.dp))
+                                Text(
+                                    "No settings match \"$query\"",
+                                    color = p.inkPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    "Try searching for theme, password, devices, push, DMs, AI, or data saver.",
+                                    color = p.inkMuted,
+                                    fontSize = 13.sp,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Clear search",
+                                    color = p.btnSolidInk,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(p.btnSolidBg)
+                                        .clickable { query = "" }
+                                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        if (filteredCategories.isNotEmpty() && filteredSubSettings.isNotEmpty()) {
+                            item(key = "hdr-sections") { SectionHeading("Sections") }
+                        }
+                        items(filteredCategories, key = { "cat-${it.id}" }) { cat ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth().clickable { section = cat.id },
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    Icon(cat.icon, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(21.dp))
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(cat.title, color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                        Text(cat.subtitle, color = p.inkMuted, fontSize = 12.5.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(15.dp))
+                                }
+                                HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                            }
+                        }
+                        if (filteredSubSettings.isNotEmpty()) {
+                            item(key = "hdr-settings") { SectionHeading("Settings") }
+                            items(filteredSubSettings, key = { "sub-${it.id}" }) { entry ->
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().clickable { section = entry.sectionId },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        Icon(entry.icon, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(20.dp))
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text(
+                                                    entry.title,
+                                                    color = p.inkPrimary,
+                                                    fontSize = 14.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false),
+                                                )
+                                                Text(
+                                                    entry.sectionTitle,
+                                                    color = p.inkSecondary,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(p.bgCard)
+                                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                            Text(
+                                                entry.subtitle,
+                                                color = p.inkMuted,
+                                                fontSize = 12.5.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(14.dp))
+                                    }
+                                    HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                                }
+                            }
                         }
                     }
                 }
@@ -1053,14 +1329,21 @@ fun SettingsPrivacySheet(
             "devices" -> {
                 val scope = rememberCoroutineScope()
                 var loadingSessions by remember { mutableStateOf(true) }
+                var sessionsError by remember { mutableStateOf<String?>(null) }
                 var sessions by remember { mutableStateOf<List<com.kruz.app.model.KruzDeviceSessionItem>>(emptyList()) }
                 var busyId by remember { mutableStateOf<String?>(null) }
 
                 suspend fun refreshSessions() {
                     loadingSessions = true
+                    sessionsError = null
                     KruzSupabaseClient.listMyDeviceSessions(ctx)
                         .onSuccess { sessions = it }
-                        .onFailure { onToast(it.message ?: "Could not load sessions") }
+                        .onFailure {
+                            sessionsError = com.kruz.app.util.KruzErrorFormatter.friendly(
+                                it,
+                                "Could not load active sessions right now.",
+                            )
+                        }
                     loadingSessions = false
                 }
 
@@ -1077,7 +1360,57 @@ fun SettingsPrivacySheet(
                 ) {
                     if (loadingSessions && sessions.isEmpty()) {
                         item {
-                            Text("Loading active devices...", color = p.inkMuted, fontSize = 13.5.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(color = p.brand, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text("Loading active devices...", color = p.inkMuted, fontSize = 13.5.sp)
+                            }
+                        }
+                    } else if (sessionsError != null && sessions.isEmpty()) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                                    .padding(18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(sessionsError!!, color = p.inkSecondary, fontSize = 13.5.sp)
+                                Text(
+                                    "Retry",
+                                    color = p.btnSolidInk,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(p.btnSolidBg)
+                                        .clickable { scope.launch { refreshSessions() } }
+                                        .padding(horizontal = 18.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                    } else if (sessions.isEmpty()) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                                    .padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text("No active session records yet", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                Text("Signed-in phones and browsers will appear here automatically.", color = p.inkMuted, fontSize = 12.5.sp)
+                            }
                         }
                     }
                     if (currentSess != null) {
@@ -1105,6 +1438,7 @@ fun SettingsPrivacySheet(
                                     }
                                     val sub = listOf("${currentSess.osName} ${currentSess.osVersion}".trim(), currentSess.appOrBrowser, currentSess.locationLabel, currentSess.ipAddress).filter { it.isNotBlank() }.joinToString(" · ")
                                     if (sub.isNotBlank()) Text(sub, color = p.inkSecondary, fontSize = 12.5.sp)
+                                    Text("Active now", color = p.emerald, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -1124,12 +1458,12 @@ fun SettingsPrivacySheet(
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.clickable {
                                         scope.launch {
-                                            KruzSupabaseClient.revokeAllOtherDeviceSessions(ctx)
+                                            KruzSupabaseClient.revokeAllOtherDeviceSessions(ctx, includeCurrent = false)
                                                 .onSuccess {
                                                     onToast("Signed out all other devices")
                                                     refreshSessions()
                                                 }
-                                                .onFailure { onToast(it.message ?: "Failed to sign out devices") }
+                                                .onFailure { onToast(com.kruz.app.util.KruzErrorFormatter.friendly(it, "Failed to sign out devices")) }
                                         }
                                     },
                                 )
@@ -1149,6 +1483,8 @@ fun SettingsPrivacySheet(
                                     Text(s.deviceName, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                     val sub = listOf("${s.osName} ${s.osVersion}".trim(), s.appOrBrowser, s.locationLabel, s.ipAddress).filter { it.isNotBlank() }.joinToString(" · ")
                                     if (sub.isNotBlank()) Text(sub, color = p.inkSecondary, fontSize = 12.sp)
+                                    val seenLabel = formatSessionTime(s.lastSeenAt)
+                                    if (seenLabel.isNotBlank()) Text("Last active $seenLabel", color = p.inkMuted, fontSize = 11.5.sp)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (!s.verifiedByUser) {
@@ -1204,7 +1540,7 @@ fun SettingsPrivacySheet(
                                 .background(p.crimson.copy(alpha = 0.12f))
                                 .clickable {
                                     scope.launch {
-                                        KruzSupabaseClient.revokeAllOtherDeviceSessions(ctx)
+                                        KruzSupabaseClient.revokeAllOtherDeviceSessions(ctx, includeCurrent = true)
                                         onLogout()
                                     }
                                 }

@@ -26,92 +26,263 @@ struct SettingsPrivacyView: View {
     @State private var testingPush = false
     @ObservedObject private var pushManager = KruzPushManager.shared
 
-    var body: some View {
-        NavigationStack {
-            List {
-                // Your account
-                Section("Account") {
-                    NavigationLink {
-                        accountDetailView
-                    } label: {
-                        HStack(spacing: 12) {
-                            KruzAvatar(
-                                initials: KruzSupabaseDataService.initials(from: profile.displayName),
-                                colorHex: 0x2E323B,
-                                avatarUrl: profile.avatarUrl,
-                                size: 42,
-                                isSquare: isSquareAvatar
-                            )
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(profile.displayName).font(.system(size: 15, weight: .bold))
-                                Text("@\(profile.handle) · \(userEmail.isEmpty ? campus : userEmail)")
-                                    .font(.system(size: 12.5)).foregroundColor(.secondary)
-                            }
-                        }
-                    }
+    private struct SettingsSearchItem: Identifiable {
+        let id: String
+        let sectionTitle: String
+        let title: String
+        let subtitle: String
+        let target: SettingsSearchTarget
+        let keywords: [String]
+    }
 
-                    Button("Switch Account (\(KruzBackendClient.shared.listSavedAccounts().count)/\(KruzBackendClient.maxSavedAccounts))") {
-                        showAccountSwitcher = true
-                    }
+    private enum SettingsSearchTarget {
+        case account, switchAccount, orgAffiliates, devices, dmPrivacy, notifications, aiPrivacy, display, premium, about, logout
+    }
 
-                    if profile.tier.isOrg {
-                        NavigationLink("Organization Affiliates") {
-                            orgAffiliatesView
-                        }
-                    }
-                }
+    private var queryTokens: [String] {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+    }
 
-                // Notifications (16-Key Prefs)
-                Section("Security & Privacy") {
-                    NavigationLink("Devices & Active Sessions") {
-                        devicesSessionsView
-                    }
-                    NavigationLink("Direct Messages") {
-                        dmPrivacyView
-                    }
-                    NavigationLink("Notifications (16 controls)") {
-                        notificationsPrefsView
-                    }
-                    NavigationLink("Privacy & AI Permissions") {
-                        aiPrivacyView
-                    }
-                }
+    private var isSearching: Bool { !queryTokens.isEmpty }
 
-                // Display & Data Saver
-                Section("Display & Media") {
-                    Picker("Appearance", selection: $themeMode) {
-                        ForEach(KruzThemeMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    Toggle("Data Saver Mode", isOn: $dataSaver)
-                        .tint(palette.brand)
-                    if profile.tier.isOrg {
-                        Toggle("Square Organization Avatar", isOn: $isSquareAvatar)
-                            .tint(palette.brand)
-                            .onChange(of: isSquareAvatar) { sq in
-                                Task { _ = await KruzBackendClient.shared.updateProfile(["avatar_shape": sq ? "square" : "circle"]) }
-                            }
-                    }
-                }
+    private var searchItems: [SettingsSearchItem] {
+        var items: [SettingsSearchItem] = [
+            // Account
+            SettingsSearchItem(id: "acc-name", sectionTitle: "Account", title: "Display Name", subtitle: profile.displayName, target: .account, keywords: ["name", "profile", "identity"]),
+            SettingsSearchItem(id: "acc-handle", sectionTitle: "Account", title: "Username", subtitle: "@\(profile.handle)", target: .account, keywords: ["handle", "username", "@"]),
+            SettingsSearchItem(id: "acc-email", sectionTitle: "Account", title: "Email", subtitle: userEmail.isEmpty ? "Not set" : userEmail, target: .account, keywords: ["email", "mail", "login"]),
+            SettingsSearchItem(id: "acc-campus", sectionTitle: "Account", title: "Campus", subtitle: profile.campus, target: .account, keywords: ["school", "university", "campus"]),
+            SettingsSearchItem(id: "acc-reset", sectionTitle: "Account", title: "Send Password Reset Email", subtitle: "Reset your password via email", target: .account, keywords: ["password", "reset", "security", "forgot"]),
+            SettingsSearchItem(id: "acc-switch", sectionTitle: "Account", title: "Switch Account", subtitle: "Manage up to \(KruzBackendClient.maxSavedAccounts) saved accounts", target: .switchAccount, keywords: ["switch", "add account", "multi", "accounts"]),
+            // Security & Privacy
+            SettingsSearchItem(id: "dev-active", sectionTitle: "Devices & Active Sessions", title: "Active Logged-in Devices", subtitle: "Inspect devices & sign out remotely", target: .devices, keywords: ["device", "devices", "session", "sessions", "login", "remote", "revoke", "security", "logout all"]),
+            SettingsSearchItem(id: "dm-who", sectionTitle: "Direct Messages", title: "Who can message you", subtitle: "Everyone, verified, campus, following, mutuals, subscribers or no one", target: .dmPrivacy, keywords: ["dm", "dms", "message", "messages", "inbox", "mutuals", "verified", "nobody"]),
+            SettingsSearchItem(id: "dm-age", sectionTitle: "Direct Messages", title: "Minimum account age", subtitle: "Block throwaway accounts (Any age, 7+ days, 30+ days)", target: .dmPrivacy, keywords: ["spam", "age", "throwaway", "filter"]),
+            SettingsSearchItem(id: "dm-route", sectionTitle: "Direct Messages", title: "Filter non-mutuals to Requests", subtitle: "Route unknown senders to Requests", target: .dmPrivacy, keywords: ["requests", "non-mutual", "filter"]),
+            SettingsSearchItem(id: "dm-media", sectionTitle: "Direct Messages", title: "Allow media in requests", subtitle: "Photos, videos & voice notes in pending chats", target: .dmPrivacy, keywords: ["media", "requests", "photos", "videos"]),
+            SettingsSearchItem(id: "dm-receipts", sectionTitle: "Direct Messages", title: "Read receipts in requests", subtitle: "Keep pending messages unseen until accepted", target: .dmPrivacy, keywords: ["read", "receipts", "seen"]),
+            SettingsSearchItem(id: "dm-groups", sectionTitle: "Direct Messages", title: "Who can add you to groups", subtitle: "Control group chat invites", target: .dmPrivacy, keywords: ["group", "groups", "invite"]),
+            // Notifications (all 16 controls + device push + contacts)
+            SettingsSearchItem(id: "nt-push", sectionTitle: "Notifications", title: "Push Notifications & Test Push", subtitle: "Master switch, OS status & diagnostics", target: .notifications, keywords: ["push", "alerts", "test", "enable", "mute"]),
+            SettingsSearchItem(id: "nt-posts", sectionTitle: "Notifications", title: "Posts from Followed Accounts", subtitle: "New posts, suggested posts & community posts", target: .notifications, keywords: ["posts", "following", "suggested", "community", "squad", "campus", "highlights"]),
+            SettingsSearchItem(id: "nt-social", sectionTitle: "Notifications", title: "Mentions, Replies, Likes & Followers", subtitle: "Mentions, replies, likes, reposts, quotes, profile visits", target: .notifications, keywords: ["mentions", "replies", "likes", "reposts", "quotes", "followers", "profile visits", "votes"]),
+            SettingsSearchItem(id: "nt-contacts", sectionTitle: "Notifications", title: "Contacts & Discovery", subtitle: "Sync contacts, Contacts Joined Kruz, delete synced contacts", target: .notifications, keywords: ["contacts", "sync", "discovery", "friends", "phonebook", "delete"]),
+            SettingsSearchItem(id: "nt-msg", sectionTitle: "Notifications", title: "Direct & Group Messages", subtitle: "Chat, call & VibeMatch alerts", target: .notifications, keywords: ["dm", "messages", "calls", "vibematch", "spaces", "live"]),
+            SettingsSearchItem(id: "nt-wallet", sectionTitle: "Notifications", title: "Wallet, Tips & Post Market", subtitle: "Monetization, payouts, verification & draft reminders", target: .notifications, keywords: ["wallet", "tips", "payouts", "market", "kz", "draft", "drafts", "reminder", "verification", "account"]),
+            // Display
+            SettingsSearchItem(id: "dsp-theme", sectionTitle: "Display & Media", title: "Appearance & Theme", subtitle: "Light, Dim, Black (currently \(themeMode.rawValue))", target: .display, keywords: ["appearance", "theme", "dark", "light", "dim", "black", "oled", "mode"]),
+            SettingsSearchItem(id: "dsp-saver", sectionTitle: "Display & Media", title: "Data Saver Mode", subtitle: "Low bandwidth media & voice defaults", target: .display, keywords: ["data", "saver", "bandwidth", "360p", "video"]),
+            // Resources
+            SettingsSearchItem(id: "res-prem", sectionTitle: "Additional Resources", title: "Manage Kruz Premium", subtitle: "Verification & creator subscription tiers", target: .premium, keywords: ["premium", "pro", "verified", "subscription", "tier", "badge"]),
+            SettingsSearchItem(id: "res-ver", sectionTitle: "Additional Resources", title: "Version", subtitle: "Kruz iOS 1.0", target: .about, keywords: ["version", "about", "info", "terms"]),
+            SettingsSearchItem(id: "res-logout", sectionTitle: "Account", title: "Log out", subtitle: "Sign out of this account", target: .logout, keywords: ["logout", "log out", "sign out"]),
+        ]
+        if profile.tier.isOrg {
+            items.append(SettingsSearchItem(id: "acc-aff", sectionTitle: "Account", title: "Organization Affiliates", subtitle: "Invite or remove affiliated accounts", target: .orgAffiliates, keywords: ["affiliate", "affiliates", "org", "organization", "invite", "badge"]))
+            items.append(SettingsSearchItem(id: "dsp-sq", sectionTitle: "Display & Media", title: "Square Organization Avatar", subtitle: "Toggle square vs circle avatar frame", target: .display, keywords: ["square", "avatar", "shape", "org"]))
+        }
+        for sw in aiSwitches {
+            items.append(SettingsSearchItem(
+                id: "ai-\(sw.key)",
+                sectionTitle: "Privacy & AI Permissions",
+                title: sw.label,
+                subtitle: sw.description,
+                target: .aiPrivacy,
+                keywords: ["ai", "agent", "privacy", "permissions", "data", sw.key]
+            ))
+        }
+        return items
+    }
 
-                // Additional Resources
-                Section("Additional Resources") {
-                    Button("Manage Kruz Premium") {
-                        dismiss()
-                        onOpenPremium()
-                    }
-                    LabeledContent("Version", value: "Kruz iOS 1.0")
-                }
+    private var filteredSearchItems: [SettingsSearchItem] {
+        let tokens = queryTokens
+        guard !tokens.isEmpty else { return [] }
+        return searchItems.filter { item in
+            let hay = ([item.title, item.subtitle, item.sectionTitle] + item.keywords).joined(separator: " ").lowercased()
+            return tokens.allSatisfy { hay.contains($0) }
+        }
+    }
 
-                Section {
-                    Button("Log out", role: .destructive) {
-                        dismiss()
-                        onLogout()
+    @ViewBuilder
+    private func searchDestinationRow(_ item: SettingsSearchItem) -> some View {
+        let label = VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(item.title)
+                    .font(.system(size: 14.5, weight: .bold))
+                    .foregroundColor(item.target == .logout ? .red : .primary)
+                Text(item.sectionTitle)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Capsule().fill(palette.bgCard))
+            }
+            Text(item.subtitle)
+                .font(.system(size: 12.5))
+                .foregroundColor(.secondary)
+                .lineLimit(2)
+        }
+        switch item.target {
+        case .account:
+            NavigationLink { accountDetailView } label: { label }
+        case .orgAffiliates:
+            NavigationLink { orgAffiliatesView } label: { label }
+        case .devices:
+            NavigationLink { devicesSessionsView } label: { label }
+        case .dmPrivacy:
+            NavigationLink { dmPrivacyView } label: { label }
+        case .notifications:
+            NavigationLink { notificationsPrefsView } label: { label }
+        case .aiPrivacy:
+            NavigationLink { aiPrivacyView } label: { label }
+        case .display:
+            NavigationLink { displaySettingsView } label: { label }
+        case .switchAccount:
+            Button { showAccountSwitcher = true } label: { label }
+        case .premium:
+            Button { dismiss(); onOpenPremium() } label: { label }
+        case .about:
+            label
+        case .logout:
+            Button(role: .destructive) { dismiss(); onLogout() } label: { label }
+        }
+    }
+
+    private var displaySettingsView: some View {
+        Form {
+            Section("Appearance") {
+                Picker("Appearance", selection: $themeMode) {
+                    ForEach(KruzThemeMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
                     }
                 }
             }
-            .searchable(text: $query, prompt: "Search settings")
+            Section("Media") {
+                Toggle("Data Saver Mode", isOn: $dataSaver)
+                    .tint(palette.brand)
+                if profile.tier.isOrg {
+                    Toggle("Square Organization Avatar", isOn: $isSquareAvatar)
+                        .tint(palette.brand)
+                        .onChange(of: isSquareAvatar) { sq in
+                            Task { _ = await KruzBackendClient.shared.updateProfile(["avatar_shape": sq ? "square" : "circle"]) }
+                        }
+                }
+            }
+        }
+        .navigationTitle("Display & Media")
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if isSearching {
+                    if filteredSearchItems.isEmpty {
+                        Section {
+                            VStack(spacing: 8) {
+                                Text("No settings match \"\(query)\"")
+                                    .font(.system(size: 14.5, weight: .bold))
+                                Text("Try searching for theme, password, devices, push, DMs, AI, or data saver.")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(.secondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                        }
+                    } else {
+                        Section("Settings (\(filteredSearchItems.count))") {
+                            ForEach(filteredSearchItems) { item in
+                                searchDestinationRow(item)
+                            }
+                        }
+                    }
+                } else {
+                    // Your account
+                    Section("Account") {
+                        NavigationLink {
+                            accountDetailView
+                        } label: {
+                            HStack(spacing: 12) {
+                                KruzAvatar(
+                                    initials: KruzSupabaseDataService.initials(from: profile.displayName),
+                                    colorHex: 0x2E323B,
+                                    avatarUrl: profile.avatarUrl,
+                                    size: 42,
+                                    isSquare: isSquareAvatar
+                                )
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(profile.displayName).font(.system(size: 15, weight: .bold))
+                                    Text("@\(profile.handle) · \(userEmail.isEmpty ? campus : userEmail)")
+                                        .font(.system(size: 12.5)).foregroundColor(.secondary)
+                                }
+                            }
+                        }
+
+                        Button("Switch Account (\(KruzBackendClient.shared.listSavedAccounts().count)/\(KruzBackendClient.maxSavedAccounts))") {
+                            showAccountSwitcher = true
+                        }
+
+                        if profile.tier.isOrg {
+                            NavigationLink("Organization Affiliates") {
+                                orgAffiliatesView
+                            }
+                        }
+                    }
+
+                    // Notifications (16-Key Prefs)
+                    Section("Security & Privacy") {
+                        NavigationLink("Devices & Active Sessions") {
+                            devicesSessionsView
+                        }
+                        NavigationLink("Direct Messages") {
+                            dmPrivacyView
+                        }
+                        NavigationLink("Notifications (16 controls)") {
+                            notificationsPrefsView
+                        }
+                        NavigationLink("Privacy & AI Permissions") {
+                            aiPrivacyView
+                        }
+                    }
+
+                    // Display & Data Saver
+                    Section("Display & Media") {
+                        Picker("Appearance", selection: $themeMode) {
+                            ForEach(KruzThemeMode.allCases) { mode in
+                                Text(mode.rawValue).tag(mode)
+                            }
+                        }
+                        Toggle("Data Saver Mode", isOn: $dataSaver)
+                            .tint(palette.brand)
+                        if profile.tier.isOrg {
+                            Toggle("Square Organization Avatar", isOn: $isSquareAvatar)
+                                .tint(palette.brand)
+                                .onChange(of: isSquareAvatar) { sq in
+                                    Task { _ = await KruzBackendClient.shared.updateProfile(["avatar_shape": sq ? "square" : "circle"]) }
+                                }
+                        }
+                    }
+
+                    // Additional Resources
+                    Section("Additional Resources") {
+                        Button("Manage Kruz Premium") {
+                            dismiss()
+                            onOpenPremium()
+                        }
+                        LabeledContent("Version", value: "Kruz iOS 1.0")
+                    }
+
+                    Section {
+                        Button("Log out", role: .destructive) {
+                            dismiss()
+                            onLogout()
+                        }
+                    }
+                }
+            }
+            .searchable(text: $query, prompt: "Search settings & options")
             .navigationTitle("Settings & Privacy")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }

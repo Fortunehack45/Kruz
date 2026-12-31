@@ -447,6 +447,12 @@ struct DevicesSessionsSettingsSubView: View {
         Form {
             if loading && sessions.isEmpty {
                 Section { ProgressView().tint(palette.brand) }
+            } else if sessions.isEmpty {
+                Section {
+                    Text("No active session records found.")
+                        .font(.system(size: 13.5))
+                        .foregroundColor(.secondary)
+                }
             }
             if let cur = currentSess {
                 Section("This Device") {
@@ -505,7 +511,7 @@ struct DevicesSessionsSettingsSubView: View {
                     }
                     Button("Log out all other devices", role: .destructive) {
                         Task {
-                            _ = await KruzBackendClient.shared.revokeAllOtherDeviceSessions()
+                            _ = await KruzBackendClient.shared.revokeAllOtherDeviceSessions(includeCurrent: false)
                             onToast("Signed out all other devices")
                             await refresh()
                         }
@@ -515,7 +521,7 @@ struct DevicesSessionsSettingsSubView: View {
             Section {
                 Button("Log out all devices (including this one)", role: .destructive) {
                     Task {
-                        _ = await KruzBackendClient.shared.revokeAllOtherDeviceSessions()
+                        _ = await KruzBackendClient.shared.revokeAllOtherDeviceSessions(includeCurrent: true)
                         await MainActor.run { onLogout() }
                     }
                 }

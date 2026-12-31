@@ -1090,7 +1090,8 @@ object KruzSupabaseClient {
             "device_name" to prettyName,
             "os_name" to "Android",
             "os_version" to osVer,
-            "app_or_browser" to "Kruz Android",
+            "browser_or_app" to "Kruz Android",
+            "app_version" to com.kruz.app.update.KruzAppUpdater.currentVersionName,
         )
     }
 
@@ -1109,7 +1110,8 @@ object KruzSupabaseClient {
                     .put("device_name", meta["device_name"])
                     .put("os_name", meta["os_name"])
                     .put("os_version", meta["os_version"])
-                    .put("app_or_browser", meta["app_or_browser"])
+                    .put("browser_or_app", meta["browser_or_app"])
+                    .put("app_version", meta["app_version"])
                     .put("is_new_login", isNewLogin)
                 val (code, body) = requestRailwayRaw("POST", "/v1/auth/register-session", payload.toString(), token)
                 if (code !in 200..299) throw IllegalStateException("HTTP $code")
@@ -1126,7 +1128,8 @@ object KruzSupabaseClient {
                 .put("p_device_name", meta["device_name"])
                 .put("p_os_name", meta["os_name"])
                 .put("p_os_version", meta["os_version"])
-                .put("p_app_or_browser", meta["app_or_browser"])
+                .put("p_browser_or_app", meta["browser_or_app"])
+                .put("p_app_version", meta["app_version"])
                 .put("p_is_new_login", isNewLogin),
         ).mapCatching { JSONObject(it) }
     }
@@ -1134,26 +1137,39 @@ object KruzSupabaseClient {
     suspend fun listMyDeviceSessions(context: android.content.Context): Result<List<com.kruz.app.model.KruzDeviceSessionItem>> {
         val key = getOrCreateDeviceKey(context)
         return rpc("list_my_device_sessions", JSONObject().put("p_current_device_key", key)).mapCatching { raw ->
-            val arr = JSONArray(raw)
+            val trimmed = raw.trim()
+            val arr = JSONArray()
+            if (trimmed.startsWith("{")) {
+                val root = JSONObject(trimmed)
+                root.optJSONArray("active")?.let { act ->
+                    for (i in 0 until act.length()) act.optJSONObject(i)?.let { arr.put(it) }
+                }
+                root.optJSONArray("recent_revoked")?.let { rev ->
+                    for (i in 0 until rev.length()) rev.optJSONObject(i)?.let { arr.put(it) }
+                }
+            } else if (trimmed.startsWith("[")) {
+                val parsed = JSONArray(trimmed)
+                for (i in 0 until parsed.length()) parsed.optJSONObject(i)?.let { arr.put(it) }
+            }
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
                     add(
                         com.kruz.app.model.KruzDeviceSessionItem(
                             id = o.optString("id"),
-                            deviceKey = o.optString("device_key"),
-                            platform = o.optString("platform", "android"),
-                            deviceName = o.optString("device_name", "Device"),
-                            osName = o.optString("os_name"),
-                            osVersion = o.optString("os_version"),
-                            appOrBrowser = o.optString("app_or_browser"),
-                            ipAddress = o.optString("ip_address"),
-                            locationLabel = o.optString("location_label"),
-                            status = o.optString("status", "active"),
+                            deviceKey = optClean(o, "device_key").orEmpty(),
+                            platform = optClean(o, "platform") ?: "android",
+                            deviceName = optClean(o, "device_name") ?: "Device",
+                            osName = optClean(o, "os_name").orEmpty(),
+                            osVersion = optClean(o, "os_version").orEmpty(),
+                            appOrBrowser = optClean(o, "browser_or_app") ?: optClean(o, "app_or_browser").orEmpty(),
+                            ipAddress = optClean(o, "ip_address").orEmpty(),
+                            locationLabel = optClean(o, "location_label").orEmpty(),
+                            status = optClean(o, "status") ?: "active",
                             verifiedByUser = o.optBoolean("verified_by_user", false),
                             isCurrent = o.optBoolean("is_current", false),
-                            createdAt = o.optString("created_at"),
-                            lastSeenAt = o.optString("last_seen_at"),
+                            createdAt = optClean(o, "created_at").orEmpty(),
+                            lastSeenAt = optClean(o, "last_active_at") ?: optClean(o, "last_seen_at").orEmpty(),
                             revokedAt = optClean(o, "revoked_at"),
                         ),
                     )
@@ -1176,10 +1192,15 @@ object KruzSupabaseClient {
     suspend fun revokeDeviceSession(sessionId: String): Result<JSONObject> =
         rpc("revoke_device_session", JSONObject().put("p_session_id", sessionId)).mapCatching { JSONObject(it) }
 
-    suspend fun revokeAllOtherDeviceSessions(context: android.content.Context): Result<JSONObject> =
+    suspend fun revokeAllOtherDeviceSessions(
+        context: android.content.Context,
+        includeCurrent: Boolean = false,
+    ): Result<JSONObject> =
         rpc(
             "revoke_all_other_device_sessions",
-            JSONObject().put("p_current_device_key", getOrCreateDeviceKey(context)),
+            JSONObject()
+                .put("p_keep_device_key", getOrCreateDeviceKey(context))
+                .put("p_include_current", includeCurrent),
         ).mapCatching { JSONObject(it) }
 
     suspend fun deleteOwnComment(commentId: String): Result<JSONObject> =

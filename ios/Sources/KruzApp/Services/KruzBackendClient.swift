@@ -1979,13 +1979,15 @@ public final class KruzBackendClient {
     public func registerLoginSession(isNewLogin: Bool = true) async -> [String: Any]? {
         let key = getOrCreateDeviceKey()
         let meta = iosDeviceMetadata()
+        let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
         let payload: [String: Any] = [
             "device_key": key,
             "platform": meta.platform,
             "device_name": meta.deviceName,
             "os_name": meta.osName,
             "os_version": meta.osVersion,
-            "app_or_browser": meta.appOrBrowser,
+            "browser_or_app": meta.appOrBrowser,
+            "app_version": appVersion,
             "is_new_login": isNewLogin,
         ]
         if case .success(let obj) = await railwayRequest(method: "POST", path: "/v1/auth/register-session", body: payload) {
@@ -1997,16 +1999,25 @@ public final class KruzBackendClient {
             "p_device_name": meta.deviceName,
             "p_os_name": meta.osName,
             "p_os_version": meta.osVersion,
-            "p_app_or_browser": meta.appOrBrowser,
+            "p_browser_or_app": meta.appOrBrowser,
+            "p_app_version": appVersion,
             "p_is_new_login": isNewLogin,
         ])
     }
 
     public func listMyDeviceSessions() async -> [KruzDeviceSessionItem] {
         let key = getOrCreateDeviceKey()
-        let rows = await callRPCArray("list_my_device_sessions", body: ["p_current_device_key": key])
+        var rows: [[String: Any]] = []
+        if let res = await callRPC("list_my_device_sessions", body: ["p_current_device_key": key]) {
+            if let act = res["active"] as? [[String: Any]] { rows.append(contentsOf: act) }
+            if let rev = res["recent_revoked"] as? [[String: Any]] { rows.append(contentsOf: rev) }
+        } else {
+            rows = await callRPCArray("list_my_device_sessions", body: ["p_current_device_key": key])
+        }
         return rows.compactMap { o -> KruzDeviceSessionItem? in
             guard let id = o["id"] as? String, !id.isEmpty else { return nil }
+            let browserOrApp = (o["browser_or_app"] as? String) ?? (o["app_or_browser"] as? String) ?? ""
+            let lastSeen = (o["last_active_at"] as? String) ?? (o["last_seen_at"] as? String) ?? ""
             return KruzDeviceSessionItem(
                 id: id,
                 deviceKey: (o["device_key"] as? String) ?? "",
@@ -2014,14 +2025,14 @@ public final class KruzBackendClient {
                 deviceName: (o["device_name"] as? String) ?? "Device",
                 osName: (o["os_name"] as? String) ?? "",
                 osVersion: (o["os_version"] as? String) ?? "",
-                appOrBrowser: (o["app_or_browser"] as? String) ?? "",
+                appOrBrowser: browserOrApp,
                 ipAddress: (o["ip_address"] as? String) ?? "",
                 locationLabel: (o["location_label"] as? String) ?? "",
                 status: (o["status"] as? String) ?? "active",
                 verifiedByUser: (o["verified_by_user"] as? Bool) ?? false,
                 isCurrent: (o["is_current"] as? Bool) ?? false,
                 createdAt: (o["created_at"] as? String) ?? "",
-                lastSeenAt: (o["last_seen_at"] as? String) ?? "",
+                lastSeenAt: lastSeen,
                 revokedAt: o["revoked_at"] as? String
             )
         }
@@ -2042,8 +2053,11 @@ public final class KruzBackendClient {
         await callRPC("revoke_device_session", body: ["p_session_id": sessionId]) != nil
     }
 
-    public func revokeAllOtherDeviceSessions() async -> Bool {
-        await callRPC("revoke_all_other_device_sessions", body: ["p_current_device_key": getOrCreateDeviceKey()]) != nil
+    public func revokeAllOtherDeviceSessions(includeCurrent: Bool = false) async -> Bool {
+        await callRPC("revoke_all_other_device_sessions", body: [
+            "p_keep_device_key": getOrCreateDeviceKey(),
+            "p_include_current": includeCurrent,
+        ]) != nil
     }
 
     public func submitVerificationRequest(requestedTier: String, orgName: String, category: String, officialEmail: String, websiteUrl: String, campus: String, proofUrl: String, notes: String, billingCycle: String) async -> Result<[String: Any], Error> {

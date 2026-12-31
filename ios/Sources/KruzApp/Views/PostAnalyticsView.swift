@@ -39,6 +39,13 @@ struct PostAnalyticsView: View {
                             .foregroundColor(palette.inkSecondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 28)
+                        Button("Retry") { Task { await load() } }
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 9)
+                            .background(Capsule().fill(palette.brand))
+                            .padding(.top, 4)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 70)
@@ -213,7 +220,7 @@ struct PostAnalyticsView: View {
             HStack(spacing: 0) {
                 summaryChip(icon: model.kind == "squad" ? "arrowshape.up.fill" : "heart", value: model.kind == "squad" ? model.score : model.likes, label: model.kind == "squad" ? "Score" : "Likes")
                 Divider().frame(height: 28).overlay(palette.borderHairline)
-                summaryChip(icon: "arrow.2.squarepath", value: model.reposts, label: "Reposts")
+                summaryChip(icon: "arrow.2.squarepath", value: model.reposts + model.quotes, label: "Reposts")
                 Divider().frame(height: 28).overlay(palette.borderHairline)
                 summaryChip(icon: "bubble.left", value: model.replies, label: "Replies")
                 Divider().frame(height: 28).overlay(palette.borderHairline)

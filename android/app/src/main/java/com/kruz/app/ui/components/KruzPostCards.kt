@@ -17,7 +17,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.kruz.app.data.KruzSupabaseClient
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -283,7 +286,14 @@ fun KruzPulsePostCard(
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current
+    val scope = rememberCoroutineScope()
     val isSelfPost = currentUserHandle.isNotBlank() && post.handle.equals(currentUserHandle, ignoreCase = true)
+    fun openAuthorProfile(targetPostId: String, handle: String) {
+        if (handle.isNotBlank() && (currentUserHandle.isBlank() || !handle.equals(currentUserHandle, ignoreCase = true))) {
+            scope.launch { KruzSupabaseClient.recordPostAnalyticsEvent(targetPostId, "profile_visit") }
+        }
+        onOpenProfile(handle)
+    }
 
     @Composable
     fun PulsePartBody(part: PulsePostItem) {
@@ -461,7 +471,7 @@ fun KruzPulsePostCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(11.dp),
             ) {
-                Box(modifier = Modifier.clickable { onOpenProfile(post.handle) }) {
+                Box(modifier = Modifier.clickable { openAuthorProfile(post.id, post.handle) }) {
                     KruzAvatar(
                         initials = post.initials,
                         colorHex = post.accentHex,
@@ -472,7 +482,7 @@ fun KruzPulsePostCard(
                         isSquare = post.isSquareAvatar,
                     )
                 }
-                Column(modifier = Modifier.weight(1f).clickable { onOpenProfile(post.handle) }) {
+                Column(modifier = Modifier.weight(1f).clickable { openAuthorProfile(post.id, post.handle) }) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(post.authorName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (post.verified) VerifiedBadge(size = 13.5.dp, isOrg = post.isSquareAvatar, isGov = post.isGov)
@@ -533,7 +543,7 @@ fun KruzPulsePostCard(
                     horizontalArrangement = Arrangement.spacedBy(11.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    Box(modifier = Modifier.width(38.dp).clickable { onOpenProfile(part.handle) }) {
+                    Box(modifier = Modifier.width(38.dp).clickable { openAuthorProfile(part.id, part.handle) }) {
                         KruzAvatar(
                             initials = part.initials,
                             colorHex = part.accentHex,
@@ -550,7 +560,7 @@ fun KruzPulsePostCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Column(modifier = Modifier.weight(1f).clickable { onOpenProfile(part.handle) }) {
+                            Column(modifier = Modifier.weight(1f).clickable { openAuthorProfile(part.id, part.handle) }) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(part.authorName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     if (part.verified) VerifiedBadge(size = 13.5.dp, isOrg = part.isSquareAvatar, isGov = part.isGov)
@@ -634,6 +644,7 @@ fun KruzSquadPostCard(
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current
+    val scope = rememberCoroutineScope()
     val count = squadTotalComments(item)
     val voteBg = when (item.userVote) { 1 -> p.brand; -1 -> p.downvote; else -> p.bgCard }
     val voteInk = if (item.userVote != 0) Color.White else p.inkPrimary
@@ -696,7 +707,12 @@ fun KruzSquadPostCard(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.clickable { onOpenProfile(item.author) },
+                modifier = Modifier.clickable {
+                    if (!isSelfSquad && item.author.isNotBlank()) {
+                        scope.launch { KruzSupabaseClient.recordPostAnalyticsEvent(item.id, "profile_visit") }
+                    }
+                    onOpenProfile(item.author)
+                },
             ) {
                 KruzAvatar(
                     initials = item.author.take(2),

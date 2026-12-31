@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -117,7 +118,9 @@ private fun KruzBarChart(points: List<Float>, modifier: Modifier = Modifier) {
     val p = LocalKruzPalette.current
     Canvas(modifier = modifier.fillMaxWidth()) {
         if (points.isEmpty()) return@Canvas
-        val max = (points.maxOrNull() ?: 1f).coerceAtLeast(1f)
+        val rawMax = points.maxOrNull() ?: 0f
+        val hasPositive = rawMax > 0f
+        val max = if (hasPositive) rawMax else 1f
         val guideColor = p.borderHairline
         drawLine(guideColor, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1f)
         drawLine(guideColor, Offset(0f, size.height * 0.5f), Offset(size.width, size.height * 0.5f), strokeWidth = 1f)
@@ -125,12 +128,17 @@ private fun KruzBarChart(points: List<Float>, modifier: Modifier = Modifier) {
         val slot = size.width / points.size
         val barW = (slot * 0.58f).coerceAtLeast(6f)
         points.forEachIndexed { idx, v ->
-            val h = ((v / max) * (size.height - 8f)).coerceAtLeast(4f)
+            val h = if (!hasPositive || v <= 0f) 4f else ((v / max) * (size.height - 8f)).coerceAtLeast(4f)
             val left = idx * slot + (slot - barW) / 2f
             val top = size.height - h
-            val isPeak = v == max
+            val isPeak = hasPositive && v == rawMax
+            val barColor = when {
+                !hasPositive || v <= 0f -> p.inkMuted.copy(alpha = 0.25f)
+                isPeak -> p.brand
+                else -> p.emerald.copy(alpha = 0.78f)
+            }
             drawRoundRect(
-                color = if (isPeak) p.brand else p.emerald.copy(alpha = 0.78f),
+                color = barColor,
                 topLeft = Offset(left, top),
                 size = Size(barW, h),
                 cornerRadius = CornerRadius(barW / 3f, barW / 3f),
@@ -196,88 +204,120 @@ fun CreatorStudioScreen(
         if (selectedAssetId != null) selectedAssetId = null else view = "home"
     }
 
-    val localViews = remember(posts) { posts.sumOf { it.views } }
-    val localLikes = remember(posts) { posts.sumOf { it.likes } }
-    val localReplies = remember(posts) { posts.sumOf { it.replies.size } }
-    val localReposts = remember(posts) { posts.sumOf { it.reposts } }
-    val localBookmarks = remember(posts) { posts.count { it.bookmarked } }
+    val cleanSelfHandle = remember(currentUserHandle) { currentUserHandle.trim().removePrefix("@") }
+    val myPosts = remember(posts, cleanSelfHandle) {
+        if (cleanSelfHandle.isBlank()) emptyList()
+        else posts.filter { it.handle.equals(cleanSelfHandle, ignoreCase = true) }
+    }
+    val mySquads = remember(squads, cleanSelfHandle) {
+        if (cleanSelfHandle.isBlank()) emptyList()
+        else squads.filter { it.author.equals(cleanSelfHandle, ignoreCase = true) }
+    }
+    val myReels = remember(reels, cleanSelfHandle) {
+        if (cleanSelfHandle.isBlank()) emptyList()
+        else reels.filter { it.creatorHandle.equals(cleanSelfHandle, ignoreCase = true) }
+    }
+    val localViews = remember(myPosts, mySquads, myReels) {
+        myPosts.sumOf { it.views } + mySquads.sumOf { it.views } + myReels.sumOf { it.views }
+    }
+    val localLikes = remember(myPosts, mySquads, myReels) {
+        myPosts.sumOf { it.likes } + mySquads.sumOf { it.score.coerceAtLeast(0) } + myReels.sumOf { it.likes }
+    }
+    val localReplies = remember(myPosts, mySquads, myReels) {
+        myPosts.sumOf { it.replies.size } + mySquads.sumOf { it.commentCount } + myReels.sumOf { it.commentCount }
+    }
+    val localReposts = remember(myPosts, mySquads, myReels) {
+        myPosts.sumOf { it.reposts } + mySquads.sumOf { it.reposts } + myReels.sumOf { it.shares }
+    }
+    val localBookmarks = remember(myPosts) { myPosts.count { it.bookmarked } }
 
     var remoteTotals by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var remoteDeltas by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var remoteBreakdown by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var remoteTopPosts by remember { mutableStateOf<List<com.kruz.app.model.TopPostAnalyticsItem>>(emptyList()) }
     var remoteSeries by remember { mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
+    var analyticsLoading by remember { mutableStateOf(false) }
+    var analyticsError by remember { mutableStateOf<String?>(null) }
+    var analyticsReloadTick by remember { mutableIntStateOf(0) }
+    var scrubIndex by remember(range, analyticsMetric) { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(range, posts.size) {
+    LaunchedEffect(range, myPosts.size, mySquads.size, myReels.size, analyticsReloadTick) {
         if (KruzSupabaseClient.isSignedIn) {
-            val res = KruzSupabaseClient.fetchMyAnalytics(range).getOrNull()
-            if (res != null) {
-                remoteTotals = res.optJSONObject("totals") ?: res
-                remoteDeltas = res.optJSONObject("deltas")
-                remoteBreakdown = res.optJSONObject("content_breakdown")
-                val arr = res.optJSONArray("series")
-                remoteSeries = buildList {
-                    if (arr != null) {
-                        for (i in 0 until arr.length()) {
-                            arr.optJSONObject(i)?.let { add(it) }
+            analyticsLoading = true
+            analyticsError = null
+            KruzSupabaseClient.fetchMyAnalytics(range)
+                .onSuccess { res ->
+                    remoteTotals = res.optJSONObject("totals") ?: res
+                    remoteDeltas = res.optJSONObject("deltas")
+                    remoteBreakdown = res.optJSONObject("content_breakdown")
+                    val arr = res.optJSONArray("series")
+                    remoteSeries = buildList {
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                arr.optJSONObject(i)?.let { add(it) }
+                            }
                         }
                     }
-                }
-                val tpArr = res.optJSONArray("top_posts")
-                remoteTopPosts = buildList {
-                    if (tpArr != null) {
-                        for (i in 0 until tpArr.length()) {
-                            tpArr.optJSONObject(i)?.let { o ->
-                                val mediaArr = o.optJSONArray("media_json")
-                                val parsedMedia = buildList {
-                                    if (mediaArr != null) {
-                                        for (j in 0 until mediaArr.length()) {
-                                            val mo = mediaArr.optJSONObject(j) ?: continue
-                                            val mUrl = mo.optString("url").takeIf { it.isNotBlank() && it != "null" }
-                                                ?: mo.optString("thumbnail_url").takeIf { it.isNotBlank() && it != "null" }
-                                                ?: continue
-                                            val isVid = mo.optString("type").equals("video", ignoreCase = true) ||
-                                                Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(mUrl)
-                                            add(PostMediaItem(resId = null, url = mUrl, isVideo = isVid))
+                    val tpArr = res.optJSONArray("top_posts")
+                    val videoExt = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE)
+                    remoteTopPosts = buildList {
+                        if (tpArr != null) {
+                            for (i in 0 until tpArr.length()) {
+                                tpArr.optJSONObject(i)?.let { o ->
+                                    val mediaArr = o.optJSONArray("media_json")
+                                    val parsedMedia = buildList {
+                                        if (mediaArr != null) {
+                                            for (j in 0 until mediaArr.length()) {
+                                                val mo = mediaArr.optJSONObject(j) ?: continue
+                                                val mUrl = mo.optString("url").takeIf { it.isNotBlank() && it != "null" }
+                                                    ?: mo.optString("thumbnail_url").takeIf { it.isNotBlank() && it != "null" }
+                                                    ?: continue
+                                                val isVid = mo.optString("type").equals("video", ignoreCase = true) ||
+                                                    videoExt.containsMatchIn(mUrl)
+                                                add(PostMediaItem(resId = null, url = mUrl, isVideo = isVid))
+                                            }
                                         }
                                     }
+                                    val fallbackMedia = o.optString("media_url").takeIf { it.isNotBlank() && it != "null" }
+                                    add(
+                                        com.kruz.app.model.TopPostAnalyticsItem(
+                                            id = o.optString("id"),
+                                            kind = o.optString("kind", "pulse").lowercase(),
+                                            title = o.optString("title").takeIf { it.isNotBlank() && it != "null" },
+                                            body = o.optString("body", ""),
+                                            views = o.optInt("views", o.optInt("impressions", 0)),
+                                            likes = o.optInt("likes", 0),
+                                            replies = o.optInt("replies", 0),
+                                            reposts = o.optInt("reposts", 0),
+                                            bookmarks = o.optInt("bookmarks", 0),
+                                            engagements = o.optInt("engagements", 0),
+                                            engagementRate = o.optDouble("engagement_rate", 0.0),
+                                            mediaUrl = fallbackMedia,
+                                            createdAt = o.optString("created_at", ""),
+                                            communitySlug = o.optString("community_slug").takeIf { it.isNotBlank() && it != "null" },
+                                            communityIconUrl = o.optString("community_icon_url").takeIf { it.isNotBlank() && it != "null" },
+                                            flair = o.optString("flair").takeIf { it.isNotBlank() && it != "null" },
+                                            flairColor = o.optString("flair_color").takeIf { it.isNotBlank() && it != "null" },
+                                            flairTextColor = o.optString("flair_text_color").takeIf { it.isNotBlank() && it != "null" },
+                                            soundTitle = o.optString("sound_title").takeIf { it.isNotBlank() && it != "null" },
+                                            campus = o.optString("campus").takeIf { it.isNotBlank() && it != "null" },
+                                            anonymousMask = o.optBoolean("anonymous_mask", false),
+                                            upvotes = o.optInt("upvotes_count", 0),
+                                            downvotes = o.optInt("downvotes_count", 0),
+                                            mediaItems = if (parsedMedia.isNotEmpty()) parsedMedia else fallbackMedia?.let { listOf(PostMediaItem(resId = null, url = it, isVideo = videoExt.containsMatchIn(it))) } ?: emptyList(),
+                                            editedAt = o.optString("edited_at").takeIf { it.isNotBlank() && it != "null" },
+                                            editCount = o.optInt("edit_count", 0),
+                                        ),
+                                    )
                                 }
-                                val fallbackMedia = o.optString("media_url").takeIf { it.isNotBlank() && it != "null" }
-                                add(
-                                    com.kruz.app.model.TopPostAnalyticsItem(
-                                        id = o.optString("id"),
-                                        kind = o.optString("kind", "pulse").lowercase(),
-                                        title = o.optString("title").takeIf { it.isNotBlank() && it != "null" },
-                                        body = o.optString("body", ""),
-                                        views = o.optInt("views", o.optInt("impressions", 0)),
-                                        likes = o.optInt("likes", 0),
-                                        replies = o.optInt("replies", 0),
-                                        reposts = o.optInt("reposts", 0),
-                                        bookmarks = o.optInt("bookmarks", 0),
-                                        engagements = o.optInt("engagements", 0),
-                                        engagementRate = o.optDouble("engagement_rate", 0.0),
-                                        mediaUrl = fallbackMedia,
-                                        createdAt = o.optString("created_at", ""),
-                                        communitySlug = o.optString("community_slug").takeIf { it.isNotBlank() && it != "null" },
-                                        communityIconUrl = o.optString("community_icon_url").takeIf { it.isNotBlank() && it != "null" },
-                                        flair = o.optString("flair").takeIf { it.isNotBlank() && it != "null" },
-                                        flairColor = o.optString("flair_color").takeIf { it.isNotBlank() && it != "null" },
-                                        flairTextColor = o.optString("flair_text_color").takeIf { it.isNotBlank() && it != "null" },
-                                        soundTitle = o.optString("sound_title").takeIf { it.isNotBlank() && it != "null" },
-                                        campus = o.optString("campus").takeIf { it.isNotBlank() && it != "null" },
-                                        anonymousMask = o.optBoolean("anonymous_mask", false),
-                                        upvotes = o.optInt("upvotes_count", 0),
-                                        downvotes = o.optInt("downvotes_count", 0),
-                                        mediaItems = if (parsedMedia.isNotEmpty()) parsedMedia else fallbackMedia?.let { listOf(PostMediaItem(resId = null, url = it, isVideo = false)) } ?: emptyList(),
-                                        editedAt = o.optString("edited_at").takeIf { it.isNotBlank() && it != "null" },
-                                        editCount = o.optInt("edit_count", 0),
-                                    ),
-                                )
                             }
                         }
                     }
                 }
-            }
+                .onFailure { err ->
+                    analyticsError = com.kruz.app.util.KruzErrorFormatter.friendly(err, "Could not load analytics right now.")
+                }
+            analyticsLoading = false
         }
     }
 
@@ -346,19 +386,19 @@ fun CreatorStudioScreen(
         }
     }
 
-    val reachCurve = remember(remoteSeries, posts, bucketCount, range) {
+    val reachCurve = remember(remoteSeries, myPosts, mySquads, myReels, bucketCount, range) {
         if (remoteSeries.size >= 2) {
             remoteSeries.map { it.optDouble("views", 0.0).toFloat() }
         } else {
             val out = MutableList(bucketCount) { 0f }
-            if (posts.isNotEmpty()) {
-                out[bucketCount - 1] = posts.sumOf { it.views }.toFloat()
+            if (localViews > 0) {
+                out[bucketCount - 1] = localViews.toFloat()
             }
             out
         }
     }
 
-    val activeSeries = remember(remoteSeries, analyticsMetric, reachCurve, posts, followers, bucketCount) {
+    val activeSeries = remember(remoteSeries, analyticsMetric, reachCurve, engTotal, visits, newFollowers, likes, replies, reposts, bookmarks, bucketCount) {
         if (remoteSeries.size >= 2) {
             when (analyticsMetric) {
                 "engagements" -> remoteSeries.map { it.optDouble("engagements", 0.0).toFloat() }
@@ -372,9 +412,13 @@ fun CreatorStudioScreen(
             }
         } else {
             when (analyticsMetric) {
-                "engagements" -> MutableList(bucketCount) { 0f }.also { if (posts.isNotEmpty()) it[bucketCount - 1] = engTotal.toFloat() }
-                "visits" -> MutableList(bucketCount) { 0f }.also { it[bucketCount - 1] = visits.toFloat() }
-                "followers" -> MutableList(bucketCount) { 0f }.also { it[bucketCount - 1] = newFollowers.toFloat() }
+                "engagements" -> MutableList(bucketCount) { 0f }.also { if (engTotal > 0) it[bucketCount - 1] = engTotal.toFloat() }
+                "visits" -> MutableList(bucketCount) { 0f }.also { if (visits > 0) it[bucketCount - 1] = visits.toFloat() }
+                "followers" -> MutableList(bucketCount) { 0f }.also { if (newFollowers > 0) it[bucketCount - 1] = newFollowers.toFloat() }
+                "likes" -> MutableList(bucketCount) { 0f }.also { if (likes > 0) it[bucketCount - 1] = likes.toFloat() }
+                "replies" -> MutableList(bucketCount) { 0f }.also { if (replies > 0) it[bucketCount - 1] = replies.toFloat() }
+                "reposts" -> MutableList(bucketCount) { 0f }.also { if (reposts > 0) it[bucketCount - 1] = reposts.toFloat() }
+                "bookmarks" -> MutableList(bucketCount) { 0f }.also { if (bookmarks > 0) it[bucketCount - 1] = bookmarks.toFloat() }
                 else -> reachCurve
             }
         }
@@ -465,7 +509,13 @@ fun CreatorStudioScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("28-day reach", color = p.inkMuted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                    val rangeTitle = when (range) {
+                                        "7D" -> "7-day reach"
+                                        "90D" -> "90-day reach"
+                                        "1Y" -> "12-month reach"
+                                        else -> "28-day reach"
+                                    }
+                                    Text(rangeTitle, color = p.inkMuted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                                     Text("Analytics →", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                                 val reachLabel = when {
@@ -475,9 +525,23 @@ fun CreatorStudioScreen(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(reachLabel, color = p.inkPrimary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.9).sp)
-                                    if (views > 0) {
+                                    val totalMyPosts = remoteBreakdown?.let { it.optInt("total_posts_count", it.optInt("posts_count", 0)) }
+                                        ?: (myPosts.size + mySquads.size + myReels.size)
+                                    if (viewsDeltaPct != null) {
+                                        val isNeg = viewsDeltaPct < 0
                                         Text(
-                                            "${posts.size} posts",
+                                            "${if (isNeg) "" else "+"}${String.format("%.1f%%", viewsDeltaPct)}",
+                                            color = if (isNeg) p.crimson else p.emerald,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (isNeg) Color(0x1FEF4444) else Color(0x1F10B981))
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    } else if (totalMyPosts > 0) {
+                                        Text(
+                                            "$totalMyPosts ${if (totalMyPosts == 1) "post" else "posts"}",
                                             color = p.emerald,
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
@@ -488,7 +552,7 @@ fun CreatorStudioScreen(
                                         )
                                     }
                                 }
-                                KruzAreaLineChart(reachCurve, positive = views >= 0, modifier = Modifier.height(64.dp))
+                                KruzAreaLineChart(reachCurve, positive = (viewsDeltaPct ?: 0.0) >= 0.0, modifier = Modifier.height(64.dp))
                                 HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -799,6 +863,30 @@ fun CreatorStudioScreen(
                             }
                         }
 
+                        if (analyticsError != null && remoteTotals == null) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(p.bgSubtle)
+                                        .border(1.dp, p.crimson.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(analyticsError!!, color = p.inkSecondary, fontSize = 12.5.sp, modifier = Modifier.weight(1f).padding(end = 10.dp))
+                                    Text(
+                                        "Retry",
+                                        color = p.brand,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable { analyticsReloadTick++ },
+                                    )
+                                }
+                            }
+                        }
+
                         // Interactive Metric & Line/Bar Chart Card
                         item {
                             Column(
@@ -867,21 +955,59 @@ fun CreatorStudioScreen(
                                     }
                                 }
 
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text(activeHeadline, color = p.inkPrimary, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp)
-                                    Text(
-                                        activeDelta,
-                                        color = p.emerald,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.clip(CircleShape).background(Color(0x1F10B981)).padding(horizontal = 8.dp, vertical = 3.dp),
-                                    )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        val scrubbedVal = scrubIndex?.let { idx -> activeSeries.getOrNull(idx) }
+                                        val displayVal = if (scrubbedVal != null) String.format("%,d", scrubbedVal.toInt()) else activeHeadline
+                                        val scrubbedLabel = scrubIndex?.let { idx -> remoteSeries.getOrNull(idx)?.optString("label") }
+                                        Text(displayVal, color = p.inkPrimary, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp)
+                                        if (!scrubbedLabel.isNullOrBlank()) {
+                                            Text(
+                                                scrubbedLabel,
+                                                color = p.brand,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.clip(CircleShape).background(p.brand.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        } else {
+                                            val deltaFg = when {
+                                                activeDeltaPct != null && activeDeltaPct < 0 -> p.crimson
+                                                activeDeltaPct != null && activeDeltaPct >= 0 -> p.emerald
+                                                else -> p.inkMuted
+                                            }
+                                            val deltaBg = when {
+                                                activeDeltaPct != null && activeDeltaPct < 0 -> Color(0x1FEF4444)
+                                                activeDeltaPct != null && activeDeltaPct >= 0 -> Color(0x1F10B981)
+                                                else -> p.bgCard
+                                            }
+                                            Text(
+                                                activeDelta,
+                                                color = deltaFg,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.clip(CircleShape).background(deltaBg).padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
+                                    if (analyticsLoading) {
+                                        CircularProgressIndicator(color = p.brand, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                    }
                                 }
 
                                 if (chartMode == "bar") {
                                     KruzBarChart(activeSeries, modifier = Modifier.height(124.dp))
                                 } else {
-                                    KruzAreaLineChart(activeSeries, positive = true, modifier = Modifier.height(124.dp))
+                                    KruzAreaLineChart(
+                                        activeSeries,
+                                        positive = (activeDeltaPct ?: 0.0) >= 0.0,
+                                        scrubIndex = scrubIndex,
+                                        onScrub = { scrubIndex = it },
+                                        modifier = Modifier.height(124.dp),
+                                    )
                                 }
 
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -920,11 +1046,12 @@ fun CreatorStudioScreen(
                                 ) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text("Engagement breakdown", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
-                                        val totalPostsPub = remoteBreakdown?.optInt("posts_count", 0) ?: posts.size
+                                        val totalPostsPub = remoteBreakdown?.let { it.optInt("total_posts_count", it.optInt("posts_count", 0)) }
+                                            ?: (myPosts.size + mySquads.size + myReels.size)
                                         Text("$totalPostsPub published", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                     listOf(
-                                        Triple("Likes", likes, p.brand),
+                                        Triple("Likes & upvotes", likes, p.brand),
                                         Triple("Replies", replies, p.emerald),
                                         Triple("Reposts", reposts, Color(0xFF3B82F6)),
                                         Triple("Bookmarks", bookmarks, Color(0xFFA855F7)),
@@ -948,9 +1075,12 @@ fun CreatorStudioScreen(
                                     if (remoteBreakdown != null) {
                                         HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline, modifier = Modifier.padding(top = 2.dp))
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("Pulse: ${remoteBreakdown!!.optInt("pulse_count", 0)}", color = p.inkMuted, fontSize = 11.5.sp)
-                                            Text("Squads: ${remoteBreakdown!!.optInt("squad_count", 0)}", color = p.inkMuted, fontSize = 11.5.sp)
-                                            Text("Reels: ${remoteBreakdown!!.optInt("reel_count", 0)}", color = p.inkMuted, fontSize = 11.5.sp)
+                                            val pCnt = remoteBreakdown?.let { it.optInt("total_pulse_count", it.optInt("pulse_count", 0)) } ?: 0
+                                            val sCnt = remoteBreakdown?.let { it.optInt("total_squad_count", it.optInt("squad_count", 0)) } ?: 0
+                                            val rCnt = remoteBreakdown?.let { it.optInt("total_reel_count", it.optInt("reel_count", 0)) } ?: 0
+                                            Text("Pulse: $pCnt", color = p.inkMuted, fontSize = 11.5.sp)
+                                            Text("Squads: $sCnt", color = p.inkMuted, fontSize = 11.5.sp)
+                                            Text("Reels: $rCnt", color = p.inkMuted, fontSize = 11.5.sp)
                                         }
                                     }
                                 }
@@ -1006,7 +1136,7 @@ fun CreatorStudioScreen(
                                                 title = tp.title.orEmpty(),
                                                 body = tp.body,
                                                 mediaItems = tp.mediaItems,
-                                                score = tp.upvotes,
+                                                score = tp.upvotes - tp.downvotes,
                                                 downvotes = tp.downvotes,
                                                 reposts = tp.reposts,
                                                 commentCount = tp.replies,
@@ -1735,6 +1865,11 @@ private fun StudioKzHubTile(
 @Composable
 private fun BentoMetricCard(label: String, value: String, delta: String, modifier: Modifier = Modifier) {
     val p = LocalKruzPalette.current
+    val deltaColor = when {
+        delta.startsWith("-") -> p.crimson
+        delta.startsWith("+") -> p.emerald
+        else -> p.inkMuted
+    }
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
@@ -1745,7 +1880,7 @@ private fun BentoMetricCard(label: String, value: String, delta: String, modifie
     ) {
         Text(label, color = p.inkMuted, fontSize = 12.sp)
         Text(value, color = p.inkPrimary, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
-        Text(delta, color = p.emerald, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+        Text(delta, color = deltaColor, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
     }
 }
 

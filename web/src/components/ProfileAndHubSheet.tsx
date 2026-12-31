@@ -17,6 +17,7 @@ import {
   SignOut,
   Sun,
   User,
+  X,
 } from '@phosphor-icons/react';
 import {
   confirmLoginSession,
@@ -233,12 +234,91 @@ export function ProfileAndHubSheet({
     },
   ];
 
-  const visibleCategories = categories.filter(
-    (c) =>
-      !query.trim() ||
-      c.title.toLowerCase().includes(query.toLowerCase()) ||
-      c.subtitle.toLowerCase().includes(query.toLowerCase()),
-  );
+  const queryTokens = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  const isSearching = queryTokens.length > 0;
+
+  const subSettings: Array<{
+    id: string;
+    sectionId: Exclude<SettingsSection, null>;
+    sectionTitle: string;
+    title: string;
+    subtitle: string;
+    icon: typeof User;
+    keywords: string[];
+  }> = [
+    // Account
+    { id: 'acc-name', sectionId: 'account', sectionTitle: 'Your account', title: 'Display name', subtitle: 'View your profile display name', icon: User, keywords: ['name', 'profile', 'identity'] },
+    { id: 'acc-handle', sectionId: 'account', sectionTitle: 'Your account', title: 'Username', subtitle: user.handle ? `@${user.handle}` : 'Your unique handle', icon: User, keywords: ['username', 'handle', '@', 'tag'] },
+    { id: 'acc-email', sectionId: 'account', sectionTitle: 'Your account', title: 'Email', subtitle: emailDisplay, icon: User, keywords: ['email', 'mail', 'login'] },
+    { id: 'acc-campus', sectionId: 'account', sectionTitle: 'Your account', title: 'Campus / School', subtitle: user.campus || 'Selected university or campus', icon: User, keywords: ['school', 'university', 'campus', 'college'] },
+    { id: 'acc-dept', sectionId: 'account', sectionTitle: 'Your account', title: 'Department & level', subtitle: 'Academic department and current level', icon: User, keywords: ['department', 'faculty', 'level', 'study'] },
+    { id: 'acc-bio', sectionId: 'account', sectionTitle: 'Your account', title: 'Bio', subtitle: 'About text shown on your profile', icon: User, keywords: ['bio', 'about', 'description'] },
+    { id: 'acc-location', sectionId: 'account', sectionTitle: 'Your account', title: 'Location', subtitle: 'City or campus location', icon: User, keywords: ['location', 'city', 'area'] },
+    { id: 'acc-website', sectionId: 'account', sectionTitle: 'Your account', title: 'Website', subtitle: 'External link on your profile', icon: User, keywords: ['website', 'link', 'url'] },
+    { id: 'acc-tier', sectionId: 'account', sectionTitle: 'Your account', title: 'Account tier & verification', subtitle: `${tierLabel} · Verification status`, icon: User, keywords: ['tier', 'verified', 'verification', 'badge', 'premium', 'pro', 'subscription', 'plan'] },
+    ...(user.affiliatedOrg ? [{ id: 'acc-aff', sectionId: 'account' as const, sectionTitle: 'Your account', title: 'Affiliated organization', subtitle: user.affiliatedOrg, icon: User, keywords: ['affiliate', 'organization', 'org', 'badge'] }] : []),
+    { id: 'acc-id', sectionId: 'account', sectionTitle: 'Your account', title: 'Account ID', subtitle: 'Copy your unique account identifier', icon: User, keywords: ['id', 'uuid', 'copy', 'support'] },
+    ...(isOrg ? [{ id: 'acc-shape', sectionId: 'account' as const, sectionTitle: 'Your account', title: 'Avatar shape', subtitle: 'Organizations can choose square or circle', icon: PaintBrush, keywords: ['avatar', 'square', 'circle', 'frame', 'shape', 'org'] }] : []),
+    ...(onEditProfile ? [{ id: 'acc-edit', sectionId: 'account' as const, sectionTitle: 'Your account', title: 'Edit profile', subtitle: 'Update name, photo, banner, bio & campus', icon: User, keywords: ['edit', 'photo', 'banner', 'picture', 'avatar'] }] : []),
+    ...(onSendPasswordReset ? [{ id: 'acc-reset', sectionId: 'account' as const, sectionTitle: 'Your account', title: 'Send password reset email', subtitle: 'Reset your account password via email', icon: LockSimple, keywords: ['password', 'reset', 'forgot', 'security', 'change password'] }] : []),
+    // Devices
+    { id: 'dev-active', sectionId: 'devices', sectionTitle: 'Devices & active sessions', title: 'Active logged-in devices', subtitle: 'Review browsers & phones signed into your account', icon: ShieldCheck, keywords: ['device', 'devices', 'session', 'sessions', 'login', 'logged in', 'active', 'security', 'phone', 'browser'] },
+    { id: 'dev-confirm', sectionId: 'devices', sectionTitle: 'Devices & active sessions', title: 'Verify login (Yes, it was me)', subtitle: 'Confirm recognized devices from security alerts', icon: ShieldCheck, keywords: ['verify', 'recognize', 'was me', 'alert', 'login alert'] },
+    { id: 'dev-revoke', sectionId: 'devices', sectionTitle: 'Devices & active sessions', title: 'Log out a device remotely', subtitle: 'Sign out any individual browser or phone', icon: ShieldCheck, keywords: ['revoke', 'remote', 'sign out', 'kick', 'remove'] },
+    { id: 'dev-revoke-all', sectionId: 'devices', sectionTitle: 'Devices & active sessions', title: 'Log out all other devices', subtitle: 'Sign out everywhere else or on all devices', icon: ShieldCheck, keywords: ['logout all', 'log out all', 'everywhere', 'sessions', 'security'] },
+    { id: 'dev-recent', sectionId: 'devices', sectionTitle: 'Devices & active sessions', title: 'Recently logged out devices', subtitle: 'View recently revoked sessions', icon: ShieldCheck, keywords: ['recent', 'revoked', 'signed out', 'history'] },
+    // DM Privacy
+    { id: 'dm-who', sectionId: 'dm_privacy', sectionTitle: 'Direct messages', title: 'Who can message you', subtitle: 'Everyone, verified, campus, following, mutuals, subscribers or no one', icon: ChatCircle, keywords: ['dm', 'dms', 'message', 'messages', 'inbox', 'everyone', 'verified', 'campus', 'following', 'mutuals', 'subscribers', 'nobody', 'no one'] },
+    { id: 'dm-age', sectionId: 'dm_privacy', sectionTitle: 'Direct messages', title: 'Minimum account age', subtitle: 'Block throwaway accounts (Any age, 7+ days, 30+ days)', icon: ChatCircle, keywords: ['spam', 'throwaway', 'new accounts', 'age', 'filter', '7', '30', 'days'] },
+    { id: 'dm-route', sectionId: 'dm_privacy', sectionTitle: 'Direct messages', title: 'Filter non-mutuals to Requests', subtitle: 'Review first messages before they enter your inbox', icon: ChatCircle, keywords: ['requests', 'non-mutual', 'filter', 'inbox', 'spam'] },
+    { id: 'dm-media', sectionId: 'dm_privacy', sectionTitle: 'Direct messages', title: 'Allow media in requests', subtitle: 'Photos, videos & voice notes from pending senders', icon: ChatCircle, keywords: ['media', 'photos', 'videos', 'voice', 'requests'] },
+    { id: 'dm-receipts', sectionId: 'dm_privacy', sectionTitle: 'Direct messages', title: 'Read receipts in requests', subtitle: 'Keep pending messages unseen until accepted', icon: ChatCircle, keywords: ['read', 'receipts', 'seen', 'requests'] },
+    { id: 'dm-groups', sectionId: 'dm_privacy', sectionTitle: 'Direct messages', title: 'Who can add you to groups', subtitle: 'Control group chat invite permissions', icon: ChatCircle, keywords: ['group', 'groups', 'invite', 'add', 'chat'] },
+    // AI Privacy (dynamic)
+    ...aiSwitches.map((sw) => ({
+      id: `ai-${sw.key}`,
+      sectionId: 'privacy' as const,
+      sectionTitle: 'Privacy & AI permissions',
+      title: AI_HUMAN_LABELS[sw.key] || sw.label,
+      subtitle: sw.description,
+      icon: LockSimple,
+      keywords: ['ai', 'agent', 'agents', 'privacy', 'permission', 'permissions', 'data', sw.key, sw.label],
+    })),
+    // Notifications (all toggles + contacts + test)
+    ...NOTIF_TOGGLE_ITEMS.map((item) => ({
+      id: `nt-${item.key}`,
+      sectionId: 'notifications' as const,
+      sectionTitle: 'Notifications',
+      title: item.title,
+      subtitle: item.sub,
+      icon: Bell,
+      keywords: ['notification', 'notifications', 'alert', 'alerts', 'push', String(item.key).replace(/_/g, ' ')],
+    })),
+    { id: 'nt-contacts', sectionId: 'notifications', sectionTitle: 'Notifications', title: 'Contacts & Discovery', subtitle: 'Sync or delete hashed contacts to find friends', icon: Bell, keywords: ['contacts', 'sync', 'discovery', 'phonebook', 'address book', 'delete contacts', 'friends'] },
+    ...(onSendTestNotification ? [{ id: 'nt-test', sectionId: 'notifications' as const, sectionTitle: 'Notifications', title: 'Send test notification', subtitle: 'Verify alerts appear immediately', icon: Bell, keywords: ['test', 'diagnostics', 'debug', 'push'] }] : []),
+    // Display
+    { id: 'dsp-theme', sectionId: 'display', sectionTitle: 'Display & data saver', title: 'Appearance & theme', subtitle: `Choose Black, Dim or Light (currently ${themeLabel})`, icon: PaintBrush, keywords: ['appearance', 'theme', 'dark', 'dark mode', 'light', 'dim', 'black', 'amoled', 'oled', 'color', 'contrast'] },
+    { id: 'dsp-saver', sectionId: 'display', sectionTitle: 'Display & data saver', title: 'Data Saver Mode', subtitle: `Drops Reels to 360p & defaults VibeMatch to Voice (${dataSaver ? 'ON' : 'OFF'})`, icon: PaintBrush, keywords: ['data', 'saver', 'bandwidth', '360p', 'video', 'low data', 'voice', 'reels'] },
+    // About
+    { id: 'abt-ver', sectionId: 'about', sectionTitle: 'Additional resources', title: 'Kruz Social version & terms', subtitle: 'Version 1.0.0 · About Kruz & campus terms', icon: Info, keywords: ['about', 'version', 'build', 'kruz', 'info', 'terms'] },
+  ];
+
+  const visibleCategories = categories.filter((c) => {
+    if (!isSearching) return true;
+    const hay = `${c.title} ${c.subtitle}`.toLowerCase();
+    return queryTokens.every((tok) => hay.includes(tok));
+  });
+
+  const visibleSubSettings = isSearching
+    ? subSettings.filter((item) => {
+        const hay = `${item.title} ${item.subtitle} ${item.sectionTitle} ${item.keywords.join(' ')}`.toLowerCase();
+        return queryTokens.every((tok) => hay.includes(tok));
+      })
+    : [];
 
   const headerTitle =
     section === 'account'
@@ -297,46 +377,156 @@ export function ProfileAndHubSheet({
         {section === null && (
           <>
             <div style={{ padding: '12px 16px 8px' }}>
-              <div className="search-pill">
+              <div
+                className="search-pill"
+                style={{
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-hairline)',
+                  height: 44,
+                }}
+              >
                 <MagnifyingGlass size={16} />
                 <input
-                  placeholder="Search settings"
+                  placeholder="Search settings & options"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
+                {query.length > 0 && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setQuery('')}
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: '50%',
+                      background: 'var(--bg-subtle)',
+                      color: 'var(--ink-secondary)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <X size={11} weight="bold" />
+                  </button>
+                )}
               </div>
             </div>
 
             <div className="settings-list">
-              {visibleCategories.map((c) => {
-                const Icon = c.icon;
-                return (
-                  <button
-                    key={c.id}
-                    className="settings-row"
-                    onClick={() => setSection(c.id)}
-                  >
-                    <Icon size={22} weight="regular" color="var(--ink-secondary)" style={{ flexShrink: 0 }} />
-                    <div className="settings-row-copy">
-                      <div className="settings-row-title">{c.title}</div>
-                      <div className="settings-row-sub">{c.subtitle}</div>
-                    </div>
-                    <CaretRight size={16} weight="bold" color="var(--ink-muted)" style={{ flexShrink: 0 }} />
-                  </button>
-                );
-              })}
-              {onLogout && !query.trim() && (
-                <button
-                  className="settings-row"
-                  onClick={onLogout}
-                  style={{ marginTop: 8, borderTop: '1px solid var(--border-hairline)' }}
-                >
-                  <SignOut size={22} weight="regular" color="#FF4F04" style={{ flexShrink: 0 }} />
-                  <div className="settings-row-copy">
-                    <div className="settings-row-title" style={{ color: '#FF4F04' }}>Log out</div>
-                    <div className="settings-row-sub">Return to welcome & sign in again</div>
+              {!isSearching ? (
+                <>
+                  {categories.map((c) => {
+                    const Icon = c.icon;
+                    return (
+                      <button
+                        key={c.id}
+                        className="settings-row"
+                        onClick={() => setSection(c.id)}
+                      >
+                        <Icon size={22} weight="regular" color="var(--ink-secondary)" style={{ flexShrink: 0 }} />
+                        <div className="settings-row-copy">
+                          <div className="settings-row-title">{c.title}</div>
+                          <div className="settings-row-sub">{c.subtitle}</div>
+                        </div>
+                        <CaretRight size={16} weight="bold" color="var(--ink-muted)" style={{ flexShrink: 0 }} />
+                      </button>
+                    );
+                  })}
+                  {onLogout && (
+                    <button
+                      className="settings-row"
+                      onClick={onLogout}
+                      style={{ marginTop: 8, borderTop: '1px solid var(--border-hairline)' }}
+                    >
+                      <SignOut size={22} weight="regular" color="#FF4F04" style={{ flexShrink: 0 }} />
+                      <div className="settings-row-copy">
+                        <div className="settings-row-title" style={{ color: '#FF4F04' }}>Log out</div>
+                        <div className="settings-row-sub">Return to welcome &amp; sign in again</div>
+                      </div>
+                    </button>
+                  )}
+                </>
+              ) : visibleCategories.length === 0 && visibleSubSettings.length === 0 ? (
+                <div style={{ padding: '48px 24px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                  <MagnifyingGlass size={28} color="var(--ink-muted)" />
+                  <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                    No settings match &ldquo;{query}&rdquo;
                   </div>
-                </button>
+                  <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                    Try searching for theme, password, devices, push, DMs, AI, or data saver.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    style={{
+                      marginTop: 4,
+                      padding: '8px 18px',
+                      borderRadius: 99,
+                      background: 'var(--btn-solid-bg)',
+                      color: 'var(--btn-solid-ink)',
+                      fontSize: 13,
+                      fontWeight: 700,
+                    }}
+                  >
+                    Clear search
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {visibleCategories.length > 0 && visibleSubSettings.length > 0 && (
+                    <div style={{ padding: '14px 16px 6px', fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                      Sections
+                    </div>
+                  )}
+                  {visibleCategories.map((c) => {
+                    const Icon = c.icon;
+                    return (
+                      <button
+                        key={`cat-${c.id}`}
+                        className="settings-row"
+                        onClick={() => setSection(c.id)}
+                      >
+                        <Icon size={21} weight="regular" color="var(--ink-secondary)" style={{ flexShrink: 0 }} />
+                        <div className="settings-row-copy">
+                          <div className="settings-row-title">{c.title}</div>
+                          <div className="settings-row-sub">{c.subtitle}</div>
+                        </div>
+                        <CaretRight size={15} weight="bold" color="var(--ink-muted)" style={{ flexShrink: 0 }} />
+                      </button>
+                    );
+                  })}
+                  {visibleSubSettings.length > 0 && (
+                    <>
+                      <div style={{ padding: '14px 16px 6px', fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                        Settings
+                      </div>
+                      {visibleSubSettings.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <button
+                            key={`sub-${item.id}`}
+                            className="settings-row"
+                            onClick={() => setSection(item.sectionId)}
+                          >
+                            <Icon size={20} weight="regular" color="var(--ink-secondary)" style={{ flexShrink: 0 }} />
+                            <div className="settings-row-copy">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <span className="settings-row-title">{item.title}</span>
+                                <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-secondary)', background: 'var(--bg-card)', borderRadius: 99, padding: '2px 8px' }}>
+                                  {item.sectionTitle}
+                                </span>
+                              </div>
+                              <div className="settings-row-sub">{item.subtitle}</div>
+                            </div>
+                            <CaretRight size={14} weight="bold" color="var(--ink-muted)" style={{ flexShrink: 0 }} />
+                          </button>
+                        );
+                      })}
+                    </>
+                  )}
+                </>
               )}
             </div>
           </>

@@ -38,6 +38,7 @@ export function PostAnalyticsModal({ postId, onClose, onOpenPost }: PostAnalytic
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<PostAnalyticsData | null>(null);
   const [infoTip, setInfoTip] = useState<{ title: string; body: string } | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -58,7 +59,7 @@ export function PostAnalyticsModal({ postId, onClose, onOpenPost }: PostAnalytic
     return () => {
       active = false;
     };
-  }, [postId]);
+  }, [postId, reloadTick]);
 
   const firstMedia = data?.post.media_json?.[0];
   const mediaThumb = firstMedia?.thumbnail_url || firstMedia?.url;
@@ -185,11 +186,18 @@ export function PostAnalyticsModal({ postId, onClose, onOpenPost }: PostAnalytic
           )}
 
           {!loading && (error || !data) && (
-            <div style={{ padding: 36, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+            <div style={{ padding: 36, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
               <ViewsGlyph size={34} color="var(--ink-muted)" />
               <div style={{ color: 'var(--ink-secondary)', fontSize: 14 }}>
                 {error || 'Post analytics are only available for your own posts.'}
               </div>
+              <button
+                type="button"
+                onClick={() => setReloadTick((t) => t + 1)}
+                style={{ padding: '8px 18px', borderRadius: 99, background: 'var(--brand)', color: '#fff', fontSize: 13, fontWeight: 700 }}
+              >
+                Retry
+              </button>
             </div>
           )}
 
@@ -322,7 +330,11 @@ export function PostAnalyticsModal({ postId, onClose, onOpenPost }: PostAnalytic
                     </div>
                   )}
                   {mediaThumb && (
-                    <img src={mediaThumb} alt="" style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 12, marginTop: 2 }} />
+                    /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(mediaThumb) ? (
+                      <video src={`${mediaThumb}#t=0.5`} muted playsInline preload="metadata" style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 12, marginTop: 2, pointerEvents: 'none' }} />
+                    ) : (
+                      <img src={mediaThumb} alt="" style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 12, marginTop: 2 }} />
+                    )
                   )}
                 </button>
               ) : (
@@ -373,11 +385,15 @@ export function PostAnalyticsModal({ postId, onClose, onOpenPost }: PostAnalytic
                     </div>
                   )}
                   {mediaThumb && (
-                    <img
-                      src={mediaThumb}
-                      alt=""
-                      style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 14, marginTop: 2 }}
-                    />
+                    /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(mediaThumb) ? (
+                      <video src={`${mediaThumb}#t=0.5`} muted playsInline preload="metadata" style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 14, marginTop: 2, pointerEvents: 'none' }} />
+                    ) : (
+                      <img
+                        src={mediaThumb}
+                        alt=""
+                        style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 14, marginTop: 2 }}
+                      />
+                    )
                   )}
                 </button>
               )}
@@ -465,7 +481,7 @@ export function PostAnalyticsModal({ postId, onClose, onOpenPost }: PostAnalytic
                 )}
               </div>
 
-              {data.series.length > 0 && data.series.some((s) => s.impressions > 0) && (
+              {data.series.length > 0 && (
                 <div
                   style={{
                     padding: 14,
@@ -477,28 +493,41 @@ export function PostAnalyticsModal({ postId, onClose, onOpenPost }: PostAnalytic
                     gap: 10,
                   }}
                 >
-                  <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-secondary)' }}>
-                    Last 7 days impressions
-                  </span>
-                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 84 }}>
-                    {data.series.map((pt) => {
-                      const pct = pt.impressions === 0 ? 4 : Math.max(8, (pt.impressions / maxSeries) * 100);
-                      const isPeak = pt.impressions === maxSeries && maxSeries > 0;
-                      return (
-                        <div key={pt.label} title={`${pt.label}: ${pt.impressions}`} style={{ flex: 1, height: '100%', display: 'flex', alignItems: 'flex-end' }}>
-                          <div
-                            style={{
-                              width: '100%',
-                              height: `${pct}%`,
-                              borderRadius: 5,
-                              background: isPeak ? 'var(--brand)' : 'var(--ink-muted)',
-                              opacity: isPeak ? 1 : 0.45,
-                            }}
-                          />
-                        </div>
-                      );
-                    })}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-secondary)' }}>
+                      Last 7 days impressions
+                    </span>
+                    {data.series.some((s) => s.impressions > 0) && (
+                      <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--brand)' }}>
+                        Peak {fmtNum(maxSeries)}
+                      </span>
+                    )}
                   </div>
+                  {data.series.some((s) => s.impressions > 0) ? (
+                    <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 84 }}>
+                      {data.series.map((pt) => {
+                        const pct = pt.impressions <= 0 ? 4 : Math.max(8, (pt.impressions / maxSeries) * 100);
+                        const isPeak = pt.impressions > 0 && pt.impressions === maxSeries;
+                        return (
+                          <div key={pt.label} title={`${pt.label}: ${pt.impressions}`} style={{ flex: 1, height: '100%', display: 'flex', alignItems: 'flex-end' }}>
+                            <div
+                              style={{
+                                width: '100%',
+                                height: `${pct}%`,
+                                borderRadius: 5,
+                                background: isPeak ? 'var(--brand)' : 'var(--ink-muted)',
+                                opacity: pt.impressions <= 0 ? 0.22 : isPeak ? 1 : 0.48,
+                              }}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '6px 0' }}>
+                      No impressions logged in the last 7 days
+                    </div>
+                  )}
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--ink-muted)' }}>
                     <span>{data.series[0]?.label}</span>
                     <span>{data.series[data.series.length - 1]?.label}</span>

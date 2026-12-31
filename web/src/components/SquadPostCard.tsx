@@ -10,6 +10,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import type { CommunityItem, PostMediaItem, SquadComment, SquadPost } from '../types';
+import { recordPostAnalyticsEvent } from '../services/kruzApi';
 import { fmtCompactCount } from '../utils/formatCount';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, KzCoinMark, VerifiedSeal, ViewsGlyph, VoteDownGlyph, VoteUpGlyph } from './Icons';
@@ -225,7 +226,11 @@ export const SquadPostCard = memo(function SquadPostCard({
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-          if (!pAnon) onOpenProfile?.(post.author);
+          if (!pAnon) {
+            const isSelfSq = Boolean(currentUserHandle && post.author.toLowerCase() === currentUserHandle.toLowerCase());
+            if (!isSelfSq && post.id) void recordPostAnalyticsEvent(post.id, 'profile_visit');
+            onOpenProfile?.(post.author);
+          }
         }}
         style={{
           display: 'inline-flex',
