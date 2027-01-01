@@ -35,6 +35,12 @@ import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.AiAgentSwitchItem
 import com.kruz.app.model.NotificationPrefs
 import com.kruz.app.model.SubscriptionTier
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.kruz.app.ui.components.KruzCenteredFeedContainer
+import com.kruz.app.ui.components.KruzPosture
+import com.kruz.app.ui.components.KruzTwoPaneLayout
+import com.kruz.app.ui.components.LocalKruzLayoutInfo
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzIcons
@@ -150,7 +156,9 @@ fun SettingsPrivacySheet(
     var section by remember(initialSection) { mutableStateOf(initialSection) }
     var query by remember { mutableStateOf("") }
 
-    BackHandler(enabled = section != null) { section = null }
+    val layout = LocalKruzLayoutInfo.current
+    val useTwoPaneNav = layout.contentWidthDp >= 720.dp || layout.posture == KruzPosture.BOOK
+    BackHandler(enabled = !useTwoPaneNav && section != null) { section = null }
 
     val aiEnabled = aiSwitches.count { it.enabled }
     val showOrgAffiliates = isOrgAccount
@@ -323,7 +331,8 @@ fun SettingsPrivacySheet(
         else -> "Settings"
     }
 
-    Column(
+    val rootLayout = LocalKruzLayoutInfo.current
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(p.bgCanvas)
@@ -334,6 +343,20 @@ fun SettingsPrivacySheet(
             )
             .navigationBarsPadding(),
     ) {
+    val isTwoPane = maxWidth >= 720.dp || rootLayout.posture == KruzPosture.BOOK
+    val effectiveDetailSection = if (isTwoPane) (section ?: "account") else section
+    val effectiveHeaderTitle = when (effectiveDetailSection) {
+        "account" -> "Your account"
+        "affiliates" -> "Organization affiliates"
+        "dm_privacy" -> "Direct messages"
+        "privacy" -> "Privacy & AI permissions"
+        "devices" -> "Devices & active sessions"
+        "notifications" -> "Notifications"
+        "display" -> "Display & data saver"
+        "about" -> "Additional resources"
+        else -> "Settings"
+    }
+    Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
             Row(
                 modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
@@ -345,21 +368,21 @@ fun SettingsPrivacySheet(
                         .size(34.dp)
                         .clip(CircleShape)
                         .background(p.bgCard)
-                        .clickable { if (section != null) section = null else onClose() },
+                        .clickable { if (!isTwoPane && section != null) section = null else onClose() },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
                 }
                 Column {
-                    Text(headerTitle, color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
+                    Text(if (isTwoPane) "Settings" else effectiveHeaderTitle, color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
                     if (userHandle.isNotBlank()) Text("@$userHandle", color = p.inkMuted, fontSize = 12.5.sp)
                 }
             }
             HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
         }
 
-        when (section) {
-            null -> {
+        val renderCategoriesPane: @Composable () -> Unit = {
+            Column(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(modifier = Modifier.weight(1f)) {
                     item {
                         Row(
@@ -404,8 +427,12 @@ fun SettingsPrivacySheet(
 
                     if (!isSearching) {
                         items(categories, key = { it.id }) { cat ->
+                            val isCatSelected = isTwoPane && (section ?: "account") == cat.id
                             Column(
-                                modifier = Modifier.fillMaxWidth().clickable { section = cat.id },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (isCatSelected) p.bgCard else Color.Transparent)
+                                    .clickable { section = cat.id },
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
@@ -550,7 +577,11 @@ fun SettingsPrivacySheet(
                     }
                 }
             }
+        }
 
+        val renderDetailPane: @Composable (String) -> Unit = { activeSec ->
+            Column(modifier = Modifier.fillMaxSize()) {
+                when (activeSec) {
             "account" -> {
                 LazyColumn(modifier = Modifier.weight(1f)) {
                     item {
@@ -1638,7 +1669,44 @@ fun SettingsPrivacySheet(
                     )
                 }
             }
+                }
+            }
         }
+
+        if (isTwoPane) {
+            KruzTwoPaneLayout(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                pane1Weight = 0.36f,
+                minPane1Width = 280.dp,
+                maxPane1Width = 360.dp,
+                pane1 = { renderCategoriesPane() },
+                pane2 = {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(effectiveHeaderTitle, color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            renderDetailPane(section ?: "account")
+                        }
+                    }
+                },
+            )
+        } else if (rootLayout.isTabletOrWide) {
+            KruzCenteredFeedContainer(modifier = Modifier.weight(1f).fillMaxWidth(), maxWidth = 680.dp) {
+                if (section == null) renderCategoriesPane() else renderDetailPane(section!!)
+            }
+        } else {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (section == null) renderCategoriesPane() else renderDetailPane(section!!)
+            }
+        }
+    }
     }
 }
 

@@ -156,7 +156,7 @@ struct NotificationsView: View {
 
     var body: some View {
         Group {
-            if layoutMode.isTabletOrWide {
+            if layoutMode == .expanded {
                 HStack(spacing: 0) {
                     listPane
                         .frame(width: 400)
@@ -426,7 +426,7 @@ struct NotificationsView: View {
             .onTapGesture {
                 markGroupRead(group)
                 if group.isSingleTarget {
-                    if layoutMode.isTabletOrWide { selectedNotificationId = group.latest.id }
+                    if layoutMode == .expanded { selectedNotificationId = group.latest.id }
                     else { onSelectNotification(group.latest) }
                 } else {
                     if isExpanded { expandedGroups.remove(group.key) }
@@ -602,7 +602,7 @@ struct NotificationsView: View {
                     notifications[idx].read = true
                 }
                 Task { _ = await KruzBackendClient.shared.markNotificationsRead(notificationId: n.id) }
-                if layoutMode.isTabletOrWide {
+                if layoutMode == .expanded {
                     selectedNotificationId = n.id
                 } else {
                     onSelectNotification(n)

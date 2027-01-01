@@ -16,6 +16,7 @@ struct PremiumView: View {
     @Environment(\.kruzLayoutMode) private var layoutMode
 
     @State private var tab = "individual" // "individual" | "organizations" | "government"
+    @State private var containerWidth: CGFloat = 0
     @State private var annual = false
     @State private var selectedTier: SubscriptionTier = .premium
     @State private var payMethod = "paystack" // "paystack" | "wallet"
@@ -66,8 +67,8 @@ struct PremiumView: View {
                         }
 
                         let plans = plansForTab()
-                        if layoutMode.isTabletOrWide {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
+                        if plans.count > 1 && containerWidth >= 560 {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 12)], spacing: 12) {
                                 ForEach(plans, id: \.tier) { plan in
                                     planCard(plan)
                                 }
@@ -88,6 +89,11 @@ struct PremiumView: View {
                 }
             }
             .background(palette.bgCanvas)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { w in
+                if abs(containerWidth - w) > 1 { containerWidth = w }
+            }
             .navigationTitle("Premium & Verification")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }

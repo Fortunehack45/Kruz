@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -258,8 +260,10 @@ fun KruzMediaLightbox(
                                 if (nextScale <= 1.02f) {
                                     offsetX = 0f; offsetY = 0f
                                 } else {
-                                    offsetX = (offsetX + pan.x).coerceIn(-600f, 600f)
-                                    offsetY = (offsetY + pan.y).coerceIn(-600f, 600f)
+                                    val maxX = (size.width * (nextScale - 1f) / 2f).coerceAtLeast(0f)
+                                    val maxY = (size.height * (nextScale - 1f) / 2f).coerceAtLeast(0f)
+                                    offsetX = (offsetX + pan.x).coerceIn(-maxX, maxX)
+                                    offsetY = (offsetY + pan.y).coerceIn(-maxY, maxY)
                                 }
                             }
                         }
@@ -386,11 +390,17 @@ fun KruzMediaLightbox(
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0x99000000))
-                    .statusBarsPadding()
+                    .statusBarsPadding(),
+                contentAlignment = Alignment.Center,
+            ) {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 720.dp)
+                    .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -463,6 +473,7 @@ fun KruzMediaLightbox(
                         Icon(KruzIcons.Export, contentDescription = "Share", tint = Color.White, modifier = Modifier.size(17.dp))
                     }
                 }
+            }
             }
         }
     }
@@ -726,6 +737,7 @@ fun KruzMediaLightbox(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
                             .navigationBarsPadding()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
@@ -741,15 +753,22 @@ fun KruzMediaLightbox(
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color(0xC2000000))
-                        .navigationBarsPadding()
+                        .navigationBarsPadding(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     content = mediaControlsContent,
                 )
+                }
             }
         }
     }

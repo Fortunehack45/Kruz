@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -165,7 +166,7 @@ internal fun KruzPinnedMessagesSheet(
                 )
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 320.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(pinnedMessages, key = { it.id }) { msg ->
@@ -302,7 +303,7 @@ internal fun KruzMessageSeenBySheet(
                 }
                 else -> {
                     LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 280.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(readers, key = { it.userId.ifBlank { it.handle } }) { r ->
@@ -581,7 +582,10 @@ internal fun KruzSquareManageSheet(
                     Text("Loading...", color = p.inkMuted, fontSize = 13.5.sp)
                 }
             } else if (activeTab == 0 && canAdmin) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Text("Room name", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     androidx.compose.foundation.text.BasicTextField(
                         value = title,

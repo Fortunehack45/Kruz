@@ -64,7 +64,7 @@ struct ChatHubView: View {
 
     var body: some View {
         Group {
-            if layoutMode.isTabletOrWide {
+            if layoutMode == .expanded {
                 HStack(spacing: 0) {
                     inboxView
                         .frame(width: 340)
@@ -782,7 +782,7 @@ struct ChatHubView: View {
                                     }
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 12)
-                                    .background(RoundedRectangle(cornerRadius: 18).fill(openThreadId == item.id && layoutMode.isTabletOrWide ? palette.bgCard : palette.bgSubtle))
+                                    .background(RoundedRectangle(cornerRadius: 18).fill(openThreadId == item.id && layoutMode == .expanded ? palette.bgCard : palette.bgSubtle))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -802,7 +802,7 @@ struct ChatHubView: View {
         let pinnedPreview = t.pinnedMessageIds.first.flatMap { pid in t.messages.first(where: { $0.id == pid }) }
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
-                if !layoutMode.isTabletOrWide {
+                if layoutMode != .expanded {
                     Button { setRoom(nil) } label: {
                         Image(systemName: "arrow.left")
                             .font(.system(size: 16, weight: .bold))

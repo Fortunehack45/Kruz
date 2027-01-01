@@ -741,6 +741,7 @@ fun ProfileScreen(
         val userPickedBmp = pendingAvatarBmp ?: LocalUserAvatarBitmap.current
 
         Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+            com.kruz.app.ui.components.KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1081,6 +1082,7 @@ fun ProfileScreen(
                     }
                 }
             }
+            }
 
             if (showEditCampusPicker) {
                 CampusPickerSheet(
@@ -1158,6 +1160,8 @@ fun ProfileScreen(
             else -> directory
         }
 
+        Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+        KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1333,6 +1337,8 @@ fun ProfileScreen(
                 }
             }
         }
+        }
+        }
         return
     }
 
@@ -1423,7 +1429,7 @@ fun ProfileScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(156.dp)
+                            .height(if (isWideProfileLayout) 210.dp else 156.dp)
                             .clipToBounds()
                             .background(p.bgSubtle),
                     ) {
@@ -2466,21 +2472,21 @@ fun ProfileScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            userName,
+                            effUserName,
                             color = p.inkPrimary,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 16.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (subscriptionTier != SubscriptionTier.FREE) {
+                        if (effTier != SubscriptionTier.FREE) {
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable(enabled = titleAlpha > 0.5f) { showVerifiedSheet = true }
                                     .padding(1.dp),
                             ) {
-                                VerifiedBadge(size = 14.dp, isOrg = subscriptionTier.isOrg, isGov = subscriptionTier.isGov)
+                                VerifiedBadge(size = 14.dp, isOrg = effTier.isOrg, isGov = effTier.isGov)
                             }
                         }
                     }
@@ -2641,6 +2647,8 @@ private fun ProfileAboutAccountPage(
     onBack: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+    KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -2767,6 +2775,8 @@ private fun ProfileAboutAccountPage(
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
+    }
+    }
     }
 }
 

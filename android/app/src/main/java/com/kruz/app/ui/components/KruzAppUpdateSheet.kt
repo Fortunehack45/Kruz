@@ -5,8 +5,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -68,8 +70,8 @@ fun KruzAppUpdateSheet(
     ) {
         Column(
             modifier = Modifier
+                .widthIn(max = 440.dp)
                 .fillMaxWidth()
-                .widthIn(max = 420.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .background(p.sheetBg)
                 .border(1.dp, p.borderHairline, RoundedCornerShape(24.dp))
@@ -78,6 +80,7 @@ fun KruzAppUpdateSheet(
                     indication = null,
                     onClick = {},
                 )
+                .verticalScroll(rememberScrollState())
                 .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {

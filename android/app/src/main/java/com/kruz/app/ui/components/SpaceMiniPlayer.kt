@@ -23,9 +23,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -490,6 +492,7 @@ fun SpaceMiniPlayer(
 
     if (expanded) {
         Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+            KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1123,6 +1126,7 @@ fun SpaceMiniPlayer(
                     }
                 }
             }
+            }
 
             // HOST MODERATION SHEET (Tap any speaker/listener)
             modTarget?.let { tgt ->
@@ -1135,11 +1139,14 @@ fun SpaceMiniPlayer(
                 ) {
                     Column(
                         modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .widthIn(max = 520.dp)
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                             .background(p.sheetBg)
                             .clickable(enabled = false) {}
                             .navigationBarsPadding()
+                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp, vertical = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {

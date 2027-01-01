@@ -21,6 +21,7 @@ struct VibeMatchView: View {
     var onAddFriend: (VibePeerItem) -> Void = { _ in }
     var onToast: (String) -> Void = { _ in }
 
+    @Environment(\.kruzLayoutMode) private var layoutMode
     @State private var phase: String = "lobby" // lobby | matching | connected
     @State private var mode: String = "video"  // video | voice
     @State private var privacyVeil = false
@@ -443,6 +444,7 @@ struct VibeMatchView: View {
                     }
                     .padding(.horizontal, 18)
                 }
+                .frame(maxWidth: layoutMode.isTabletOrWide ? 520 : .infinity)
                 .padding(.bottom, 18)
             }
         }
@@ -809,8 +811,10 @@ struct VibeMatchView: View {
                     }
                 }
             }
+            .frame(maxWidth: layoutMode.isTabletOrWide ? 520 : .infinity)
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
             .background(bgObsidian)
         }
         .task(id: sess.id) {

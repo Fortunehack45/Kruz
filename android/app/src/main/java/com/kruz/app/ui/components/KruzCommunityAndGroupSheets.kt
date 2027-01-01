@@ -159,6 +159,8 @@ fun KruzEntityEditorScreen(
         return
     }
 
+    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+    KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -518,6 +520,8 @@ fun KruzEntityEditorScreen(
                 Spacer(Modifier.height(28.dp))
             }
         }
+    }
+    }
     }
 }
 

@@ -234,6 +234,13 @@ fun KruzInAppBrowserSheet(
     var sslWarning by remember(safeUrl) { mutableStateOf(false) }
     var browserRef by remember { mutableStateOf<WebView?>(null) }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { browserRef?.destroy() }
+            browserRef = null
+        }
+    }
+
     val adBlockEnabledRef = rememberUpdatedState(adBlockEnabled)
     val isDarkRef = rememberUpdatedState(p.isDark)
     val bgHexRef = rememberUpdatedState(bgHex)
@@ -614,7 +621,14 @@ fun KruzInAppBrowserSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .height(50.dp)
-                .background(p.bgCanvas)
+                .background(p.bgCanvas),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+        Row(
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
                 .padding(horizontal = 24.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -650,6 +664,7 @@ fun KruzInAppBrowserSheet(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { openExternally() },
             )
+        }
         }
     }
 }

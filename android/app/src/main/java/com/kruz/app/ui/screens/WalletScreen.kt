@@ -38,6 +38,7 @@ import com.kruz.app.model.PostMarketAssetItem
 import com.kruz.app.model.WalletTransactionItem
 import com.kruz.app.ui.components.DepositCashSheet
 import com.kruz.app.ui.components.KruzAvatar
+import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzPosture
@@ -177,7 +178,6 @@ fun WalletScreen(
     val filteredKz = transactions.filter { kzFilter == "all" || it.category == kzFilter }
     val held = positions.filter { it.ownedShares > 0.0 }
     val layout = LocalKruzLayoutInfo.current
-    val isTwoPane = layout.isTabletOrWide || layout.posture == KruzPosture.BOOK
 
     val sectionSwitcherItem: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
         item {
@@ -785,45 +785,50 @@ fun WalletScreen(
                 }
             }
 
-            if (isTwoPane) {
-                KruzTwoPaneLayout(
-                    modifier = Modifier.weight(1f),
-                    pane1Weight = 0.45f,
-                    minPane1Width = 310.dp,
-                    maxPane1Width = 460.dp,
-                    pane1 = {
+            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val isTwoPane = maxWidth >= 700.dp || layout.posture == KruzPosture.BOOK
+                if (isTwoPane) {
+                    KruzTwoPaneLayout(
+                        modifier = Modifier.fillMaxSize(),
+                        pane1Weight = 0.45f,
+                        minPane1Width = 310.dp,
+                        maxPane1Width = 460.dp,
+                        pane1 = {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                sectionSwitcherItem()
+                                if (section == "cash") cashPrimaryItems() else kzPrimaryItems()
+                            }
+                        },
+                        pane2 = {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                if (section == "cash") cashLedgerItems() else kzLedgerItems()
+                            }
+                        },
+                    )
+                } else {
+                    com.kruz.app.ui.components.KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             sectionSwitcherItem()
-                            if (section == "cash") cashPrimaryItems() else kzPrimaryItems()
+                            if (section == "cash") {
+                                cashPrimaryItems()
+                                cashLedgerItems()
+                            } else {
+                                kzPrimaryItems()
+                                kzLedgerItems()
+                            }
                         }
-                    },
-                    pane2 = {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            if (section == "cash") cashLedgerItems() else kzLedgerItems()
-                        }
-                    },
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    sectionSwitcherItem()
-                    if (section == "cash") {
-                        cashPrimaryItems()
-                        cashLedgerItems()
-                    } else {
-                        kzPrimaryItems()
-                        kzLedgerItems()
                     }
                 }
             }

@@ -136,6 +136,7 @@ struct KruzStoriesRail: View {
 
 /// Fullscreen Story Viewer with segmented progress, pause, likes, viewers list, DM reply, and shared post card.
 struct KruzStoryViewerOverlay: View {
+    @Environment(\.kruzLayoutMode) private var layoutMode
     let palette: KruzPalette
     @Binding var groups: [StoryUserGroup]
     @State var groupIndex: Int
@@ -166,9 +167,12 @@ struct KruzStoryViewerOverlay: View {
     }
 
     var body: some View {
+        GeometryReader { stageGeo in
         ZStack {
             Color.black.ignoresSafeArea()
             if let g = group, let s = slide {
+                let stageH = max(360, min(stageGeo.size.height - 32, 800))
+                let stageW = min(440, stageH * 9.0 / 16.0)
                 ZStack {
                     // Slide background / media
                     if s.type == "text" {
@@ -398,6 +402,16 @@ struct KruzStoryViewerOverlay: View {
                         .background(LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom))
                     }
                 }
+                .frame(
+                    width: layoutMode.isTabletOrWide ? stageW : nil,
+                    height: layoutMode.isTabletOrWide ? stageH : nil
+                )
+                .clipShape(RoundedRectangle(cornerRadius: layoutMode.isTabletOrWide ? 20 : 0))
+                .overlay {
+                    if layoutMode.isTabletOrWide {
+                        RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.14), lineWidth: 1)
+                    }
+                }
                 .offset(y: dragY)
                 .gesture(
                     DragGesture(minimumDistance: 14)
@@ -507,6 +521,7 @@ struct KruzStoryViewerOverlay: View {
                 Color.clear.onAppear { onClose() }
             }
         }
+        }
     }
 
     private func setupVideoPlayerIfNeeded(for currentSlide: StorySlideItem) {
@@ -580,7 +595,9 @@ struct KruzStoryComposerView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
+            ScrollView(showsIndicators: false) {
+                KruzCenteredFeedContainer(maxWidth: 540) {
+                    VStack(spacing: 16) {
                 Picker("Type", selection: $storyType) {
                     Text("Text").tag("text")
                     Text("Photo").tag("photo")
@@ -756,8 +773,6 @@ struct KruzStoryComposerView: View {
                     .tint(palette.emerald)
                     .padding(.horizontal, 18)
 
-                Spacer()
-
                 Button {
                     publishStory()
                 } label: {
@@ -772,6 +787,8 @@ struct KruzStoryComposerView: View {
                 .disabled(publishing)
             }
             .padding(.vertical, 12)
+                }
+            }
             .background(palette.bgCanvas)
             .navigationTitle("Add to Story")
             .navigationBarTitleDisplayMode(.inline)

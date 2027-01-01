@@ -73,6 +73,9 @@ import com.kruz.app.R
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.*
 import com.kruz.app.ui.components.EntityFormResult
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.LocalUserAvatarUrl
 import com.kruz.app.ui.components.LocalUserIsSquareAvatar
@@ -123,16 +126,17 @@ internal fun ChatHubRoomInfoView(
 ) {
     val p = LocalKruzPalette.current
     val clipboard = LocalClipboardManager.current
-        val roomKey = openThread?.id ?: openChannel!!.id
-        val roomTitle = openThread?.name ?: "#${openChannel!!.name}"
-        val roomHandle = openThread?.peerHandle?.takeIf { it.isNotBlank() }
-            ?: openThread?.let { if (it.type == "group") resolveThreadHandle(it.name) else "" }
-            ?: openChannel!!.name.lowercase()
-        val isMuted = mutedThreadIds.contains(roomKey)
-        val isPinned = openThread?.pinned ?: pinnedThreadIds.contains(roomKey)
-        val isBlocked = blockedThreadIds.contains(roomKey)
-        val snoozeLabel = snoozeMap[roomKey] ?: "Off"
-        val messages = openThread?.messages ?: openChannel!!.messages
+    if (openThread == null && (openChannel == null || activeServer == null)) return
+    val roomKey = openThread?.id ?: openChannel?.id ?: return
+    val roomTitle = openThread?.name ?: "#${openChannel?.name.orEmpty()}"
+    val roomHandle = openThread?.peerHandle?.takeIf { it.isNotBlank() }
+        ?: openThread?.let { if (it.type == "group") resolveThreadHandle(it.name) else "" }
+        ?: openChannel?.name.orEmpty().lowercase()
+    val isMuted = mutedThreadIds.contains(roomKey)
+    val isPinned = openThread?.pinned ?: pinnedThreadIds.contains(roomKey)
+    val isBlocked = blockedThreadIds.contains(roomKey)
+    val snoozeLabel = snoozeMap[roomKey] ?: "Off"
+    val messages = openThread?.messages ?: openChannel?.messages.orEmpty()
         val voiceCount = messages.count { it.isVoiceNote }
         val filteredHits = remember(infoSearchQuery, messages) {
             val q = infoSearchQuery.trim()
@@ -177,6 +181,7 @@ internal fun ChatHubRoomInfoView(
         }
 
         Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+            KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -280,7 +285,7 @@ internal fun ChatHubRoomInfoView(
                             when {
                                 openThread?.type == "group" -> "${openThread.memberCount} ${if (openThread.memberCount == 1) "member" else "members"}" + if (openThread.isPublic) " · Public group" else " · Invite only"
                                 openThread != null -> if (roomHandle.isNotBlank()) "@$roomHandle" else "Direct message"
-                                else -> "${activeServer!!.name} · ${activeServer.memberCount} ${if (activeServer.memberCount == 1) "member" else "members"}"
+                                else -> "${activeServer?.name.orEmpty()} · ${activeServer?.memberCount ?: 0} ${if ((activeServer?.memberCount ?: 0) == 1) "member" else "members"}"
                             },
                             color = p.inkMuted,
                             fontSize = 13.5.sp,
@@ -911,6 +916,7 @@ internal fun ChatHubRoomInfoView(
                 }
             }
             }
+            }
             if (showLeaveConfirm && openThread != null) {
                 KruzDraggableSheet(defaultHeightFraction = null, allowExpand = false, onDismiss = { onShowLeaveConfirmChange(false) }) {
                     Column(
@@ -959,12 +965,15 @@ internal fun ChatHubRoomInfoView(
             ) {
                 Column(
                     modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .widthIn(max = 460.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                         .background(p.sheetBg)
                         .border(1.dp, p.borderHairline, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                         .navigationBarsPadding()
                         .clickable(enabled = false) {}
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 18.dp, vertical = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -1061,8 +1070,10 @@ internal fun ChatMessageActionAndCallOverlays(
                 ) {
                     Column(
                         modifier = Modifier
+                            .padding(horizontal = 24.dp)
+                            .widthIn(max = 420.dp)
                             .fillMaxWidth()
-                            .padding(horizontal = 28.dp)
+                            .verticalScroll(rememberScrollState())
                             .clickable(enabled = false) {},
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),

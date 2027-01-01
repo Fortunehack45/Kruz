@@ -64,6 +64,7 @@ struct AchievementsView: View {
     }
 
     var body: some View {
+        KruzCenteredFeedContainer(maxWidth: 700) {
         VStack(spacing: 0) {
             // Borderless matte header
             HStack(spacing: 12) {
@@ -117,6 +118,7 @@ struct AchievementsView: View {
                     .foregroundColor(palette.inkMuted)
                 Spacer()
             }
+        }
         }
         .background(palette.bgCanvas)
         .onAppear {

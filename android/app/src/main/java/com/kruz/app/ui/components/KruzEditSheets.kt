@@ -138,12 +138,14 @@ fun KruzEditContentSheet(
 
     BackHandler(onBack = onClose)
 
+    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+    KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(p.bgCanvas)
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .kruzImeNavPadding(),
     ) {
         Row(
             modifier = Modifier
@@ -505,6 +507,8 @@ fun KruzEditContentSheet(
             }
         }
     }
+    }
+    }
 }
 
 /** X-style public Version History viewer for edited posts, squads, reels, comments, and replies. */
@@ -593,6 +597,8 @@ fun KruzEditHistorySheet(
         loading = false
     }
 
+    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+    KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -696,5 +702,7 @@ fun KruzEditHistorySheet(
                 }
             }
         }
+    }
+    }
     }
 }

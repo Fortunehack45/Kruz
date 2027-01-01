@@ -19,7 +19,13 @@ public extension EnvironmentValues {
     }
 }
 
-public func resolveKruzLayoutMode(width: CGFloat, horizontalSizeClass: UserInterfaceSizeClass?) -> KruzLayoutMode {
+public func resolveKruzLayoutMode(
+    width: CGFloat,
+    horizontalSizeClass: UserInterfaceSizeClass?,
+    verticalSizeClass: UserInterfaceSizeClass? = nil
+) -> KruzLayoutMode {
+    if verticalSizeClass == .compact { return .compact }
+    if width <= 1 && horizontalSizeClass == .regular { return .medium }
     if width >= 960 { return .expanded }
     if width >= 640 { return .medium }
     if horizontalSizeClass == .regular && width >= 600 { return .medium }
@@ -40,6 +46,8 @@ struct KruzAdaptiveNavigationRail: View {
     let unreadNotifs: Int
     var draftsCount: Int = 0
     let kzBalance: Double
+    var activeDestination: String = ""
+    var onOpenSpaces: (() -> Void)? = nil
     let onSelectTab: (KruzTab) -> Void
     let onCompose: () -> Void
     let onOpenSearch: () -> Void
@@ -82,13 +90,28 @@ struct KruzAdaptiveNavigationRail: View {
             .padding(.horizontal, isExpanded ? 16 : 0)
             .frame(height: 58)
 
+            if !isExpanded {
+                Button(action: onOpenCampusPicker) {
+                    Text(String(campus.prefix(4)))
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundColor(palette.inkSecondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(palette.bgCard))
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 6)
+            }
+
             ScrollView(showsIndicators: false) {
                 VStack(alignment: isExpanded ? .leading : .center, spacing: 4) {
                     ForEach(KruzTab.allCases) { tab in
+                        let isTabActive = activeDestination.isEmpty && activeTab == tab
                         railItem(
-                            icon: activeTab == tab ? "\(tab.systemIcon).fill" : tab.systemIcon,
+                            icon: isTabActive ? "\(tab.systemIcon).fill" : tab.systemIcon,
                             title: tab.label,
-                            active: activeTab == tab,
+                            active: isTabActive,
                             badge: tab == .chat ? unreadChats : 0
                         ) {
                             onSelectTab(tab)
@@ -97,16 +120,19 @@ struct KruzAdaptiveNavigationRail: View {
 
                     Divider().overlay(palette.borderHairline).padding(.vertical, 6)
 
-                    railItem(icon: "magnifyingglass", title: "Explore", active: false) { onOpenSearch() }
-                    railItem(icon: "bell", title: "Notifications", active: false, badge: unreadNotifs) { onOpenNotifications() }
-                    railItem(icon: "phone", title: "Calls", active: false) { onOpenCalls() }
-                    railItem(icon: "wallet.pass", title: "Wallet", active: false) { onOpenWallet() }
-                    railItem(icon: "chart.line.uptrend.xyaxis", title: "Creator Studio", active: false) { onOpenCreatorStudio() }
-                    railItem(icon: "chart.bar", title: "Post Market", active: false) { onOpenPostMarket() }
-                    railItem(icon: "doc.text", title: "Drafts & Scheduled", active: false, badge: draftsCount) { onOpenDraftsScheduled() }
-                    railItem(icon: "bookmark", title: "Bookmarks", active: false) { onOpenBookmarks() }
-                    railItem(icon: "checkmark.seal", title: "Premium", active: false) { onOpenPremium() }
-                    railItem(icon: "gearshape", title: "Settings", active: false) { onOpenSettings() }
+                    railItem(icon: "magnifyingglass", title: "Explore", active: activeDestination == "explore") { onOpenSearch() }
+                    railItem(icon: "bell", title: "Notifications", active: activeDestination == "notifications", badge: unreadNotifs) { onOpenNotifications() }
+                    railItem(icon: "phone", title: "Calls", active: activeDestination == "calls") { onOpenCalls() }
+                    if let onOpenSpaces {
+                        railItem(icon: "dot.radiowaves.left.and.right", title: "Live Spaces", active: activeDestination == "spaces") { onOpenSpaces() }
+                    }
+                    railItem(icon: "wallet.pass", title: "Wallet", active: activeDestination == "wallet") { onOpenWallet() }
+                    railItem(icon: "chart.line.uptrend.xyaxis", title: "Creator Studio", active: activeDestination == "creator_studio") { onOpenCreatorStudio() }
+                    railItem(icon: "chart.bar", title: "Post Market", active: activeDestination == "post_market") { onOpenPostMarket() }
+                    railItem(icon: "doc.text", title: "Drafts & Scheduled", active: activeDestination == "drafts", badge: draftsCount) { onOpenDraftsScheduled() }
+                    railItem(icon: "bookmark", title: "Bookmarks", active: activeDestination == "bookmarks") { onOpenBookmarks() }
+                    railItem(icon: "checkmark.seal", title: "Premium", active: activeDestination == "premium") { onOpenPremium() }
+                    railItem(icon: "gearshape", title: "Settings", active: activeDestination == "settings") { onOpenSettings() }
                 }
                 .padding(.horizontal, isExpanded ? 10 : 8)
             }

@@ -260,7 +260,7 @@ struct KruzWelcomeView: View {
             GeometryReader { geo in
                 let w = geo.size.width
                 let h = geo.size.height
-                let s = max(w / 78.0, h / 96.0)
+                let s = min(w / 78.0, h / 96.0)
                 let offsetX = (w - 100.0 * s) / 2.0
                 ZStack {
                     Path { path in
@@ -385,6 +385,7 @@ struct KruzWelcomeView: View {
                         .font(.system(size: 13.5))
                 }
             }
+            .frame(maxWidth: 460)
             .padding(.horizontal, 24)
             .padding(.bottom, 28)
         }
@@ -542,10 +543,14 @@ struct KruzOnboardingAuthView: View {
                     onLogin: { welcomeNotice = nil; withAnimation(.easeInOut(duration: 0.2)) { stage = "login" } }
                 )
             case "login":
-                loginView
+                KruzAdaptiveModalContainer(palette: palette, maxWidth: 480) {
+                    loginView
+                }
             default:
                 let step = Int(stage.replacingOccurrences(of: "signup_", with: "")) ?? 1
-                signupScaffold(step: step)
+                KruzAdaptiveModalContainer(palette: palette, maxWidth: 480) {
+                    signupScaffold(step: step)
+                }
             }
         }
         .onAppear {

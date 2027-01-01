@@ -14,6 +14,7 @@ import {
   Clock,
   Coins,
   Copy,
+  DotsThree,
   Flag,
   Globe,
   HandPalm,
@@ -425,6 +426,15 @@ export function ChatHubView({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recChunksRef = useRef<Blob[]>([]);
   const recStartedRef = useRef<number>(0);
+  const threadLongPressTimerRef = useRef<number | null>(null);
+  const threadLongPressFiredRef = useRef(false);
+
+  useEffect(() => () => {
+    if (threadLongPressTimerRef.current !== null) {
+      window.clearTimeout(threadLongPressTimerRef.current);
+      threadLongPressTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     const onPauseBg = () => {
@@ -3008,12 +3018,54 @@ export function ChatHubView({
                 </div>
               </div>
             ) : filteredThreads.map((t) => (
-              <button
+              <div
                 key={t.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 className="kchat-thread-card"
-                onClick={() => { onMarkRead(t.id); setRoomOpen(t.id, null); }}
+                onClick={() => {
+                  if (threadLongPressFiredRef.current) {
+                    threadLongPressFiredRef.current = false;
+                    return;
+                  }
+                  onMarkRead(t.id);
+                  setRoomOpen(t.id, null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onMarkRead(t.id);
+                    setRoomOpen(t.id, null);
+                  }
+                }}
                 onContextMenu={(e) => { e.preventDefault(); setInboxActionThread(t); }}
+                onPointerDown={(e) => {
+                  if (e.pointerType === 'mouse' && e.button !== 0) return;
+                  threadLongPressFiredRef.current = false;
+                  if (threadLongPressTimerRef.current !== null) window.clearTimeout(threadLongPressTimerRef.current);
+                  threadLongPressTimerRef.current = window.setTimeout(() => {
+                    threadLongPressFiredRef.current = true;
+                    setInboxActionThread(t);
+                  }, 520);
+                }}
+                onPointerUp={() => {
+                  if (threadLongPressTimerRef.current !== null) {
+                    window.clearTimeout(threadLongPressTimerRef.current);
+                    threadLongPressTimerRef.current = null;
+                  }
+                }}
+                onPointerCancel={() => {
+                  if (threadLongPressTimerRef.current !== null) {
+                    window.clearTimeout(threadLongPressTimerRef.current);
+                    threadLongPressTimerRef.current = null;
+                  }
+                }}
+                onPointerLeave={() => {
+                  if (threadLongPressTimerRef.current !== null) {
+                    window.clearTimeout(threadLongPressTimerRef.current);
+                    threadLongPressTimerRef.current = null;
+                  }
+                }}
               >
                 <div style={{ position: 'relative', flexShrink: 0 }}>
                   <Avatar initials={t.initials} color={t.accentColor} src={t.avatarUrl} shape={t.avatarShape} size={46} />
@@ -3040,10 +3092,29 @@ export function ChatHubView({
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                     {t.pinned && <PushPin size={11} weight="fill" color="var(--brand)" />}
                     <span className={`kchat-thread-time ${t.unread > 0 ? 'unread' : ''}`}>{t.lastTime}</span>
+                    <button
+                      type="button"
+                      aria-label={`More actions for ${t.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setInboxActionThread(t);
+                      }}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: 28,
+                        height: 28,
+                        borderRadius: '50%',
+                        color: 'var(--ink-muted)',
+                      }}
+                    >
+                      <DotsThree size={18} weight="bold" />
+                    </button>
                   </span>
                   {t.unread > 0 && <span className="kchat-unread-pill">{t.unread > 99 ? '99+' : t.unread}</span>}
                 </div>
-              </button>
+              </div>
             ))}
           </div>
         </div>

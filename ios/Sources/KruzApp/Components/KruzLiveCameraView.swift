@@ -31,6 +31,31 @@ final class KruzCameraPreviewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         previewLayer?.frame = view.bounds
+        updatePreviewOrientation()
+    }
+
+    private func updatePreviewOrientation() {
+        guard let connection = previewLayer?.connection else { return }
+        let orientation = view.window?.windowScene?.interfaceOrientation ?? .portrait
+        if #available(iOS 17.0, *) {
+            let angle: CGFloat
+            switch orientation {
+            case .portraitUpsideDown: angle = 270
+            case .landscapeRight: angle = 0
+            case .landscapeLeft: angle = 180
+            default: angle = 90
+            }
+            if connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
+        } else if connection.isVideoOrientationSupported {
+            switch orientation {
+            case .portraitUpsideDown: connection.videoOrientation = .portraitUpsideDown
+            case .landscapeRight: connection.videoOrientation = .landscapeRight
+            case .landscapeLeft: connection.videoOrientation = .landscapeLeft
+            default: connection.videoOrientation = .portrait
+            }
+        }
     }
 
     private func configureSession() {
@@ -51,6 +76,7 @@ final class KruzCameraPreviewController: UIViewController {
             view.layer.addSublayer(layer)
             previewLayer = layer
         }
+        updatePreviewOrientation()
         if !session.isRunning {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 self?.session.startRunning()

@@ -623,6 +623,8 @@ fun KruzMediaGrid(
 ) {
     if (media.isEmpty()) return
     val p = LocalKruzPalette.current
+    val isWide = LocalKruzLayoutInfo.current.isTabletOrWide
+    val effectiveMaxHeight = if (isWide) (maxHeightDp * 1.45f).coerceAtMost(420.dp) else maxHeightDp
     val outerShape = RoundedCornerShape(14.dp)
     val openMedia = LocalOpenMediaViewer.current
     val handleTileTap: (Int) -> Unit = { idx ->
@@ -663,7 +665,7 @@ fun KruzMediaGrid(
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .heightIn(min = 190.dp, max = maxHeightDp)
+                .heightIn(min = minOf(190.dp, effectiveMaxHeight), max = effectiveMaxHeight)
                 .clip(outerShape)
                 .background(Color.Black)
                 .border(1.dp, p.borderHairline, outerShape)
@@ -845,7 +847,7 @@ fun KruzMediaGrid(
         1 -> Box(
             modifier = modifier
                 .fillMaxWidth()
-                .heightIn(max = maxHeightDp)
+                .heightIn(max = effectiveMaxHeight)
                 .aspectRatio(16f / 10f)
                 .clip(outerShape)
                 .border(1.dp, p.borderHairline, outerShape),
@@ -855,7 +857,7 @@ fun KruzMediaGrid(
         2 -> Row(
             modifier = modifier
                 .fillMaxWidth()
-                .height(minOf(maxHeightDp, 192.dp))
+                .height(minOf(effectiveMaxHeight, if (isWide) 280.dp else 192.dp))
                 .clip(outerShape)
                 .border(1.dp, p.borderHairline, outerShape),
             horizontalArrangement = Arrangement.spacedBy(gutter),
@@ -866,7 +868,7 @@ fun KruzMediaGrid(
         3 -> Row(
             modifier = modifier
                 .fillMaxWidth()
-                .height(minOf(maxHeightDp, 212.dp))
+                .height(minOf(effectiveMaxHeight, if (isWide) 300.dp else 212.dp))
                 .clip(outerShape)
                 .border(1.dp, p.borderHairline, outerShape),
             horizontalArrangement = Arrangement.spacedBy(gutter),
@@ -880,7 +882,7 @@ fun KruzMediaGrid(
         else -> Column(
             modifier = modifier
                 .fillMaxWidth()
-                .height(minOf(maxHeightDp, 224.dp))
+                .height(minOf(effectiveMaxHeight, if (isWide) 330.dp else 224.dp))
                 .clip(outerShape)
                 .border(1.dp, p.borderHairline, outerShape),
             verticalArrangement = Arrangement.spacedBy(gutter),

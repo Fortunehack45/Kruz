@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -57,11 +59,14 @@ fun KruzRulesSheet(onDismiss: () -> Unit) {
     ) {
         Column(
             modifier = Modifier
+                .padding(horizontal = 12.dp)
+                .widthIn(max = 500.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .background(p.sheetBg)
                 .clickable(enabled = false) {}
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -101,7 +106,9 @@ fun KruzSuspendedProfileBody(
     val outerShape = if (isSquareAvatar) RoundedCornerShape(80.dp * 0.24f + 4.dp) else CircleShape
     val innerShape = if (isSquareAvatar) RoundedCornerShape(80.dp * 0.24f) else CircleShape
 
-    Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+    KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
+    Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas).verticalScroll(rememberScrollState())) {
         Box(modifier = Modifier.fillMaxWidth().height(152.dp).background(p.bgSubtle)) {
             if (!bannerUrl.isNullOrBlank()) {
                 KruzMediaImage(
@@ -183,6 +190,8 @@ fun KruzSuspendedProfileBody(
             )
         }
     }
+    }
+    }
 }
 
 @Composable
@@ -199,7 +208,9 @@ fun KruzRestrictedProfileGate(
     val outerShape = if (isSquareAvatar) RoundedCornerShape(80.dp * 0.24f + 4.dp) else CircleShape
     val innerShape = if (isSquareAvatar) RoundedCornerShape(80.dp * 0.24f) else CircleShape
 
-    Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+    KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
+    Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas).verticalScroll(rememberScrollState())) {
         Box(modifier = Modifier.fillMaxWidth().height(152.dp).background(p.bgSubtle)) {
             if (!bannerUrl.isNullOrBlank()) {
                 KruzMediaImage(
@@ -299,6 +310,8 @@ fun KruzRestrictedProfileGate(
             )
         }
     }
+    }
+    }
 }
 
 @Composable
@@ -365,11 +378,14 @@ fun KruzAccountAppealSheet(
     ) {
         Column(
             modifier = Modifier
+                .padding(horizontal = 12.dp)
+                .widthIn(max = 500.dp)
                 .fillMaxWidth()
                 .kruzImeNavPadding()
                 .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .background(p.sheetBg)
                 .clickable(enabled = false) {}
+                .verticalScroll(rememberScrollState())
                 .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -445,12 +461,14 @@ fun KruzSuspendedAccountGate(
     val existing = moderation.latestAppeal
 
     Box(
-        modifier = Modifier.fillMaxSize().background(p.bgCanvas).statusBarsPadding().navigationBarsPadding().padding(24.dp),
+        modifier = Modifier.fillMaxSize().background(p.bgCanvas).statusBarsPadding().kruzImeNavPadding().padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier = Modifier
+                .widthIn(max = 500.dp)
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .clip(RoundedCornerShape(24.dp))
                 .background(p.bgSubtle)
                 .border(1.dp, p.borderHairline, RoundedCornerShape(24.dp))

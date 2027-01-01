@@ -42,6 +42,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -78,6 +79,7 @@ import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.LocalUserAvatarUrl
 import com.kruz.app.ui.components.LocalUserIsSquareAvatar
 import com.kruz.app.ui.components.KruzAvatar
+import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzEntityEditorScreen
 import com.kruz.app.ui.components.KruzIcons
@@ -632,7 +634,6 @@ fun ChatHubScreen(
     val activeServer = servers.find { it.id == selectedServerId }
     val openChannel = activeServer?.channels?.find { it.id == openChannelId }
     val layoutInfo = LocalKruzLayoutInfo.current
-    val isTwoPane = layoutInfo.isTabletOrWide || layoutInfo.posture == KruzPosture.BOOK
 
     fun setRoom(dmId: String?, chId: String?) {
         openThreadId = dmId
@@ -3380,6 +3381,80 @@ fun ChatHubScreen(
                 }
             }
         }
+    }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isTwoPane = maxWidth >= 680.dp || layoutInfo.posture == KruzPosture.BOOK
+        if (isTwoPane) {
+            KruzTwoPaneLayout(
+                pane1Weight = 0.36f,
+                minPane1Width = 280.dp,
+                maxPane1Width = 380.dp,
+                pane1 = { renderInbox() },
+                pane2 = {
+                    when {
+                        showRoomInfo && (openThread != null || (activeServer != null && openChannel != null)) -> renderRoomInfo()
+                        openThread != null || (activeServer != null && openChannel != null) -> renderRoom()
+                        else -> Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(p.bgCanvas)
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                                .padding(32.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .background(p.bgSubtle),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(KruzIcons.ChatCircleFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(26.dp))
+                                }
+                                Text("Select a conversation", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(
+                                    "Choose a DM or group on the left, or start a new chat.",
+                                    color = p.inkMuted,
+                                    fontSize = 13.5.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 4.dp)
+                                        .clip(CircleShape)
+                                        .background(p.btnSolidBg)
+                                        .clickable { showNewActionSheet = true }
+                                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                                ) {
+                                    Text("New Message", color = p.btnSolidInk, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+        } else if (layoutInfo.isTabletOrWide) {
+            com.kruz.app.ui.components.KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 720.dp) {
+                when {
+                    showRoomInfo && (openThread != null || (activeServer != null && openChannel != null)) -> renderRoomInfo()
+                    openThread != null || (activeServer != null && openChannel != null) -> renderRoom()
+                    else -> renderInbox()
+                }
+            }
+        } else {
+            when {
+                showRoomInfo && (openThread != null || (activeServer != null && openChannel != null)) -> renderRoomInfo()
+                openThread != null || (activeServer != null && openChannel != null) -> renderRoom()
+                else -> renderInbox()
+            }
+        }
 
         if (showNewActionSheet) {
             KruzDraggableSheet(
@@ -3388,7 +3463,7 @@ fun ChatHubScreen(
                 onDismiss = { showNewActionSheet = false },
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text("New message", color = p.inkPrimary, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
@@ -3481,7 +3556,7 @@ fun ChatHubScreen(
                 onDismiss = { showJoinServer = false },
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text("Join a group chat", color = p.inkPrimary, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
@@ -3621,76 +3696,13 @@ fun ChatHubScreen(
                     onDismiss = { inboxActionThreadId = null },
                 )
             }
-            if (showSquareManage) {
-                KruzSquareManageSheet(
-                    onDismiss = { showSquareManage = false },
-                    onUpdated = onRefreshChats,
-                    onToast = onToast,
-                )
-            }
         }
-    }
-    }
-
-    if (isTwoPane) {
-        KruzTwoPaneLayout(
-            pane1Weight = 0.36f,
-            minPane1Width = 280.dp,
-            maxPane1Width = 380.dp,
-            pane1 = { renderInbox() },
-            pane2 = {
-                when {
-                    showRoomInfo && (openThread != null || (activeServer != null && openChannel != null)) -> renderRoomInfo()
-                    openThread != null || (activeServer != null && openChannel != null) -> renderRoom()
-                    else -> Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(p.bgCanvas)
-                            .statusBarsPadding()
-                            .navigationBarsPadding()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(p.bgSubtle),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(KruzIcons.ChatCircleFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(26.dp))
-                            }
-                            Text("Select a conversation", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                            Text(
-                                "Choose a DM or group on the left, or start a new chat.",
-                                color = p.inkMuted,
-                                fontSize = 13.5.sp,
-                                textAlign = TextAlign.Center,
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .padding(top = 4.dp)
-                                    .clip(CircleShape)
-                                    .background(p.btnSolidBg)
-                                    .clickable { showNewActionSheet = true }
-                                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                            ) {
-                                Text("New Message", color = p.btnSolidInk, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            },
-        )
-    } else {
-        when {
-            showRoomInfo && (openThread != null || (activeServer != null && openChannel != null)) -> renderRoomInfo()
-            openThread != null || (activeServer != null && openChannel != null) -> renderRoom()
-            else -> renderInbox()
+        if (showSquareManage) {
+            KruzSquareManageSheet(
+                onDismiss = { showSquareManage = false },
+                onUpdated = onRefreshChats,
+                onToast = onToast,
+            )
         }
     }
 }

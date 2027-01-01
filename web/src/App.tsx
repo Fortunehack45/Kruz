@@ -440,6 +440,23 @@ export function App() {
   const [searchInitialQuery, setSearchInitialQuery] = useState<string>('');
   const [desktopSearchDraft, setDesktopSearchDraft] = useState<string>('');
   const [showDesktopMore, setShowDesktopMore] = useState<boolean>(false);
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [morePopoverPos, setMorePopoverPos] = useState<{ left: number; bottom: number } | null>(null);
+
+  useEffect(() => {
+    if (!showDesktopMore) return;
+    const syncPos = () => {
+      const rect = moreBtnRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setMorePopoverPos({
+        left: Math.max(12, Math.min(rect.left, window.innerWidth - 272)),
+        bottom: Math.max(16, window.innerHeight - rect.top + 8),
+      });
+    };
+    syncPos();
+    window.addEventListener('resize', syncPos);
+    return () => window.removeEventListener('resize', syncPos);
+  }, [showDesktopMore]);
   const [ownerModeration, setOwnerModeration] = useState<AccountModerationStatus | null>(null);
   const [showAppealModal, setShowAppealModal] = useState<boolean>(false);
   const [rightFollowedHandles, setRightFollowedHandles] = useState<Record<string, boolean>>({});
@@ -2641,10 +2658,22 @@ export function App() {
     bookmarkedComments.length;
 
   const isFullBleed = !profileViewUser && (activeTab === 'reels' || activeTab === 'vibe');
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : true,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
+
   const isThreadOpen =
     !profileViewUser &&
     ((activeTab === 'pulse' && Boolean(openPulsePostId)) ||
-      (activeTab === 'squads' && Boolean(openSquadPostId)));
+      (activeTab === 'squads' && (Boolean(openSquadPostId) || Boolean(openCommunityPageSlug))));
   const showTopBar = !profileViewUser && !isFullBleed && !isThreadOpen && activeTab !== 'chat';
   const isChatRoomOpen = !profileViewUser && activeTab === 'chat' && chatRoomOpen;
   const showBottomBar = !isThreadOpen && !isChatRoomOpen;
@@ -2652,6 +2681,7 @@ export function App() {
     !profileViewUser && !isFullBleed && !isThreadOpen && (activeTab === 'pulse' || activeTab === 'squads');
   const autoHideBottomBar = autoHideChrome || Boolean(profileViewUser && !isThreadOpen && !isChatRoomOpen);
   const drawerAllowed =
+    isMobileViewport &&
     !authStage &&
     !profileViewUser &&
     !isThreadOpen &&
@@ -2807,6 +2837,7 @@ export function App() {
   const isWideStage =
     !authStage &&
     (showCallsHub ||
+      sheet === 'wallet' ||
       sheet === 'creator-studio' ||
       sheet === 'post-market' ||
       sheet === 'analytics' ||
@@ -2820,13 +2851,14 @@ export function App() {
       sheet === 'notifications' ||
       sheet === 'bookmarks' ||
       sheet === 'wallet' ||
+      sheet === 'settings' ||
       sheet === 'creator-studio' ||
       sheet === 'post-market' ||
       sheet === 'analytics' ||
       sheet === 'premium' ||
       sheet === 'premium-org' ||
       Boolean(achievementsView) ||
-      (!profileViewUser && (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe' || showCallsHub || isThreadOpen)));
+      (!profileViewUser && (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe' || showCallsHub || isThreadOpen || Boolean(openCommunityPageSlug))));
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -3011,6 +3043,7 @@ export function App() {
             })}
 
             <button
+              ref={moreBtnRef}
               type="button"
               className={`desktop-nav-item ${showDesktopMore ? 'active' : ''}`}
               onClick={() => setShowDesktopMore((v) => !v)}
@@ -3061,7 +3094,12 @@ export function App() {
       {showDesktopMore && !authStage && (
         <>
           <div style={{ position: 'fixed', inset: 0, zIndex: 205 }} onClick={() => setShowDesktopMore(false)} />
-          <div className="desktop-more-popover" role="menu" aria-label="More navigation">
+          <div
+            className="desktop-more-popover"
+            role="menu"
+            aria-label="More navigation"
+            style={morePopoverPos ? { left: morePopoverPos.left, bottom: morePopoverPos.bottom } : undefined}
+          >
             {[
               { label: 'Calls', icon: Phone, onClick: () => { setShowSearch(false); setSheet(null); void refreshCallsAndFriends(); setShowCallsHub(true); } },
               { label: 'VibeMatch', icon: VideoCamera, onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setActiveTab('vibe'); } },

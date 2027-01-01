@@ -44,6 +44,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -5787,31 +5789,53 @@ fun KruzAppRoot(
                         if (!pipHostState.isInPipMode) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             if (activeSpace != null && !spaceExpanded && !isFullBleed && !isThreadOpen && !isChatRoomOpen) {
-                                SpaceMiniPlayer(
-                                    space = activeSpace!!,
-                                    expanded = false,
-                                    isHost = activeSpace?.hostId?.isNotBlank() == true && activeSpace?.hostId == KruzSupabaseClient.currentUserId,
-                                    onExpandedChange = { spaceExpanded = it },
-                                    onLeave = handleLeaveSpace,
-                                    onEndSpace = triggerEndActiveSpace,
-                                    onRecordingSaved = { sid, audioUrl, durSec ->
-                                        updateSpaceAcrossState(sid) {
-                                            it.copy(audioUrl = audioUrl, durationSec = durSec.takeIf { d -> d > 0 } ?: it.durationSec)
-                                        }
-                                    },
-                                    externalRtcConnected = spaceRtcConnected,
-                                    externalRtcSpeakingIds = spaceRtcSpeakingIds,
-                                    externalIsRecordingAudio = spaceIsRecording,
-                                    externalIsSavingReplay = spaceIsSavingReplay,
-                                    onSelfMutedChange = { spaceSelfMuted = it },
-                                    onStageRoleChange = { spaceRoleIsStage = it },
-                                    onMicPermissionChange = { spaceMicPermGranted = it },
-                                    manageRtcExternally = true,
-                                    onToast = ::showToast,
-                                )
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .then(if (!isCompact) Modifier.widthIn(max = 680.dp) else Modifier)
+                                            .fillMaxWidth(),
+                                    ) {
+                                        SpaceMiniPlayer(
+                                            space = activeSpace!!,
+                                            expanded = false,
+                                            isHost = activeSpace?.hostId?.isNotBlank() == true && activeSpace?.hostId == KruzSupabaseClient.currentUserId,
+                                            onExpandedChange = { spaceExpanded = it },
+                                            onLeave = handleLeaveSpace,
+                                            onEndSpace = triggerEndActiveSpace,
+                                            onRecordingSaved = { sid, audioUrl, durSec ->
+                                                updateSpaceAcrossState(sid) {
+                                                    it.copy(audioUrl = audioUrl, durationSec = durSec.takeIf { d -> d > 0 } ?: it.durationSec)
+                                                }
+                                            },
+                                            externalRtcConnected = spaceRtcConnected,
+                                            externalRtcSpeakingIds = spaceRtcSpeakingIds,
+                                            externalIsRecordingAudio = spaceIsRecording,
+                                            externalIsSavingReplay = spaceIsSavingReplay,
+                                            onSelfMutedChange = { spaceSelfMuted = it },
+                                            onStageRoleChange = { spaceRoleIsStage = it },
+                                            onMicPermissionChange = { spaceMicPermGranted = it },
+                                            manageRtcExternally = true,
+                                            onToast = ::showToast,
+                                        )
+                                    }
+                                }
                             }
                             if (!isFullBleed && !isThreadOpen && !isChatRoomOpen) {
-                                KruzSpaceReplayMiniBar()
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .then(if (!isCompact) Modifier.widthIn(max = 680.dp) else Modifier)
+                                            .fillMaxWidth(),
+                                    ) {
+                                        KruzSpaceReplayMiniBar()
+                                    }
+                                }
                             }
                             if (isCompact && !isThreadOpen && !isChatRoomOpen && !reelsCommentOpen && !imeOpen) {
                                 BottomTabBar(
@@ -5885,14 +5909,14 @@ fun KruzAppRoot(
                         }
                     } else {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            if (!isExpanded && !isFullBleed && !isThreadOpen && activeTab != KruzTab.CHAT) {
+                            if (isCompact && !isFullBleed && !isThreadOpen && activeTab != KruzTab.CHAT) {
                                 renderTopBar()
                             }
 
                             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                 when (activeTab) {
-                                    KruzTab.PULSE -> renderPulseFeed(if (isExpanded) statusTopDp else 0.dp, 0.dp)
-                                    KruzTab.SQUADS -> renderSquadsFeed(if (isExpanded) statusTopDp else 0.dp, 0.dp)
+                                    KruzTab.PULSE -> renderPulseFeed(if (!isCompact) statusTopDp else 0.dp, 0.dp)
+                                    KruzTab.SQUADS -> renderSquadsFeed(if (!isCompact) statusTopDp else 0.dp, 0.dp)
                                     KruzTab.VIBE -> VibeMatchScreen(
                                         campus = campus,
                                         peers = vibePeers,
@@ -10644,18 +10668,17 @@ fun KruzAppRoot(
                         }
                     }
                     if (showAccountSwitcher) {
-                        Box(
-                            modifier = Modifier.fillMaxSize().background(Color(0xA6000000)).clickable { showAccountSwitcher = false },
-                            contentAlignment = Alignment.BottomCenter,
+                        KruzDraggableSheet(
+                            defaultHeightFraction = null,
+                            allowExpand = false,
+                            maxTabletWidth = 500.dp,
+                            onDismiss = { showAccountSwitcher = false },
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                                    .background(palette.sheetBg)
-                                    .clickable(enabled = false) {}
-                                    .navigationBarsPadding()
-                                    .padding(18.dp),
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 18.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -11034,6 +11057,20 @@ fun KruzAppRoot(
                                 savedAccounts = KruzSupabaseClient.listSavedAccounts(ctx)
                                 showAccountSwitcher = true
                             },
+                            draftsScheduledCount = savedDrafts.size + scheduledPosts.size,
+                            onOpenDraftsScheduled = {
+                                showProfile = false
+                                showCallsHub = false
+                                showSearch = false
+                                creatorStudioInitialView = "drafts"
+                                activeSheet = "creator_studio"
+                            },
+                            onOpenPostMarket = {
+                                showProfile = false
+                                showCallsHub = false
+                                showSearch = false
+                                activeSheet = "post_market"
+                            },
                         )
                     }
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -11163,8 +11200,9 @@ fun KruzAppRoot(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
+                                        .verticalScroll(rememberScrollState())
                                         .padding(vertical = 4.dp),
-                                    verticalArrangement = Arrangement.SpaceEvenly,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     DrawerMenuRow(KruzIcons.User, "Profile") {
                                         scope.launch { drawerState.close() }
@@ -11325,11 +11363,13 @@ fun KruzAppRoot(
                                 onOpenNotifications = {
                                     showProfile = false
                                     showCallsHub = false
+                                    showSearch = false
                                     activeSheet = "notifications"
                                 },
                                 onOpenCalls = {
                                     activeSheet = null
                                     showProfile = false
+                                    showSearch = false
                                     if (KruzSupabaseClient.isSignedIn) {
                                         scope.launch {
                                             myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
@@ -11341,10 +11381,22 @@ fun KruzAppRoot(
                                 onOpenWallet = {
                                     showProfile = false
                                     showCallsHub = false
+                                    showSearch = false
                                     walletInitialSection = "cash"
                                     activeSheet = "wallet"
                                 },
                                 onOpenDrawer = { scope.launch { drawerState.open() } },
+                                activeSheet = activeSheet,
+                                showProfile = showProfile,
+                                showCallsHub = showCallsHub,
+                                showSearch = showSearch,
+                                onOpenSearch = {
+                                    activeSheet = null
+                                    showProfile = false
+                                    showCallsHub = false
+                                    searchInitialTab = 0
+                                    showSearch = true
+                                },
                             )
                             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                 appMainContent()
@@ -11357,7 +11409,14 @@ fun KruzAppRoot(
             }
             }
             if (KruzSupabaseClient.isSignedIn && ownerModeration?.isRestricted == true && authStage == null && !showProfile && activeSheet == null && activeTab == KruzTab.PULSE) {
-                Box(modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp, start = 12.dp, end = 12.dp)) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 56.dp, start = 12.dp, end = 12.dp)
+                        .widthIn(max = 680.dp)
+                        .fillMaxWidth(),
+                ) {
                     KruzRestrictedOwnerBanner(
                         moderation = ownerModeration!!,
                         onAppeal = { showAppealSheet = true },
@@ -11449,6 +11508,7 @@ fun KruzAppRoot(
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
                         .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .widthIn(max = 520.dp)
                         .fillMaxWidth()
                         .shadow(10.dp, RoundedCornerShape(18.dp))
                         .clip(RoundedCornerShape(18.dp))
@@ -11485,7 +11545,7 @@ fun KruzAppRoot(
                     }
                 }
             }
-            val toastBottomNavVisible = curAuthStage == null && !isThreadOpen && !isChatRoomOpen && !imeOpen && !showProfile && !showCompose && !showSearch && openStoryIdx == null && !showStoryComposer && activeSheet == null && !anyShareSheetOpen && repostNoteReelId == null && repostSheetPulse == null && repostSheetSquad == null
+            val toastBottomNavVisible = isCompact && curAuthStage == null && !isThreadOpen && !isChatRoomOpen && !imeOpen && !showProfile && !showCompose && !showSearch && openStoryIdx == null && !showStoryComposer && activeSheet == null && !anyShareSheetOpen && repostNoteReelId == null && repostSheetPulse == null && repostSheetSquad == null
             KruzToastBanner(
                 visible = !toastMsg.isNullOrBlank() && lastToastText.isNotBlank(),
                 text = toastMsg?.takeIf { it.isNotBlank() } ?: lastToastText,
@@ -11534,6 +11594,7 @@ private fun BoxScope.KruzToastBanner(
         if (text.isNotBlank()) {
             Row(
                 modifier = Modifier
+                    .widthIn(max = 460.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF1A1B20))

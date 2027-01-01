@@ -87,6 +87,7 @@ struct DraftsScheduledView: View {
     }
 
     var body: some View {
+        KruzCenteredFeedContainer(maxWidth: 700) {
         VStack(spacing: 0) {
             Picker("Manager tab", selection: $activeTab) {
                 Text("Drafts (\(drafts.count))").tag(0)
@@ -130,6 +131,7 @@ struct DraftsScheduledView: View {
                 await reloadLists()
                 onRefresh?()
             }
+        }
         }
         .background(palette.bgCanvas)
         .sheet(item: $rescheduleTarget) { target in

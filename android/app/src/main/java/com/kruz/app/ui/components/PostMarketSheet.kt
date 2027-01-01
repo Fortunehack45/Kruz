@@ -677,65 +677,65 @@ fun PostMarketSheet(
                         }
                     }
                 }
-
-                if ((asset.mediaRes != null || !asset.mediaUrl.isNullOrBlank() || !asset.thumbnailUrl.isNullOrBlank()) && expandPreviewMedia) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(210.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF0A0B0E)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (asset.isVideo && !asset.mediaUrl.isNullOrBlank()) {
-                            KruzVideoPlayer(
-                                videoUrl = asset.mediaUrl,
-                                fallbackResId = asset.mediaRes,
-                                isPlaying = true,
-                                isMuted = true,
-                                looping = true,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            KruzMediaImage(
-                                resId = asset.mediaRes,
-                                url = asset.mediaUrl ?: asset.thumbnailUrl,
-                                contentDescription = "Expanded post media",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize().clickable { expandPreviewMedia = false },
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(8.dp)
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xCC0A0B0E))
-                                .clickable { expandPreviewMedia = false },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(KruzIcons.XBold, contentDescription = "Collapse", tint = Color.White, modifier = Modifier.size(12.dp))
-                        }
-                        if (asset.isVideo && asset.videoDurationLabel.isNotBlank()) {
-                            Text(
-                                asset.videoDurationLabel,
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xCC0A0B0E))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
-                    }
-                }
             }
         },
     ) {
+        if ((asset.mediaRes != null || !asset.mediaUrl.isNullOrBlank() || !asset.thumbnailUrl.isNullOrBlank()) && expandPreviewMedia) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 6.dp)
+                    .height(190.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0A0B0E)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (asset.isVideo && !asset.mediaUrl.isNullOrBlank()) {
+                    KruzVideoPlayer(
+                        videoUrl = asset.mediaUrl,
+                        fallbackResId = asset.mediaRes,
+                        isPlaying = true,
+                        isMuted = true,
+                        looping = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    KruzMediaImage(
+                        resId = asset.mediaRes,
+                        url = asset.mediaUrl ?: asset.thumbnailUrl,
+                        contentDescription = "Expanded post media",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().clickable { expandPreviewMedia = false },
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCC0A0B0E))
+                        .clickable { expandPreviewMedia = false },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.XBold, contentDescription = "Collapse", tint = Color.White, modifier = Modifier.size(12.dp))
+                }
+                if (asset.isVideo && asset.videoDurationLabel.isNotBlank()) {
+                    Text(
+                        asset.videoDurationLabel,
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xCC0A0B0E))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
         // Minimal borderless segmented tab strip: Overview | Activity | Chat
         Row(
             modifier = Modifier

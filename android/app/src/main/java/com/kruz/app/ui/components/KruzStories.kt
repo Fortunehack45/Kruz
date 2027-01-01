@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -315,7 +316,7 @@ fun StoryViewerOverlay(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = (1f - (dragOffsetY.value / 700f)).coerceIn(0.45f, 1f)))
@@ -346,7 +347,20 @@ fun StoryViewerOverlay(
                     },
                 )
             },
+        contentAlignment = Alignment.Center,
     ) {
+        val isWideStory = maxWidth > maxHeight * 0.72f
+        val stageMod = if (isWideStory) {
+            val stageW = minOf(460.dp, maxWidth, (maxHeight * 9f / 16f).coerceIn(320.dp, maxOf(320.dp, maxWidth)))
+            Modifier
+                .width(stageW)
+                .fillMaxHeight()
+                .padding(vertical = 12.dp)
+                .clip(RoundedCornerShape(18.dp))
+        } else {
+            Modifier.fillMaxSize()
+        }
+        BoxWithConstraints(modifier = stageMod) {
         // Full-bleed Story Slide Media / Gradient Text Card
         val pickedBitmap = rememberDecodedAvatarBitmap(slide.mediaUri?.let { runCatching { Uri.parse(it) }.getOrNull() })
         val locBg = when (slide.locationStyle) {
@@ -893,6 +907,7 @@ fun StoryViewerOverlay(
                 }
             }
         }
+        }
 
         if (showViewersSheet) {
             KruzDraggableSheet(
@@ -914,7 +929,11 @@ fun StoryViewerOverlay(
                             Text("Loading viewers...", color = p.inkMuted, fontSize = 13.5.sp)
                         }
                         liveViewers.isNotEmpty() -> {
-                            liveViewers.forEach { v ->
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 360.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(liveViewers, key = { it.id.ifBlank { it.handle } }) { v ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -953,10 +972,15 @@ fun StoryViewerOverlay(
                                         Icon(KruzIcons.HeartFill, contentDescription = "Liked story", tint = Color(0xFFFF5A36), modifier = Modifier.size(16.dp))
                                     }
                                 }
+                                }
                             }
                         }
                         slide.viewers.isNotEmpty() -> {
-                            slide.viewers.forEach { viewer ->
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 360.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(slide.viewers, key = { it }) { viewer ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -964,6 +988,7 @@ fun StoryViewerOverlay(
                                 ) {
                                     KruzAvatar(viewer.take(2), 0xFF2E323B, size = 34.dp)
                                     Text(viewer, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                }
                                 }
                             }
                         }
@@ -1214,15 +1239,33 @@ fun StoryComposerOverlay(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            ),
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
     ) {
+        val isWideStage = maxWidth > maxHeight * 0.72f
+        val stageModifier = if (isWideStage) {
+            Modifier
+                .padding(vertical = 12.dp)
+                .width(minOf(480.dp, maxHeight * 9f / 16f).coerceAtLeast(320.dp))
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(22.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+        } else {
+            Modifier.fillMaxSize()
+        }
+
+        BoxWithConstraints(
+            modifier = stageModifier
+                .background(Color.Black)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        ) {
         val canvasW = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
         val canvasH = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val stageMaxHeight = maxHeight
 
         if (mode == "post" && sharedPostCard != null) {
             Box(
@@ -1414,7 +1457,7 @@ fun StoryComposerOverlay(
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 228.dp)
+                            .padding(bottom = if (stageMaxHeight < 620.dp) 156.dp else 208.dp)
                             .fillMaxWidth()
                             .padding(horizontal = 36.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -2291,6 +2334,7 @@ fun StoryComposerOverlay(
                 }
             }
         }
+        }
 
         // Unlimited Global Location Picker Sheet (Live OpenStreetMap search + custom + campus suggestions)
         if (showLocationSheet) {
@@ -2429,7 +2473,7 @@ fun StoryComposerOverlay(
                 onDismiss = { showMusicSheet = false },
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

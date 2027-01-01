@@ -36,6 +36,7 @@ import com.kruz.app.model.PulsePostItem
 import com.kruz.app.model.ReelCardItem
 import com.kruz.app.model.SquadThreadItem
 import com.kruz.app.ui.components.KruzAffiliateBadge
+import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzMediaGrid
@@ -457,7 +458,6 @@ fun SearchScreen(
     }
 
     val layout = LocalKruzLayoutInfo.current
-    val isTwoPane = layout.isTabletOrWide || layout.posture == KruzPosture.BOOK
 
     val searchHeader: @Composable (Boolean) -> Unit = { showTabsInHeader ->
         Column(
@@ -1043,7 +1043,8 @@ fun SearchScreen(
             }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+        val isTwoPane = maxWidth >= 720.dp || layout.posture == KruzPosture.BOOK
         if (isTwoPane) {
             KruzTwoPaneLayout(
                 pane1Weight = 0.36f,
@@ -1112,9 +1113,11 @@ fun SearchScreen(
                 },
             )
         } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                searchHeader(true)
-                searchBody(Modifier.weight(1f).fillMaxWidth())
+            com.kruz.app.ui.components.KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    searchHeader(true)
+                    searchBody(Modifier.weight(1f).fillMaxWidth())
+                }
             }
         }
 
@@ -1246,9 +1249,10 @@ private fun ReelSearchGrid(
     onOpenReel: (String) -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    val cols = if (LocalKruzLayoutInfo.current.isTabletOrWide) 3 else 2
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+    val cols = (maxWidth / 170.dp).toInt().coerceIn(2, 4)
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         reels.chunked(cols).forEach { pair ->
@@ -1323,5 +1327,6 @@ private fun ReelSearchGrid(
                 repeat((cols - pair.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
             }
         }
+    }
     }
 }

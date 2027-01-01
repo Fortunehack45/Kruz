@@ -43,6 +43,7 @@ struct CommunityDetailView: View {
     }
 
     var body: some View {
+        KruzCenteredFeedContainer(maxWidth: 700) {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Button(action: onBack) {
@@ -295,6 +296,7 @@ struct CommunityDetailView: View {
                 }
                 .padding(.bottom, 80)
             }
+        }
         }
         .background(palette.bgCanvas)
         .onAppear {

@@ -1250,6 +1250,25 @@ export function ProfilePage({
     );
   }
 
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (typeof window === 'undefined') return;
+    const onWinScroll = () => {
+      if (el && getComputedStyle(el).overflowY !== 'visible') return;
+      const st = window.scrollY || 0;
+      const delta = st - lastScrollTopRef.current;
+      setScrollY(st);
+      if (onNavScroll) {
+        if (st <= 28) onNavScroll(false);
+        else if (delta > 14 && st > 56) onNavScroll(true);
+        else if (delta < -10) onNavScroll(false);
+      }
+      lastScrollTopRef.current = st;
+    };
+    window.addEventListener('scroll', onWinScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onWinScroll);
+  }, [onNavScroll]);
+
   return (
     <KruzPullToRefresh onRefresh={() => onToast('Profile refreshed')}>
     <div

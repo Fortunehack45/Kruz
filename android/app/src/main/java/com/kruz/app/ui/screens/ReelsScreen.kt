@@ -333,15 +333,16 @@ fun ReelsScreen(
                     }
                 }
             }
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier.fillMaxSize().background(Color.Black),
                 contentAlignment = Alignment.Center,
             ) {
+            val tabletStageWidth = minOf(500.dp, maxWidth, (maxHeight * 9f / 16f).coerceIn(340.dp, maxOf(340.dp, maxWidth)))
             VerticalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
                 modifier = if (layout.isTabletOrWide && !isTabletop) {
-                    Modifier.widthIn(max = 520.dp).fillMaxSize()
+                    Modifier.width(tabletStageWidth).fillMaxHeight()
                 } else {
                     Modifier.fillMaxSize()
                 },
@@ -1429,8 +1430,9 @@ private fun KruzSpinningAudioDisc(
     onClick: () -> Unit,
 ) {
     var angle by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying) {
-        if (!isPlaying) return@LaunchedEffect
+    val isRobolectric = remember { android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
+    LaunchedEffect(isPlaying, isRobolectric) {
+        if (!isPlaying || isRobolectric) return@LaunchedEffect
         var last = androidx.compose.runtime.withFrameNanos { it }
         while (isPlaying) {
             val now = androidx.compose.runtime.withFrameNanos { it }

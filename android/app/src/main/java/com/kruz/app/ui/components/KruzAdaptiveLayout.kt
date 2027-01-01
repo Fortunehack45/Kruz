@@ -63,6 +63,11 @@ data class KruzLayoutInfo(
     val hingeBoundsDp: DpRect? = null,
     val pane1WidthDp: Dp? = null,
     val pane2WidthDp: Dp? = null,
+    val windowWidthDp: Dp = 390.dp,
+    val windowHeightDp: Dp = 844.dp,
+    val contentWidthDp: Dp = 390.dp,
+    val isShortHeight: Boolean = false,
+    val canTwoPane: Boolean = false,
 )
 
 val LocalKruzLayoutInfo = compositionLocalOf { KruzLayoutInfo() }
@@ -72,13 +77,8 @@ fun computeKruzLayoutInfo(
     windowLayoutInfo: WindowLayoutInfo?,
     density: Density,
     materialWidthClass: WindowWidthSizeClass? = null,
+    heightDp: Dp = 900.dp,
 ): KruzLayoutInfo {
-    val widthClass = when {
-        materialWidthClass == WindowWidthSizeClass.Expanded || widthDp >= 840.dp -> KruzWidthClass.EXPANDED
-        materialWidthClass == WindowWidthSizeClass.Medium || widthDp >= 600.dp -> KruzWidthClass.MEDIUM
-        else -> KruzWidthClass.COMPACT
-    }
-
     val fold = windowLayoutInfo?.displayFeatures
         ?.filterIsInstance<FoldingFeature>()
         ?.firstOrNull {
@@ -107,6 +107,13 @@ fun computeKruzLayoutInfo(
         else -> KruzPosture.NORMAL
     }
 
+    val widthClass = when {
+        heightDp < 480.dp && posture == KruzPosture.NORMAL -> KruzWidthClass.COMPACT
+        materialWidthClass == WindowWidthSizeClass.Expanded || widthDp >= 840.dp -> KruzWidthClass.EXPANDED
+        materialWidthClass == WindowWidthSizeClass.Medium || widthDp >= 600.dp -> KruzWidthClass.MEDIUM
+        else -> KruzWidthClass.COMPACT
+    }
+
     val hasHinge = fold != null && (
         fold.occlusionType == FoldingFeature.OcclusionType.FULL ||
             fold.isSeparating ||
@@ -121,6 +128,15 @@ fun computeKruzLayoutInfo(
         (widthDp - hingeBoundsDp.right).coerceAtLeast(220.dp)
     } else null
 
+    val railWidthDp = when (widthClass) {
+        KruzWidthClass.EXPANDED -> 229.dp
+        KruzWidthClass.MEDIUM -> 77.dp
+        KruzWidthClass.COMPACT -> 0.dp
+    }
+    val contentWidthDp = (widthDp - railWidthDp).coerceAtLeast(0.dp)
+    val isShortHeight = heightDp < 560.dp
+    val canTwoPane = contentWidthDp >= 700.dp || posture == KruzPosture.BOOK
+
     return KruzLayoutInfo(
         widthClass = widthClass,
         isTabletOrWide = widthClass != KruzWidthClass.COMPACT,
@@ -129,6 +145,11 @@ fun computeKruzLayoutInfo(
         hingeBoundsDp = hingeBoundsDp,
         pane1WidthDp = pane1WidthDp,
         pane2WidthDp = pane2WidthDp,
+        windowWidthDp = widthDp,
+        windowHeightDp = heightDp,
+        contentWidthDp = contentWidthDp,
+        isShortHeight = isShortHeight,
+        canTwoPane = canTwoPane,
     )
 }
 
@@ -138,6 +159,7 @@ fun rememberKruzLayoutInfo(activity: Activity? = LocalContext.current as? Activi
     val config = LocalConfiguration.current
     val density = LocalDensity.current
     val widthDp = config.screenWidthDp.dp
+    val heightDp = config.screenHeightDp.dp
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
 
     val materialSizeClass = if (activity != null && !isRobolectric) {
@@ -154,12 +176,13 @@ fun rememberKruzLayoutInfo(activity: Activity? = LocalContext.current as? Activi
         }
     }
 
-    return remember(widthDp, layoutInfo, density, materialSizeClass) {
+    return remember(widthDp, heightDp, layoutInfo, density, materialSizeClass) {
         computeKruzLayoutInfo(
             widthDp = widthDp,
             windowLayoutInfo = layoutInfo,
             density = density,
             materialWidthClass = materialSizeClass,
+            heightDp = heightDp,
         )
     }
 }
@@ -213,19 +236,20 @@ fun KruzTwoPaneLayout(
         } else {
             1.dp
         }
+        val maxSafePane1 = (totalWidth - hingeGapDp - 120.dp).coerceAtLeast(0.dp)
+        val minSafePane1 = minOf(180.dp, maxSafePane1)
         val pane1Width = if (isBookWithHinge && layout.pane1WidthDp != null) {
-            val maxSafeBookPane1 = (totalWidth - hingeGapDp).coerceAtLeast(0.dp)
             if (totalWidth < 290.dp) {
-                minOf(layout.pane1WidthDp, maxSafeBookPane1 * 0.45f)
+                minOf(layout.pane1WidthDp, (totalWidth - hingeGapDp).coerceAtLeast(0.dp) * 0.45f)
             } else {
-                layout.pane1WidthDp.coerceAtMost((totalWidth - hingeGapDp - 200.dp).coerceAtLeast(0.dp)).coerceAtLeast(180.dp)
+                layout.pane1WidthDp.coerceIn(minSafePane1, maxSafePane1)
             }
         } else {
             val desiredWidth = (totalWidth * pane1Weight).coerceIn(minPane1Width, maxPane1Width)
             if (totalWidth < maxOf(minPane1Width, 290.dp)) {
                 minOf(desiredWidth, (totalWidth - hingeGapDp).coerceAtLeast(0.dp) * 0.45f)
             } else {
-                minOf(desiredWidth, (totalWidth - hingeGapDp - 120.dp).coerceAtLeast(0.dp))
+                minOf(desiredWidth, maxSafePane1)
             }
         }
 
@@ -316,8 +340,14 @@ fun KruzNavigationRail(
     onOpenCalls: () -> Unit,
     onOpenWallet: () -> Unit,
     onOpenDrawer: () -> Unit,
+    activeSheet: String? = null,
+    showProfile: Boolean = false,
+    showCallsHub: Boolean = false,
+    showSearch: Boolean = false,
+    onOpenSearch: (() -> Unit)? = null,
 ) {
     val p = LocalKruzPalette.current
+    val noModalOpen = activeSheet == null && !showProfile && !showCallsHub && !showSearch
     Row(modifier = Modifier.fillMaxHeight().testTag("kruz_nav_rail")) {
         Column(
             modifier = Modifier
@@ -328,7 +358,7 @@ fun KruzNavigationRail(
                 .navigationBarsPadding()
                 .padding(vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -354,11 +384,17 @@ fun KruzNavigationRail(
                 ) {
                     Icon(KruzIcons.PlusBold, contentDescription = "Compose", tint = Color.White, modifier = Modifier.size(19.dp))
                 }
+            }
 
-                Spacer(Modifier.height(4.dp))
-
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 KruzTab.entries.forEach { tab ->
-                    val active = activeTab == tab
+                    val active = noModalOpen && activeTab == tab
                     val icon = when (tab) {
                         KruzTab.PULSE -> if (active) KruzIcons.HouseFill else KruzIcons.House
                         KruzTab.SQUADS -> if (active) KruzIcons.UsersThreeFill else KruzIcons.UsersThree
@@ -375,10 +411,20 @@ fun KruzNavigationRail(
                     )
                 }
 
+                if (onOpenSearch != null) {
+                    RailIconButton(
+                        icon = KruzIcons.MagnifyingGlassBold,
+                        label = "Explore",
+                        active = showSearch,
+                        badgeCount = 0,
+                        onClick = onOpenSearch,
+                    )
+                }
+
                 RailIconButton(
                     icon = KruzIcons.Phone,
                     label = "Calls",
-                    active = false,
+                    active = showCallsHub,
                     badgeCount = 0,
                     onClick = onOpenCalls,
                 )
@@ -386,7 +432,7 @@ fun KruzNavigationRail(
                 RailIconButton(
                     icon = KruzIcons.Bell,
                     label = "Alerts",
-                    active = false,
+                    active = activeSheet == "notifications",
                     badgeCount = unreadNotifs,
                     onClick = onOpenNotifications,
                 )
@@ -394,7 +440,7 @@ fun KruzNavigationRail(
                 RailIconButton(
                     icon = KruzIcons.Wallet,
                     label = "Wallet",
-                    active = false,
+                    active = activeSheet == "wallet",
                     badgeCount = 0,
                     onClick = onOpenWallet,
                 )
@@ -403,6 +449,13 @@ fun KruzNavigationRail(
             Box(
                 modifier = Modifier
                     .padding(bottom = 4.dp)
+                    .then(
+                        if (showProfile) {
+                            Modifier
+                                .border(2.dp, p.brand, if (isSquareAvatar) RoundedCornerShape(12.dp) else CircleShape)
+                                .padding(2.dp)
+                        } else Modifier,
+                    )
                     .clickable(onClick = onOpenDrawer),
             ) {
                 KruzAvatar(
@@ -509,6 +562,9 @@ fun KruzPermanentNavigationRail(
     onOpenSettings: () -> Unit,
     onCycleTheme: () -> Unit,
     onOpenAccountSwitcher: () -> Unit,
+    draftsScheduledCount: Int = 0,
+    onOpenDraftsScheduled: (() -> Unit)? = null,
+    onOpenPostMarket: (() -> Unit)? = null,
 ) {
     val p = LocalKruzPalette.current
     val initials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" }
@@ -627,9 +683,26 @@ fun KruzPermanentNavigationRail(
                 PermRailNavItem(
                     icon = KruzIcons.ChartLineUp,
                     label = "Creator Studio",
-                    active = activeSheet in setOf("creator_studio", "post_market", "analytics"),
+                    active = activeSheet == "creator_studio" || activeSheet == "analytics",
                     onClick = onOpenCreatorStudio,
                 )
+                if (onOpenPostMarket != null) {
+                    PermRailNavItem(
+                        icon = KruzIcons.TrendUp,
+                        label = "Post Market",
+                        active = activeSheet == "post_market",
+                        onClick = onOpenPostMarket,
+                    )
+                }
+                if (onOpenDraftsScheduled != null) {
+                    PermRailNavItem(
+                        icon = KruzIcons.CalendarBlank,
+                        label = "Drafts & Scheduled",
+                        badgeCount = draftsScheduledCount,
+                        active = false,
+                        onClick = onOpenDraftsScheduled,
+                    )
+                }
                 PermRailNavItem(
                     icon = KruzIcons.BookmarkSimple,
                     label = "Bookmarks",

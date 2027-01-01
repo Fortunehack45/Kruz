@@ -2,6 +2,7 @@ import SwiftUI
 
 public struct KruzRootView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var activeTab: KruzTab = .pulse
@@ -65,7 +66,7 @@ public struct KruzRootView: View {
     @State private var drafts: [PostDraftItem] = []
     @State private var scheduledPosts: [ScheduledPostItem] = []
     @State private var postViewCounts: [String: Int] = [:]
-    @State private var rootSize: CGSize = CGSize(width: 393, height: 852)
+    @State private var rootSize: CGSize = .zero
 
     @State private var kzBalance: Double = 0.0
     @State private var streakCount: Int = 0
@@ -155,7 +156,11 @@ public struct KruzRootView: View {
     }
 
     public var body: some View {
-        let layoutMode = resolveKruzLayoutMode(width: rootSize.width, horizontalSizeClass: horizontalSizeClass)
+        let layoutMode = resolveKruzLayoutMode(
+            width: rootSize.width,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass
+        )
         rootContent(layoutMode: layoutMode)
             .environment(\.kruzLayoutMode, layoutMode)
             .onGeometryChange(for: CGSize.self) { proxy in
@@ -276,6 +281,19 @@ public struct KruzRootView: View {
             } else {
                 HStack(spacing: 0) {
                     if layoutMode.isTabletOrWide {
+                        let activeDestination: String = showProfile ? "profile"
+                            : showSearch ? "explore"
+                            : showNotifications ? "notifications"
+                            : showCallsHub ? "calls"
+                            : showSpaceRoom ? "spaces"
+                            : showWallet ? "wallet"
+                            : showCreatorStudio ? "creator_studio"
+                            : activeMarketAsset != nil ? "post_market"
+                            : showDraftsManager ? "drafts"
+                            : showBookmarks ? "bookmarks"
+                            : showPremium ? "premium"
+                            : showSettings ? "settings"
+                            : ""
                         KruzAdaptiveNavigationRail(
                             palette: palette,
                             mode: layoutMode,
@@ -289,6 +307,18 @@ public struct KruzRootView: View {
                             unreadNotifs: unreadNotifs,
                             draftsCount: drafts.count + scheduledPosts.count,
                             kzBalance: kzBalance,
+                            activeDestination: activeDestination,
+                            onOpenSpaces: {
+                                showProfile = false
+                                viewingProfileHandle = nil
+                                activeTab = .pulse
+                                if let live = spaces.first(where: { $0.status == "live" }) {
+                                    activeSpace = live
+                                    showSpaceRoom = true
+                                } else {
+                                    showCreateSpace = true
+                                }
+                            },
                             onSelectTab: { tab in
                                 showProfile = false
                                 viewingProfileHandle = nil
@@ -357,7 +387,7 @@ public struct KruzRootView: View {
                             }
                             .background(palette.bgCanvas)
 
-                            if let space = activeSpace, !showSpaceRoom {
+                            if let space = activeSpace, !showSpaceRoom, !isThreadOpen, !chatRoomOpen {
                                 SpaceMiniPlayer(
                                     palette: palette,
                                     space: space,
@@ -369,6 +399,7 @@ public struct KruzRootView: View {
                                         activeSpace = nil
                                     }
                                 )
+                                .frame(maxWidth: layoutMode.isTabletOrWide ? 660 : .infinity)
                                 .padding(.bottom, (!layoutMode.isTabletOrWide && showBottomBar && !navBarHidden) ? (DesignTokens.bottomBarHeight + 8) : 12)
                             }
 
@@ -605,6 +636,7 @@ public struct KruzRootView: View {
                 }
                 .fullScreenCover(isPresented: $showCallsHub) {
                     CallsHubView(
+                        palette: palette,
                         calls: calls,
                         friends: mutuals,
                         onStartCall: { type, title, friendIds, schedDate in
@@ -637,7 +669,13 @@ public struct KruzRootView: View {
                         availableWalletKobo: monetizationStatus.availableKobo,
                         hasWalletPin: monetizationStatus.hasPin,
                         campus: campus,
-                        onNeedPin: { showPremium = false; walletInitialSection = "cash"; showWallet = true },
+                        onNeedPin: {
+                            showPremium = false
+                            walletInitialSection = "cash"
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                showWallet = true
+                            }
+                        },
                         onRefreshMonetization: { Task { await refreshHydration() } },
                         onToast: showToast
                     )
@@ -655,12 +693,25 @@ public struct KruzRootView: View {
                         monetizationStatus: $monetizationStatus,
                         onRefreshMonetization: { Task { await refreshHydration() } },
                         onOpenPostMarket: {
-                            if let first = marketAssets.first { activeMarketAsset = first }
-                            else { showCreatorStudio = true }
+                            showWallet = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                if let first = marketAssets.first { activeMarketAsset = first }
+                                else { showCreatorStudio = true }
+                            }
                         },
-                        onOpenPremium: { showPremium = true },
+                        onOpenPremium: {
+                            showWallet = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                showPremium = true
+                            }
+                        },
                         onOpenAsset: { aid in
-                            if let found = marketAssets.first(where: { $0.id == aid }) { activeMarketAsset = found }
+                            if let found = marketAssets.first(where: { $0.id == aid }) {
+                                showWallet = false
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                    activeMarketAsset = found
+                                }
+                            }
                         },
                         onToast: showToast
                     )
@@ -681,11 +732,24 @@ public struct KruzRootView: View {
                         scheduledPosts: $scheduledPosts,
                         draftRemindersEnabled: notifPrefs.draftReminders,
                         monetizationStatus: monetizationStatus,
-                        onOpenWallet: { walletInitialSection = "cash"; showWallet = true },
-                        onOpenPremium: { showPremium = true },
+                        onOpenWallet: {
+                            showCreatorStudio = false
+                            walletInitialSection = "cash"
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                showWallet = true
+                            }
+                        },
+                        onOpenPremium: {
+                            showCreatorStudio = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                showPremium = true
+                            }
+                        },
                         onOpenMarketAsset: { asset in
                             showCreatorStudio = false
-                            activeMarketAsset = asset
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                activeMarketAsset = asset
+                            }
                         },
                         onEditDraft: { draft in
                             composeDraftTarget = draft

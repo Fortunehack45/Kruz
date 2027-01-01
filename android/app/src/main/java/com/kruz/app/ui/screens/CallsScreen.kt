@@ -40,6 +40,7 @@ import com.kruz.app.push.KruzCallCapsuleBus
 import com.kruz.app.push.KruzCallCapsuleEvent
 import com.kruz.app.push.KruzLiveCapsuleHelper
 import com.kruz.app.ui.components.KruzAvatar
+import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzPosture
 import com.kruz.app.ui.components.KruzRtcBridge
@@ -181,7 +182,13 @@ fun KruzCallsHubScreen(
 ) {
     val p = LocalKruzPalette.current
     val layout = LocalKruzLayoutInfo.current
-    val isTwoPane = layout.isTabletOrWide || layout.posture == KruzPosture.BOOK
+    var activePickerDialog by remember { mutableStateOf<android.app.Dialog?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { activePickerDialog?.dismiss() }
+            activePickerDialog = null
+        }
+    }
     var filter by remember { mutableStateOf("All") } // All | Missed | Scheduled
     var selectedCallId by remember { mutableStateOf<String?>(null) }
     var showNewCallModal by remember { mutableStateOf(false) }
@@ -218,7 +225,7 @@ fun KruzCallsHubScreen(
         calls.find { it.id == selectedCallId } ?: filtered.firstOrNull()
     }
 
-    val callsListPane: @Composable () -> Unit = {
+    val callsListPane: @Composable (Boolean) -> Unit = { isTwoPane ->
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             // Top bar
             Row(
@@ -414,13 +421,14 @@ fun KruzCallsHubScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+        val isTwoPane = maxWidth >= 720.dp || layout.posture == KruzPosture.BOOK
         if (isTwoPane) {
             KruzTwoPaneLayout(
                 pane1Weight = 0.42f,
                 minPane1Width = 300.dp,
                 maxPane1Width = 420.dp,
-                pane1 = { callsListPane() },
+                pane1 = { callsListPane(true) },
                 pane2 = {
                     val detail = selectedCall
                     Box(
@@ -458,6 +466,7 @@ fun KruzCallsHubScreen(
                                 modifier = Modifier
                                     .widthIn(max = 460.dp)
                                     .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
                                     .clip(RoundedCornerShape(22.dp))
                                     .background(p.bgSubtle)
                                     .border(1.dp, p.borderHairline, RoundedCornerShape(22.dp))
@@ -524,7 +533,9 @@ fun KruzCallsHubScreen(
                 },
             )
         } else {
-            callsListPane()
+            com.kruz.app.ui.components.KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
+                callsListPane(false)
+            }
         }
 
         // New Call / Schedule Call Modal (sits cleanly right above keyboard)
@@ -535,6 +546,8 @@ fun KruzCallsHubScreen(
             ) {
                 Column(
                     modifier = Modifier
+                        .padding(horizontal = if (layout.isTabletOrWide) 16.dp else 0.dp)
+                        .widthIn(max = 480.dp)
                         .fillMaxWidth()
                         .kruzImeNavPadding()
                         .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
@@ -605,7 +618,8 @@ fun KruzCallsHubScreen(
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(p.bgSubtle)
                                     .clickable {
-                                        android.app.DatePickerDialog(
+                                        runCatching { activePickerDialog?.dismiss() }
+                                        val dlg = android.app.DatePickerDialog(
                                             ctx,
                                             { _, y, m, d ->
                                                 schedYear = y
@@ -617,7 +631,9 @@ fun KruzCallsHubScreen(
                                             schedDay,
                                         ).apply {
                                             datePicker.minDate = System.currentTimeMillis() - 1000L
-                                        }.show()
+                                        }
+                                        activePickerDialog = dlg
+                                        dlg.show()
                                     }
                                     .padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -631,7 +647,8 @@ fun KruzCallsHubScreen(
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(p.bgSubtle)
                                     .clickable {
-                                        android.app.TimePickerDialog(
+                                        runCatching { activePickerDialog?.dismiss() }
+                                        val dlg = android.app.TimePickerDialog(
                                             ctx,
                                             { _, h, min ->
                                                 schedHour = h
@@ -640,7 +657,9 @@ fun KruzCallsHubScreen(
                                             schedHour,
                                             schedMinute,
                                             false,
-                                        ).show()
+                                        )
+                                        activePickerDialog = dlg
+                                        dlg.show()
                                     }
                                     .padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -728,9 +747,10 @@ fun KruzCallsHubScreen(
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
                         .kruzImeNavPadding()
                         .padding(horizontal = 24.dp)
+                        .widthIn(max = 440.dp)
+                        .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
                         .background(p.sheetBg)
                         .clickable(enabled = false) {}
@@ -904,6 +924,7 @@ fun KruzActiveCallOverlay(
     val headerCard: @Composable () -> Unit = {
         Row(
             modifier = Modifier
+                .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xFF151518))
@@ -1036,10 +1057,17 @@ fun KruzActiveCallOverlay(
             }
             if (!showVideoStage) {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(vertical = 12.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 12.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    Column(
+                        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                     participants.chunked(2).forEach { row ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -1089,6 +1117,7 @@ fun KruzActiveCallOverlay(
                             }
                         }
                     }
+                    }
                 }
             }
         }
@@ -1097,8 +1126,8 @@ fun KruzActiveCallOverlay(
     val controlDock: @Composable () -> Unit = {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 520.dp)
+                .fillMaxWidth()
                 .clip(RoundedCornerShape(26.dp))
                 .background(Color(0xFF151518))
                 .border(1.dp, Color(0xFF26262C), RoundedCornerShape(26.dp))
@@ -1204,13 +1233,16 @@ fun KruzActiveCallOverlay(
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .padding(horizontal = if (layout.isTabletOrWide) 16.dp else 0.dp)
                         .widthIn(max = 520.dp)
+                        .fillMaxWidth()
+                        .heightIn(max = 480.dp)
                         .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                         .background(Color(0xFF151518))
                         .border(1.dp, Color(0xFF26262C), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                         .clickable(enabled = false) {}
                         .navigationBarsPadding()
+                        .verticalScroll(rememberScrollState())
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -1305,6 +1337,7 @@ fun KruzIncomingCallOverlay(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
@@ -1342,6 +1375,7 @@ fun KruzIncomingCallOverlay(
             // Center Matte Identity Card
             Column(
                 modifier = Modifier
+                    .widthIn(max = 460.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(24.dp))
                     .background(Color(0xFF151518))

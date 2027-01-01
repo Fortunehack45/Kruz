@@ -54,10 +54,13 @@ struct WalletView: View {
         return (fee, duty, max(0, amt - fee - duty))
     }
 
+    @State private var containerWidth: CGFloat = 0
+
     var body: some View {
+        let isWideContainer = containerWidth >= 680
         NavigationStack {
             Group {
-                if layoutMode.isTabletOrWide {
+                if isWideContainer {
                     HStack(alignment: .top, spacing: 18) {
                         ScrollView {
                             VStack(spacing: 14) {
@@ -103,6 +106,11 @@ struct WalletView: View {
                 }
             }
             .background(palette.bgCanvas)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { w in
+                if abs(containerWidth - w) > 1 { containerWidth = w }
+            }
             .navigationTitle("Wallet")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }

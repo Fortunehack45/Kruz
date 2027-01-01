@@ -15,6 +15,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -104,10 +105,13 @@ fun KruzDraggableSheet(
     sheetBg: Color = LocalKruzPalette.current.sheetBg,
     topCornerRadius: Dp = 24.dp,
     panelModifier: Modifier = Modifier,
+    maxTabletWidth: Dp = 560.dp,
     onDismiss: () -> Unit,
     headerContent: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val layout = LocalKruzLayoutInfo.current
+    val p = LocalKruzPalette.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 92.dp.toPx() }
@@ -155,26 +159,34 @@ fun KruzDraggableSheet(
             label = "sheetHeight",
         )
 
+        val baseWidthMod = Modifier
+            .padding(horizontal = if (layout.isTabletOrWide) 16.dp else 0.dp)
+            .then(panelModifier)
+            .then(if (layout.isTabletOrWide) Modifier.widthIn(max = maxTabletWidth) else Modifier)
+            .fillMaxWidth()
+
         val sheetModifier = if (defaultHeightFraction != null) {
-            Modifier
-                .fillMaxWidth()
+            baseWidthMod
                 .height(if (isDragging) targetHeight else animatedHeight)
         } else {
-            Modifier
-                .fillMaxWidth()
+            baseWidthMod
                 .wrapContentHeight()
                 .heightIn(max = containerMaxH * 0.9f)
         }
 
+        val sheetShape = RoundedCornerShape(topStart = topCornerRadius, topEnd = topCornerRadius)
         Column(
             modifier = sheetModifier
-                .then(panelModifier)
                 .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
                 .graphicsLayer {
                     val y = dragOffsetY.value
                     translationY = if (y < 0f && (!allowExpand || expanded)) y * 0.16f else y
                 }
-                .clip(RoundedCornerShape(topStart = topCornerRadius, topEnd = topCornerRadius))
+                .clip(sheetShape)
+                .then(
+                    if (layout.isTabletOrWide) Modifier.border(1.dp, p.borderHairline, sheetShape)
+                    else Modifier,
+                )
                 .background(sheetBg)
                 .kruzImeNavPadding()
                 .clickable(
@@ -360,6 +372,7 @@ fun VerifiedAccountSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(top = 6.dp, bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -870,6 +883,7 @@ fun KruzShareSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(top = 4.dp, bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -1068,6 +1082,7 @@ fun ReelRepostNoteSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(top = 4.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1267,6 +1282,7 @@ fun KruzCrosspostPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(top = 4.dp, bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

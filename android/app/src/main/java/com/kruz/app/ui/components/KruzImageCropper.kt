@@ -152,8 +152,10 @@ fun KruzImageCropperOverlay(
                     Rect(left, top, left + side, top + side)
                 }
                 KruzCropAspect.BANNER_3_1 -> {
-                    val w = (vw - padPx * 2f).coerceAtLeast(160f)
-                    val h = (w / 3f).coerceAtLeast(60f)
+                    val maxW = (vw - padPx * 2f).coerceAtLeast(160f)
+                    val maxHBasedW = ((vh - padPx * 2f) * 3f).coerceAtLeast(160f)
+                    val w = minOf(maxW, maxHBasedW)
+                    val h = (w / 3f).coerceAtLeast(minOf(60f, vh))
                     val left = (vw - w) / 2f
                     val top = (vh - h) / 2f
                     Rect(left, top, left + w, top + h)
@@ -171,6 +173,15 @@ fun KruzImageCropperOverlay(
         val maxX = ((drawW - cropRect.width) / 2f).coerceAtLeast(0f)
         val maxY = ((drawH - cropRect.height) / 2f).coerceAtLeast(0f)
         return Offset(rawX.coerceIn(-maxX, maxX), rawY.coerceIn(-maxY, maxY))
+    }
+
+    LaunchedEffect(cropRect, loadedBmp) {
+        val bmp = loadedBmp ?: return@LaunchedEffect
+        if (!cropRect.isEmpty) {
+            val c = clampOffsets(bmp, zoom, offsetX, offsetY)
+            offsetX = c.x
+            offsetY = c.y
+        }
     }
 
     val canApply = loadedBmp != null && !applying && !cropRect.isEmpty
@@ -360,7 +371,7 @@ fun KruzImageCropperOverlay(
                     fontSize = 12.5.sp,
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {

@@ -1215,7 +1215,7 @@ fun KruzProfileShareCardDialog(
                     }
                 } else {
                     // Live seamless 5-second video preview (exact same renderer as MP4 export!)
-                    val maxStageH = (availHeight - 68.dp).coerceAtLeast(220.dp)
+                    val maxStageH = (availHeight - 68.dp).coerceAtLeast(180.dp)
                     val stageWFromH = maxStageH * (STAGE_W / STAGE_H)
                     val videoW = minOf((availWidth - 28.dp).coerceAtLeast(180.dp), stageWFromH, 420.dp)
                     val params = remember(
@@ -1227,7 +1227,7 @@ fun KruzProfileShareCardDialog(
                         makeDrawParams(previewAvatarBmp, previewAffBmp)
                     }
                     Column(
-                        modifier = Modifier.width(videoW),
+                        modifier = Modifier.width(videoW).verticalScroll(rememberScrollState()),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {

@@ -29,6 +29,7 @@ struct CreatorStudioView: View {
     @Environment(\.kruzLayoutMode) private var layoutMode
 
     @State private var section = "analytics" // "analytics" | "drafts" | "market" | "academy" | "payouts"
+    @State private var containerWidth: CGFloat = 0
     @State private var range = "28D"
     @State private var analyticsMetric = "impressions"
     @State private var remoteTotals: [String: Any]? = nil
@@ -233,6 +234,11 @@ struct CreatorStudioView: View {
                 }
             }
             .background(palette.bgCanvas)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { w in
+                if abs(containerWidth - w) > 1 { containerWidth = w }
+            }
             .navigationTitle("Creator Studio")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
@@ -268,7 +274,7 @@ struct CreatorStudioView: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgSubtle))
             }
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: containerWidth >= 560 ? 180 : 145), spacing: 10)], spacing: 10) {
                 metricCard("Impressions", "\(viewsCount)", deltaKey: "views_pct")
                 metricCard("Engagement", String(format: "%.1f%%", engagementRate), deltaKey: "engagements_pct")
                 metricCard("Profile visits", "\(profileVisitsCount)", deltaKey: "profile_visits_pct")

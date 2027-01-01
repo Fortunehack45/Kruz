@@ -454,7 +454,7 @@ export function SpaceMiniPlayer({
 
   if (expanded) {
     return (
-      <div className="space-room-page" style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
+      <div className="space-room-page" style={{ overflow: 'hidden' }}>
         <header className="space-room-header">
           <button className="top-circle-btn" onClick={() => setExpanded(false)} aria-label="Minimize space">
             <CaretDown size={18} weight="bold" />

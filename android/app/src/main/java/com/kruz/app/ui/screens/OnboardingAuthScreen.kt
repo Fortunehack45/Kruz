@@ -1157,6 +1157,7 @@ fun OnboardingAuthScreen(
                         modifier = Modifier
                             .widthIn(max = 440.dp)
                             .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
                             .clip(RoundedCornerShape(24.dp))
                             .background(Color(0xFF151518))
                             .border(1.dp, Color(0xFF26262C), RoundedCornerShape(24.dp))
@@ -1259,6 +1260,25 @@ fun OnboardingAuthScreen(
                 }
             }
         }
+    } else if (layout.widthClass == KruzWidthClass.MEDIUM) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (stage == "welcome") Color.Black else p.bgCanvas)
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 500.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(24.dp))
+                    .then(if (stage == "welcome") Modifier else Modifier.border(1.dp, p.borderHairline, RoundedCornerShape(24.dp))),
+            ) {
+                authContent()
+            }
+        }
     } else {
         authContent()
     }
@@ -1278,7 +1298,8 @@ private fun WelcomeMascotHeroOnly() {
     val bobDp = sin(breathPhase) * 2.5f
     val microTilt = sin(breathPhase + 0.6f) * 0.9f
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        val topGap = if (maxHeight < 620.dp) 16.dp else 44.dp
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1299,7 +1320,7 @@ private fun WelcomeMascotHeroOnly() {
                     letterSpacing = (-0.9).sp,
                 )
             }
-            Spacer(Modifier.height(44.dp))
+            Spacer(Modifier.height(topGap))
             Box(
                 modifier = Modifier
                     .rotate(-3f)

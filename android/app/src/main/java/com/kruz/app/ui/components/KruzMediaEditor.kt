@@ -286,6 +286,7 @@ fun KruzMediaEditToolbar(
     val brand = Color(0xFFFF4F04)
     Column(
         modifier = modifier
+            .widthIn(max = 560.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xD912141A))

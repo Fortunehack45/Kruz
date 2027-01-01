@@ -29,6 +29,7 @@ import com.kruz.app.ui.components.KruzWidthClass
 import com.kruz.app.ui.components.LocalKruzLayoutInfo
 import com.kruz.app.ui.components.LocalOpenInAppBrowser
 import com.kruz.app.ui.components.VerifiedBadge
+import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.theme.LocalKruzPalette
 import kotlinx.coroutines.launch
 
@@ -228,16 +229,15 @@ fun PremiumScreen(
     val isCurrent = currentTier == activePlan.tier
     val isApplicationTier = activePlan.tier.isOrg || activePlan.tier.isGov
 
-    val layout = LocalKruzLayoutInfo.current
-    val gridCols = when (layout.widthClass) {
-        KruzWidthClass.EXPANDED -> 3
-        KruzWidthClass.MEDIUM -> 2
-        KruzWidthClass.COMPACT -> 1
-    }
-
     Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
     KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 1040.dp) {
-    Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas).navigationBarsPadding()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val gridCols = when {
+        maxWidth >= 820.dp && plans.size != 4 -> 3
+        maxWidth >= 560.dp -> 2
+        else -> 1
+    }
+    Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas).kruzImeNavPadding()) {
         Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
             Row(
                 modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
@@ -394,12 +394,12 @@ fun PremiumScreen(
                 items(planRows.size) { rowIdx ->
                     val rowPlans = planRows[rowIdx]
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
                         rowPlans.forEach { plan ->
-                            renderPlanCard(plan, Modifier.weight(1f))
+                            renderPlanCard(plan, Modifier.weight(1f).fillMaxHeight())
                         }
                         repeat((gridCols - rowPlans.size).coerceAtLeast(0)) {
                             Spacer(Modifier.weight(1f))
@@ -696,6 +696,7 @@ fun PremiumScreen(
                 )
             }
         }
+    }
     }
     }
     }

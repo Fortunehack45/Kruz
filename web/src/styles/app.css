@@ -4860,6 +4860,15 @@ img { display: block; }
     margin: auto !important;
   }
 
+  body:has(.composer-fullscreen, .edit-profile-page, .space-room-page, .k-story-modal)::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.72);
+    z-index: 84;
+    pointer-events: auto;
+  }
+
   .composer-fullscreen,
   .edit-profile-page,
   .space-room-page {
@@ -4873,7 +4882,7 @@ img { display: block; }
     height: min(88dvh, 760px);
     border-radius: 20px;
     border: 1px solid var(--border-strong);
-    box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.68), 0 24px 64px rgba(0, 0, 0, 0.65);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
     overflow: hidden;
     animation: none;
   }
@@ -4889,7 +4898,7 @@ img { display: block; }
     height: min(88dvh, 780px);
     border-radius: 22px;
     border: 1px solid var(--border-strong);
-    box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.8), 0 24px 64px rgba(0, 0, 0, 0.7);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
     overflow: hidden;
   }
 
@@ -5353,4 +5362,117 @@ img { display: block; }
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
   text-align: left;
   cursor: pointer;
+}
+
+/* ============================================================================
+   TABLET & TOUCH HARDENING (768px..1279px + pointer: coarse)
+   ============================================================================ */
+@media (min-width: 768px) {
+  .drawer-backdrop {
+    display: none !important;
+  }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: min(440px, calc(100vw - 32px));
+    bottom: 20px !important;
+  }
+
+  .reels-root {
+    height: min(calc(100dvh - 32px), 780px);
+    width: min(440px, calc(100% - 32px), calc(min(calc(100dvh - 32px), 780px) * 9 / 16));
+    aspect-ratio: 9 / 16;
+    margin: 16px auto;
+    border-radius: 18px;
+    overflow: hidden;
+    border: 1px solid var(--border-hairline);
+  }
+
+  .tt-comment-sheet {
+    max-width: 540px;
+    width: min(540px, calc(100vw - 32px));
+    border-radius: 20px;
+    max-height: min(82dvh, 720px);
+  }
+
+  .vibe-lobby-frame {
+    max-width: 500px;
+    width: calc(100% - 24px);
+    height: min(calc(100% - 28px), 780px);
+    margin: 14px auto;
+    border-radius: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+  }
+
+  /* Anchor popover relative to left rail rather than viewport edge */
+  .desktop-more-popover {
+    position: fixed;
+    bottom: 78px;
+    left: max(16px, env(safe-area-inset-left));
+    width: min(260px, calc(100vw - 32px));
+  }
+}
+
+@media (min-width: 820px) and (max-width: 959px) {
+  .kchat-split-shell {
+    flex-direction: row;
+  }
+
+  .kchat-hub-list-pane,
+  .kchat-split-shell.has-room .kchat-hub-list-pane {
+    display: flex !important;
+    flex-direction: column;
+    width: 272px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--border-hairline);
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .kchat-hub-detail-pane,
+  .kchat-split-shell.has-room .kchat-hub-detail-pane {
+    display: flex !important;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+}
+
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .vibe-desktop-chat-rail {
+    width: 260px;
+  }
+}
+
+@media (max-height: 820px) {
+  .tk-rail {
+    gap: 12px;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .k-card:hover,
+  .r-post:hover,
+  .desktop-trending-row:hover,
+  .desktop-market-row:hover,
+  .desktop-more-item:hover,
+  .desktop-util-btn:hover:not(.active) {
+    background: transparent;
+  }
+
+  .top-circle-btn,
+  .profile-overlay-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .x-action {
+    min-height: 36px;
+    padding: 6px 8px;
+  }
 }

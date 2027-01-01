@@ -4,6 +4,7 @@ import SwiftUI
 /// Missed/Scheduled filters, Mutual-Friends invite enforcement, Group/Multi avatars,
 /// Scheduled Cancel/Start-Now, Join-by-Code, and iPad 2-pane adaptive layout.
 public struct CallsHubView: View {
+    let palette: KruzPalette
     let calls: [KruzCallItem]
     let friends: [MutualFriendEntry]
     let onStartCall: (_ callType: String, _ title: String, _ friendIds: [String], _ scheduledFor: Date?) -> Void
@@ -25,6 +26,7 @@ public struct CallsHubView: View {
     @State private var selectedCallId: String? = nil
 
     public init(
+        palette: KruzPalette = DesignTokens.palette(for: .dark),
         calls: [KruzCallItem],
         friends: [MutualFriendEntry],
         onStartCall: @escaping (_ callType: String, _ title: String, _ friendIds: [String], _ scheduledFor: Date?) -> Void,
@@ -33,6 +35,7 @@ public struct CallsHubView: View {
         onCancelScheduledCall: ((_ call: KruzCallItem) -> Void)? = nil,
         onBack: @escaping () -> Void
     ) {
+        self.palette = palette
         self.calls = calls
         self.friends = friends
         self.onStartCall = onStartCall
@@ -52,11 +55,11 @@ public struct CallsHubView: View {
 
     public var body: some View {
         Group {
-            if layoutMode.isTabletOrWide {
+            if layoutMode == .expanded {
                 HStack(spacing: 0) {
                     callsListPane
                         .frame(width: 360)
-                        .overlay(alignment: .trailing) { Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1) }
+                        .overlay(alignment: .trailing) { Rectangle().fill(palette.borderHairline).frame(width: 1) }
 
                     if let sid = selectedCallId, let call = calls.first(where: { $0.id == sid }) {
                         callDetailPane(call)
@@ -64,23 +67,25 @@ public struct CallsHubView: View {
                         VStack(spacing: 12) {
                             Image(systemName: "phone.fill")
                                 .font(.system(size: 32))
-                                .foregroundColor(Color(hex: 0xFF5A36))
+                                .foregroundColor(palette.brand)
                             Text("Start or select a call")
                                 .font(.system(size: 17, weight: .bold))
-                                .foregroundColor(.white)
+                                .foregroundColor(palette.inkPrimary)
                             Text("Pick a call from the list to view participants or rejoin.")
                                 .font(.system(size: 13))
-                                .foregroundColor(Color(white: 0.6))
+                                .foregroundColor(palette.inkMuted)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color(hex: 0x0C0C0E))
+                        .background(palette.bgCanvas)
                     }
                 }
             } else {
-                callsListPane
+                KruzCenteredFeedContainer(maxWidth: 700) {
+                    callsListPane
+                }
             }
         }
-        .background(Color(hex: 0x0C0C0E).ignoresSafeArea())
+        .background(palette.bgCanvas.ignoresSafeArea())
         .sheet(isPresented: $showNewSheet) {
             NavigationStack {
                 Form {
@@ -149,14 +154,14 @@ public struct CallsHubView: View {
                 Button(action: onBack) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(palette.inkPrimary)
                         .frame(width: 34, height: 34)
-                        .background(Color(white: 0.14))
+                        .background(palette.bgCard)
                         .clipShape(Circle())
                 }
                 Text("Calls")
                     .font(.system(size: 20, weight: .heavy))
-                    .foregroundColor(.white)
+                    .foregroundColor(palette.inkPrimary)
                 Spacer()
                 Button {
                     isScheduleMode = false
@@ -164,9 +169,9 @@ public struct CallsHubView: View {
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(palette.inkPrimary)
                         .frame(width: 34, height: 34)
-                        .background(Color(white: 0.14))
+                        .background(palette.bgCard)
                         .clipShape(Circle())
                 }
             }
@@ -185,10 +190,10 @@ public struct CallsHubView: View {
                 ForEach(["All", "Missed", "Scheduled"], id: \.self) { tab in
                     Button(tab) { filter = tab }
                         .font(.system(size: 13, weight: filter == tab ? .bold : .semibold))
-                        .foregroundColor(filter == tab ? .black : Color(white: 0.65))
+                        .foregroundColor(filter == tab ? palette.btnSolidInk : palette.inkSecondary)
                         .padding(.horizontal, 15)
                         .padding(.vertical, 7)
-                        .background(filter == tab ? Color.white : Color(white: 0.14))
+                        .background(filter == tab ? palette.btnSolidBg : palette.bgCard)
                         .clipShape(Capsule())
                 }
                 Spacer()
@@ -201,10 +206,10 @@ public struct CallsHubView: View {
                 VStack(spacing: 8) {
                     Text(filter == "Missed" ? "No missed calls" : filter == "Scheduled" ? "No scheduled calls" : "No calls yet")
                         .font(.system(size: 16, weight: .heavy))
-                        .foregroundColor(.white)
+                        .foregroundColor(palette.inkPrimary)
                     Text("Start a voice, video, or group call with mutual friends, or schedule one for any date and time.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color(white: 0.55))
+                        .foregroundColor(palette.inkMuted)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 32)
                 }
@@ -228,7 +233,7 @@ public struct CallsHubView: View {
         let displayTitle = call.groupName?.isEmpty == false ? (call.groupName ?? call.title) : call.title
         let kind = call.visualKind
         return Button {
-            if layoutMode.isTabletOrWide {
+            if layoutMode == .expanded {
                 selectedCallId = call.id
             } else {
                 onRejoinCall(call)
@@ -242,9 +247,9 @@ public struct CallsHubView: View {
                             .overlay(
                                 Group {
                                     if call.participants[1].isSquareAvatar {
-                                        RoundedRectangle(cornerRadius: 8).stroke(Color(white: 0.09), lineWidth: 1.5)
+                                        RoundedRectangle(cornerRadius: 8).stroke(palette.bgSubtle, lineWidth: 1.5)
                                     } else {
-                                        Circle().stroke(Color(white: 0.09), lineWidth: 1.5)
+                                        Circle().stroke(palette.bgSubtle, lineWidth: 1.5)
                                     }
                                 }
                             )
@@ -263,25 +268,25 @@ public struct CallsHubView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(displayTitle)
                         .font(.system(size: 14.5, weight: .bold))
-                        .foregroundColor(missed ? Color.red : .white)
+                        .foregroundColor(missed ? palette.crimson : palette.inkPrimary)
                         .lineLimit(1)
                     Text("\(call.callType.capitalized)\(kind == .group ? " · Group" : kind == .multi ? " · Multi" : "") · \(call.status == "scheduled" ? "Code \(call.inviteCode)" : call.status.capitalized)")
                         .font(.system(size: 12))
-                        .foregroundColor(missed ? Color.red : Color(white: 0.55))
+                        .foregroundColor(missed ? palette.crimson : palette.inkMuted)
                 }
                 Spacer()
                 if call.status == "scheduled", let onCancel = onCancelScheduledCall {
                     Button { onCancel(call) } label: {
                         Image(systemName: "xmark.circle")
-                            .foregroundColor(Color(white: 0.55))
+                            .foregroundColor(palette.inkMuted)
                     }
                     .buttonStyle(.plain)
                 }
                 Image(systemName: call.callType == "video" ? "video.fill" : "phone.fill")
-                    .foregroundColor(Color(hex: 0xFF5A36))
+                    .foregroundColor(palette.brand)
             }
             .padding(14)
-            .background(Color(white: 0.09))
+            .background(palette.bgSubtle)
             .clipShape(RoundedRectangle(cornerRadius: 18))
         }
         .buttonStyle(.plain)
@@ -291,24 +296,24 @@ public struct CallsHubView: View {
         VStack(alignment: .leading, spacing: 18) {
             Text(call.groupName ?? call.title)
                 .font(.system(size: 24, weight: .heavy))
-                .foregroundColor(.white)
+                .foregroundColor(palette.inkPrimary)
             Text("\(call.callType.capitalized) Call · Status: \(call.status.capitalized)")
                 .font(.system(size: 14))
-                .foregroundColor(Color(white: 0.65))
+                .foregroundColor(palette.inkSecondary)
             if !call.inviteCode.isEmpty {
                 Text("Invite Code: \(call.inviteCode)")
                     .font(.system(size: 13.5, weight: .bold))
-                    .foregroundColor(Color(hex: 0xFF5A36))
+                    .foregroundColor(palette.brand)
             }
             Text("Participants (\(call.participants.count))")
                 .font(.system(size: 14, weight: .bold))
-                .foregroundColor(.white)
+                .foregroundColor(palette.inkPrimary)
             ForEach(call.participants) { p in
                 HStack(spacing: 10) {
                     KruzAvatar(initials: String(p.displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: p.avatarUrl, size: 36, isSquare: p.isSquareAvatar)
                     VStack(alignment: .leading) {
-                        Text(p.displayName).font(.system(size: 14, weight: .bold)).foregroundColor(.white)
-                        Text("@\(p.handle) · \(p.status)").font(.system(size: 12)).foregroundColor(Color(white: 0.6))
+                        Text(p.displayName).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
+                        Text("@\(p.handle) · \(p.status)").font(.system(size: 12)).foregroundColor(palette.inkMuted)
                     }
                 }
             }
@@ -319,16 +324,16 @@ public struct CallsHubView: View {
                         .foregroundColor(.white)
                         .padding(.horizontal, 22)
                         .frame(height: 44)
-                        .background(Capsule().fill(Color(hex: 0xFF5A36)))
+                        .background(Capsule().fill(palette.brand))
                 }
                 if call.status == "scheduled", let onCancel = onCancelScheduledCall {
                     Button { onCancel(call) } label: {
                         Text("Cancel Scheduled")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.red)
+                            .foregroundColor(palette.crimson)
                             .padding(.horizontal, 18)
                             .frame(height: 44)
-                            .background(Capsule().fill(Color(white: 0.14)))
+                            .background(Capsule().fill(palette.bgCard))
                     }
                 }
             }
@@ -336,7 +341,7 @@ public struct CallsHubView: View {
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(hex: 0x0C0C0E))
+        .background(palette.bgCanvas)
     }
 
     private func quickAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -344,14 +349,14 @@ public struct CallsHubView: View {
             VStack(spacing: 6) {
                 Image(systemName: icon)
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundColor(Color(hex: 0xFF5A36))
+                    .foregroundColor(palette.brand)
                 Text(title)
                     .font(.system(size: 12.5, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(palette.inkPrimary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 13)
-            .background(Color(white: 0.09))
+            .background(palette.bgSubtle)
             .clipShape(RoundedRectangle(cornerRadius: 16))
         }
     }

@@ -332,7 +332,7 @@ export function MediaLightbox({
               onTimeUpdate={(e) => {
                 if (!scrubbing) setCurrentTime(e.currentTarget.currentTime);
               }}
-              style={{ maxWidth: '100%', maxHeight: '86vh', width: 'auto', height: 'auto', objectFit: 'contain', background: '#000' }}
+              style={{ maxWidth: '100%', maxHeight: 'calc(100dvh - 150px)', width: 'auto', height: 'auto', objectFit: 'contain', background: '#000' }}
             />
             {(showChrome || !videoPlaying) && (
               <div

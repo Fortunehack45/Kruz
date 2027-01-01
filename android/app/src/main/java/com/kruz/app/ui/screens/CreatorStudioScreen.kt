@@ -54,6 +54,7 @@ import com.kruz.app.model.SubscriptionTier
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAreaLineChart
 import com.kruz.app.ui.components.KruzAvatar
+import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzMediaImage
@@ -498,7 +499,6 @@ fun CreatorStudioScreen(
             }
 
     val layout = LocalKruzLayoutInfo.current
-    val isTwoPane = layout.isTabletOrWide || layout.posture == KruzPosture.BOOK
 
     val studioHomeItems: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
                         // Airy Hero Impressions Overview Card
@@ -1751,39 +1751,44 @@ fun CreatorStudioScreen(
                 }
     }
 
-            if (isTwoPane) {
-                KruzTwoPaneLayout(
-                    modifier = Modifier.weight(1f),
-                    pane1Weight = 0.40f,
-                    minPane1Width = 300.dp,
-                    maxPane1Width = 420.dp,
-                    pane1 = {
+            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val isTwoPane = maxWidth >= 700.dp || layout.posture == KruzPosture.BOOK
+                if (isTwoPane) {
+                    KruzTwoPaneLayout(
+                        modifier = Modifier.fillMaxSize(),
+                        pane1Weight = 0.40f,
+                        minPane1Width = 300.dp,
+                        maxPane1Width = 420.dp,
+                        pane1 = {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                studioHomeItems()
+                            }
+                        },
+                        pane2 = {
+                            val rightView = if (view == "home") "analytics" else view
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                studioDetailItems(rightView)
+                            }
+                        },
+                    )
+                } else {
+                    com.kruz.app.ui.components.KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            studioHomeItems()
+                            studioDetailItems(view)
                         }
-                    },
-                    pane2 = {
-                        val rightView = if (view == "home") "analytics" else view
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            studioDetailItems(rightView)
-                        }
-                    },
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    studioDetailItems(view)
+                    }
                 }
             }
         }

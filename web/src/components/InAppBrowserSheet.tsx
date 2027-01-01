@@ -105,7 +105,7 @@ export function InAppBrowserSheet({
 
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 118, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column', colorScheme: isLight ? 'light' : 'dark' }}>
-      <div style={{ height: 54, padding: '0 10px', display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, position: 'relative', background: 'var(--bg-canvas)' }}>
+      <div style={{ minHeight: 54, paddingTop: 'max(8px, env(safe-area-inset-top))', paddingLeft: 10, paddingRight: 10, paddingBottom: 6, display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, position: 'relative', background: 'var(--bg-canvas)' }}>
         <button type="button" onClick={onClose} aria-label="Close browser" style={{ width: 36, height: 36, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-primary)' }}>
           <X size={18} weight="bold" />
         </button>
@@ -186,7 +186,7 @@ export function InAppBrowserSheet({
         />
       </div>
 
-      <div style={{ height: 50, padding: '0 22px', borderTop: '1px solid var(--border-hairline)', background: 'var(--bg-canvas)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+      <div style={{ minHeight: 50, paddingTop: 8, paddingLeft: 22, paddingRight: 22, paddingBottom: 'max(10px, env(safe-area-inset-bottom))', borderTop: '1px solid var(--border-hairline)', background: 'var(--bg-canvas)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
         <button type="button" onClick={onClose} style={{ color: 'var(--ink-primary)', display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 13.5, fontWeight: 600 }}>
           <ArrowLeft size={17} weight="bold" /> Back
         </button>

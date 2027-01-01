@@ -1187,6 +1187,8 @@ fun ComposeScreen(
                 onSaveDraft = { saveCurrentModeAsDraft() },
             )
         } else {
+            Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+            KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 680.dp) {
             Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
                 // Clean X-style header: Cancel left · Drafts + Post/Schedule right
                 Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
@@ -1751,6 +1753,8 @@ fun ComposeScreen(
                         }
                     }
                 }
+            }
+            }
             }
         }
 
@@ -2328,6 +2332,7 @@ private fun ComposeUnsavedChangesDialog(
         Column(
             modifier = Modifier
                 .padding(horizontal = 24.dp)
+                .widthIn(max = 420.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
                 .background(p.sheetBg)
@@ -2426,7 +2431,7 @@ private fun ComposeReplyPolicySheet(
         onDismiss = onDismiss,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 22.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text("Who can reply?", color = p.inkPrimary, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
@@ -2493,7 +2498,7 @@ private fun ComposeScheduleSheet(
         onDismiss = onDismiss,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 22.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -2911,7 +2916,13 @@ private fun ComposeReelModeContent(
     onSaveDraft: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0B0E))) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0B0E)), contentAlignment = Alignment.Center) {
+        val isWideReel = maxWidth > maxHeight * 0.72f
+        val stageW = if (isWideReel) minOf(480.dp, maxWidth, (maxHeight * 9f / 16f).coerceIn(320.dp, maxOf(320.dp, maxWidth))) else maxWidth
+        Box(
+            modifier = if (isWideReel) Modifier.width(stageW).fillMaxHeight().padding(vertical = 8.dp).clip(RoundedCornerShape(18.dp))
+            else Modifier.fillMaxSize(),
+        ) {
         if (reelVideoUri != null) {
             KruzVideoPlayer(
                 videoUrl = reelVideoUri.toString(),
@@ -3216,6 +3227,7 @@ private fun ComposeReelModeContent(
                     )
                 }
             }
+        }
         }
     }
 }

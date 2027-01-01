@@ -1575,6 +1575,7 @@ struct AboutAccountView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        KruzCenteredFeedContainer(maxWidth: 700) {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Button { dismiss() } label: {
@@ -1640,6 +1641,7 @@ struct AboutAccountView: View {
                 .padding(.vertical, 12)
             }
         }
+        }
         .background(palette.bgCanvas)
     }
 
@@ -1686,6 +1688,7 @@ struct ConnectionsView: View {
     private let tabs = ["Followers", "Following", "Verified", "Karma"]
 
     var body: some View {
+        KruzCenteredFeedContainer(maxWidth: 700) {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Button { dismiss() } label: {
@@ -1776,6 +1779,7 @@ struct ConnectionsView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
+        }
         }
         .background(palette.bgCanvas)
         .task(id: activeTab) {

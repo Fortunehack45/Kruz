@@ -232,9 +232,23 @@ struct ReelsView: View {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(displayList.enumerated()), id: \.element.id) { idx, reel in
                                 if let boundIdx = reels.firstIndex(where: { $0.id == reel.id }) {
-                                    reelStage(reel: reel, boundIdx: boundIdx, isCurrent: idx == activeIndex)
-                                        .frame(width: stageGeo.size.width, height: stageGeo.size.height)
-                                        .id(reel.id)
+                                    Group {
+                                        if layoutMode.isTabletOrWide {
+                                            let stageH = max(360, min(stageGeo.size.height - 24, 820))
+                                            let stageW = min(440, stageH * 9.0 / 16.0)
+                                            ZStack {
+                                                Color.black
+                                                reelStage(reel: reel, boundIdx: boundIdx, isCurrent: idx == activeIndex)
+                                                    .frame(width: stageW, height: stageH)
+                                                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                                                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                                            }
+                                        } else {
+                                            reelStage(reel: reel, boundIdx: boundIdx, isCurrent: idx == activeIndex)
+                                        }
+                                    }
+                                    .frame(width: stageGeo.size.width, height: stageGeo.size.height)
+                                    .id(reel.id)
                                 }
                             }
                         }
@@ -846,10 +860,8 @@ struct ReelsView: View {
                     .padding(.vertical, 10)
                     .overlay(alignment: .top) { Rectangle().fill(palette.borderHairline).frame(height: 1) }
                 }
-                .frame(
-                    width: layoutMode == .expanded ? 360 : nil,
-                    height: layoutMode == .expanded ? geo.size.height : geo.size.height * 0.68
-                )
+                .frame(maxWidth: layoutMode == .expanded ? 360 : (layoutMode == .medium ? 520 : .infinity))
+                .frame(height: layoutMode == .expanded ? geo.size.height : geo.size.height * 0.68)
                 .background(palette.sheetBg)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
             }
