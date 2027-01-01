@@ -442,7 +442,7 @@ fun VibeMatchScreen(
                 if (matchMode == "spark") {
                     CampusSparkPanel(
                         campus = campus,
-                        onOpenDm = onOpenDm,
+                        onOpenChat = onOpenDm,
                         onToast = onToast,
                     )
                 } else {
