@@ -64,7 +64,7 @@ fun KruzArCameraSheet(
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         KruzLiveCameraView(
-            useFrontCamera = front,
+            frontCamera = front,
             controller = controller,
             modifier = Modifier.fillMaxSize(),
         )

@@ -180,7 +180,7 @@ fun CampusSparkPanel(
             }
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.08)).clickable { campusOnly = !campusOnly }.padding(14.dp),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.08f)).clickable { campusOnly = !campusOnly }.padding(14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -189,7 +189,7 @@ fun CampusSparkPanel(
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.08)).clickable { hideFollowing = !hideFollowing }.padding(14.dp),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.08f)).clickable { hideFollowing = !hideFollowing }.padding(14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -229,7 +229,7 @@ fun CampusSparkPanel(
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(top = 66.dp, start = 16.dp, end = 16.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Row(modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.08)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf("deck" to "Discover", "matches" to "Matches (${matches.size})").forEach { (id, lbl) ->
                         Box(
                             modifier = Modifier.clip(CircleShape).background(if (mode == id) Color(0xFFFF4F04) else Color.Transparent).clickable { mode = id }.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -237,7 +237,7 @@ fun CampusSparkPanel(
                     }
                 }
                 Box(
-                    modifier = Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09)).clickable { mode = "setup" },
+                    modifier = Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).clickable { mode = "setup" },
                     contentAlignment = Alignment.Center,
                 ) { Text("⚙", color = Color.White, fontSize = 15.sp) }
             }
