@@ -3,9 +3,10 @@ import { CameraRotate, Check, GridFour, Lightning, Timer, X } from '@phosphor-ic
 import {
   drawArLensOverlay,
   extractAnchorFromLandmarks,
-  fallbackFaceAnchor,
   KRUZ_AR_LENSES,
   loadOptionalFaceLandmarker,
+  smoothFaceAnchor,
+  type DetectedFaceAnchor,
 } from '../utils/arFaceFilters';
 
 interface KruzCameraModalProps {
@@ -15,8 +16,8 @@ interface KruzCameraModalProps {
 }
 
 /**
- * Unified Kruz Direct In-App Camera with real-time Snapchat-style AR Face Lenses,
- * 6 Gen Z aesthetic filters, front/rear flip, flash light, 3s/10s timer, photo & video capture.
+ * Unified Kruz Direct In-App Camera with real-time MediaPipe FaceLandmarker AR Lenses,
+ * exact cover-crop landmark projection, EMA jitter smoothing, and 6 photographic grades.
  */
 export function KruzCameraModal({ onCapture, onClose, onToast }: KruzCameraModalProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -27,6 +28,11 @@ export function KruzCameraModal({ onCapture, onClose, onToast }: KruzCameraModal
   const chunksRef = useRef<Blob[]>([]);
   const rafRef = useRef<number>(0);
 
+  const smoothAnchorRef = useRef<DetectedFaceAnchor | null>(null);
+  const lastSeenAtRef = useRef<number>(0);
+  const lastVideoTimeRef = useRef<number>(-1);
+  const lastVideoTsRef = useRef<number>(0);
+
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
   const [lensId, setLensId] = useState<string>('none');
   const [flashOn, setFlashOn] = useState(false);
@@ -35,6 +41,8 @@ export function KruzCameraModal({ onCapture, onClose, onToast }: KruzCameraModal
   const [countdown, setCountdown] = useState<number>(0);
   const [recording, setRecording] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
+  const [trackerState, setTrackerState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const [faceDetected, setFaceDetected] = useState(false);
   const [captured, setCaptured] = useState<{ file: File; previewUrl: string; type: 'image' | 'video' } | null>(null);
 
   const lensRef = useRef(lensId);
@@ -45,9 +53,13 @@ export function KruzCameraModal({ onCapture, onClose, onToast }: KruzCameraModal
   useEffect(() => {
     let alive = true;
     void loadOptionalFaceLandmarker().then((lm) => {
-      if (alive) landmarkerRef.current = lm;
+      if (!alive) return;
+      landmarkerRef.current = lm;
+      setTrackerState(lm ? 'ready' : 'unavailable');
     });
-    return () => { alive = false; };
+    return () => {
+      alive = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -55,6 +67,8 @@ export function KruzCameraModal({ onCapture, onClose, onToast }: KruzCameraModal
     const start = async () => {
       streamRef.current?.getTracks().forEach((t) => t.stop());
       setCameraReady(false);
+      smoothAnchorRef.current = null;
+      lastVideoTimeRef.current = -1;
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: facing, width: { ideal: 1080 }, height: { ideal: 1920 } },
@@ -85,51 +99,99 @@ export function KruzCameraModal({ onCapture, onClose, onToast }: KruzCameraModal
     const draw = (ts: number) => {
       const video = videoRef.current;
       const canvas = canvasRef.current;
-      if (video && canvas && video.readyState >= 2) {
+      if (video && canvas && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
         const w = canvas.width;
         const h = canvas.height;
         const ctx = canvas.getContext('2d');
         if (ctx) {
           const activeLens = KRUZ_AR_LENSES.find((l) => l.id === lensRef.current) || KRUZ_AR_LENSES[0];
+          const vw = video.videoWidth;
+          const vh = video.videoHeight;
+          const vRatio = vw / Math.max(1, vh);
+          const cRatio = w / Math.max(1, h);
+          let sx = 0;
+          let sy = 0;
+          let sw = vw;
+          let sh = vh;
+          if (vRatio > cRatio) {
+            sw = vh * cRatio;
+            sx = (vw - sw) / 2;
+          } else {
+            sh = vw / cRatio;
+            sy = (vh - sh) / 2;
+          }
+          const mirrored = facingRef.current === 'user';
+
           ctx.save();
           ctx.filter = activeLens.cssFilter;
-          const vRatio = video.videoWidth / Math.max(1, video.videoHeight);
-          const cRatio = w / Math.max(1, h);
-          let sx = 0, sy = 0, sw = video.videoWidth, sh = video.videoHeight;
-          if (vRatio > cRatio) {
-            sw = video.videoHeight * cRatio;
-            sx = (video.videoWidth - sw) / 2;
-          } else {
-            sh = video.videoWidth / cRatio;
-            sy = (video.videoHeight - sh) / 2;
-          }
-          if (facingRef.current === 'user') {
+          if (mirrored) {
             ctx.translate(w, 0);
             ctx.scale(-1, 1);
           }
           ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
           ctx.restore();
 
-          if (activeLens.kind === 'ar' || activeLens.id === 'vhs_90s') {
-            let anchor = fallbackFaceAnchor(w, h);
+          if (activeLens.kind === 'ar') {
             const lm = landmarkerRef.current;
-            if (lm && activeLens.kind === 'ar') {
+            if (lm && video.currentTime !== lastVideoTimeRef.current) {
+              lastVideoTimeRef.current = video.currentTime;
+              const nextTs = Math.max(lastVideoTsRef.current + 1, Math.round(performance.now()));
+              lastVideoTsRef.current = nextTs;
               try {
-                const res = lm.detectForVideo(video, ts);
+                const res = lm.detectForVideo(video, nextTs);
                 if (res?.faceLandmarks?.[0]) {
-                  anchor = extractAnchorFromLandmarks(
+                  const rawAnchor = extractAnchorFromLandmarks(
                     res.faceLandmarks[0],
                     res.faceBlendshapes?.[0]?.categories,
                     w,
                     h,
-                    facingRef.current === 'user',
+                    mirrored,
+                    { sx, sy, sw, sh, vw, vh },
                   );
+                  smoothAnchorRef.current = smoothFaceAnchor(smoothAnchorRef.current, rawAnchor, 0.45);
+                  lastSeenAtRef.current = ts;
                 }
               } catch {
-                // Keep smooth fallback anchor
+                // Skip single bad frame
               }
             }
-            drawArLensOverlay(ctx, activeLens.id, anchor, w, h, ts / 1000);
+            const activeAnchor =
+              smoothAnchorRef.current && ts - lastSeenAtRef.current < 380 ? smoothAnchorRef.current : null;
+            setFaceDetected((prev) => (prev !== Boolean(activeAnchor) ? Boolean(activeAnchor) : prev));
+            if (activeAnchor) {
+              drawArLensOverlay(ctx, activeLens.id, activeAnchor, w, h, ts / 1000);
+            }
+          } else if (activeLens.kind === 'filter') {
+            const dummy = smoothAnchorRef.current;
+            drawArLensOverlay(
+              ctx,
+              activeLens.id,
+              dummy || {
+                leftEye: { x: 0, y: 0 },
+                rightEye: { x: 0, y: 0 },
+                eyeCenter: { x: 0, y: 0 },
+                noseBridge: { x: 0, y: 0 },
+                noseTip: { x: 0, y: 0 },
+                forehead: { x: 0, y: 0 },
+                chin: { x: 0, y: 0 },
+                leftTemple: { x: 0, y: 0 },
+                rightTemple: { x: 0, y: 0 },
+                leftCheek: { x: 0, y: 0 },
+                rightCheek: { x: 0, y: 0 },
+                mouthCenter: { x: 0, y: 0 },
+                eyeDist: 1,
+                mouthWidth: 1,
+                faceWidth: 1,
+                faceHeight: 1,
+                angle: 0,
+                jawOpen: 0,
+                smile: 0,
+                tracked: false,
+              },
+              w,
+              h,
+              ts / 1000,
+            );
           }
         }
       }
@@ -179,9 +241,13 @@ export function KruzCameraModal({ onCapture, onClose, onToast }: KruzCameraModal
       const cStream = canvas.captureStream(30);
       const audioTrack = streamRef.current?.getAudioTracks()?.[0];
       if (audioTrack) cStream.addTrack(audioTrack);
-      const mr = new MediaRecorder(cStream, { mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : 'video/webm' });
+      const mr = new MediaRecorder(cStream, {
+        mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : 'video/webm',
+      });
       chunksRef.current = [];
-      mr.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
+      mr.ondataavailable = (e) => {
+        if (e.data.size > 0) chunksRef.current.push(e.data);
+      };
       mr.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: 'video/webm' });
         const file = new File([blob], `kruz_vid_${Date.now()}.webm`, { type: 'video/webm' });
@@ -201,6 +267,8 @@ export function KruzCameraModal({ onCapture, onClose, onToast }: KruzCameraModal
       setRecording(false);
     }
   };
+
+  const activePreset = KRUZ_AR_LENSES.find((l) => l.id === lensId) || KRUZ_AR_LENSES[0];
 
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 320, background: '#000', display: 'flex', flexDirection: 'column', color: '#fff' }}>
@@ -227,6 +295,43 @@ export function KruzCameraModal({ onCapture, onClose, onToast }: KruzCameraModal
           </div>
         )}
 
+        {!captured && activePreset.kind === 'ar' && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 'calc(64px + var(--safe-top))',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '5px 12px',
+              borderRadius: 999,
+              background: 'rgba(12,12,14,0.62)',
+              border: '1px solid rgba(255,255,255,0.12)',
+              fontSize: 11.5,
+              fontWeight: 700,
+              pointerEvents: 'none',
+            }}
+          >
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: '50%',
+                background: trackerState === 'loading' ? '#FACC15' : faceDetected ? '#22C55E' : '#FF4F04',
+              }}
+            />
+            {trackerState === 'loading'
+              ? 'Loading face tracking…'
+              : trackerState === 'unavailable'
+                ? 'Color mode (tracker blocked)'
+                : faceDetected
+                  ? 'Face locked'
+                  : 'Align your face'}
+          </div>
+        )}
+
         {/* Top bar */}
         <div style={{ position: 'absolute', top: 'calc(14px + var(--safe-top))', left: 16, right: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <button type="button" onClick={captured ? () => setCaptured(null) : onClose} aria-label="Close" style={{ width: 40, height: 40, borderRadius: '50%', background: 'rgba(12,12,14,0.6)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', cursor: 'pointer' }}>
@@ -238,62 +343,89 @@ export function KruzCameraModal({ onCapture, onClose, onToast }: KruzCameraModal
                 <Lightning size={18} weight={flashOn ? 'fill' : 'regular'} />
               </button>
               <button type="button" onClick={() => setTimerSec((t) => (t === 0 ? 3 : t === 3 ? 10 : 0))} aria-label="Timer" style={{ height: 38, padding: '0 12px', borderRadius: 999, background: timerSec > 0 ? '#FF4F04' : 'rgba(12,12,14,0.6)', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 800, border: 'none', cursor: 'pointer' }}>
-                <Timer size={16} weight="bold" /> {timerSec > 0 ? `${timerSec}s` : ''}
+                <Timer size={16} />
+                {timerSec > 0 ? `${timerSec}s` : 'Off'}
               </button>
               <button type="button" onClick={() => setGridOn((v) => !v)} aria-label="Grid" style={{ width: 38, height: 38, borderRadius: '50%', background: gridOn ? '#FF4F04' : 'rgba(12,12,14,0.6)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', cursor: 'pointer' }}>
                 <GridFour size={18} />
               </button>
               <button type="button" onClick={() => setFacing((f) => (f === 'user' ? 'environment' : 'user'))} aria-label="Flip camera" style={{ width: 38, height: 38, borderRadius: '50%', background: 'rgba(12,12,14,0.6)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', cursor: 'pointer' }}>
-                <CameraRotate size={19} weight="fill" />
+                <CameraRotate size={18} />
               </button>
             </div>
           )}
         </div>
       </div>
 
-      {/* Bottom controls & Snapchat-style lens carousel */}
-      <div style={{ background: '#0C0C0E', padding: '14px 12px calc(18px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {captured ? (
-          <div style={{ display: 'flex', gap: 12, padding: '0 8px' }}>
-            <button type="button" onClick={() => setCaptured(null)} style={{ flex: 1, height: 48, borderRadius: 999, background: 'rgba(255,255,255,0.1)', color: '#fff', fontSize: 14.5, fontWeight: 700, border: 'none', cursor: 'pointer' }}>
-              Retake
-            </button>
-            <button
-              type="button"
-              onClick={() => onCapture({ ...captured, filterId: lensId })}
-              style={{ flex: 1, height: 48, borderRadius: 999, background: '#FF4F04', color: '#fff', fontSize: 14.5, fontWeight: 800, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, border: 'none', cursor: 'pointer' }}
-            >
-              <Check size={18} weight="bold" /> Use {captured.type === 'video' ? 'Video' : 'Photo'}
-            </button>
-          </div>
-        ) : (
+      {/* Bottom controls */}
+      <div style={{ background: '#0C0C0E', padding: '12px 12px calc(18px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {!captured ? (
           <>
-            <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
-              {KRUZ_AR_LENSES.map((l) => {
-                const active = lensId === l.id;
+            {/* Snapchat-style Lens Carousel */}
+            <div style={{ display: 'flex', gap: 8, overflowX: 'auto', padding: '2px 4px', scrollbarWidth: 'none' }}>
+              {KRUZ_AR_LENSES.map((lens) => {
+                const active = lensId === lens.id;
                 return (
                   <button
-                    key={l.id}
+                    key={lens.id}
                     type="button"
-                    onClick={() => setLensId(l.id)}
+                    onClick={() => setLensId(lens.id)}
                     style={{
                       flexShrink: 0,
-                      padding: '6px 13px',
-                      borderRadius: 999,
-                      background: active ? '#FF4F04' : 'rgba(255,255,255,0.1)',
-                      color: '#fff',
-                      fontSize: 12,
-                      fontWeight: active ? 800 : 600,
-                      border: active ? '1.5px solid #FFFFFF' : '1px solid rgba(255,255,255,0.12)',
+                      display: 'inline-flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 5,
+                      background: 'transparent',
+                      border: 'none',
                       cursor: 'pointer',
+                      color: active ? '#FFFFFF' : 'rgba(255,255,255,0.68)',
+                      fontSize: 10.5,
+                      fontWeight: active ? 800 : 600,
                     }}
                   >
-                    {l.badge ? `${l.badge} · ` : ''}{l.label}
+                    <span
+                      style={{
+                        width: 48,
+                        height: 48,
+                        borderRadius: '50%',
+                        background: active ? 'linear-gradient(135deg, #FF4F04, #FF8A3D)' : 'rgba(255,255,255,0.08)',
+                        border: active ? '2.5px solid #FFFFFF' : `1.5px solid ${lens.accent}88`,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 11,
+                        fontWeight: 900,
+                        color: '#fff',
+                        boxShadow: active ? '0 0 0 3px rgba(255,79,4,0.35)' : 'none',
+                      }}
+                    >
+                      {lens.kind === 'ar' ? 'AR' : lens.kind === 'none' ? '•' : lens.label.slice(0, 2).toUpperCase()}
+                    </span>
+                    <span style={{ maxWidth: 60, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{lens.label}</span>
                   </button>
                 );
               })}
             </div>
+
+            {/* Shutter row */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 28 }}>
+              <button
+                type="button"
+                onClick={recording ? stopVideo : startVideo}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 999,
+                  background: recording ? '#EF4444' : 'rgba(255,255,255,0.1)',
+                  color: '#fff',
+                  fontSize: 12,
+                  fontWeight: 800,
+                  border: 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                {recording ? 'Stop' : 'Video'}
+              </button>
               <button
                 type="button"
                 disabled={!cameraReady}
@@ -304,30 +436,32 @@ export function KruzCameraModal({ onCapture, onClose, onToast }: KruzCameraModal
                   height: 72,
                   borderRadius: '50%',
                   background: '#FFFFFF',
-                  border: `5px solid ${lensId !== 'none' ? '#FF4F04' : 'rgba(255,255,255,0.35)'}`,
-                  cursor: cameraReady ? 'pointer' : 'default',
+                  border: `5px solid ${lensId !== 'none' ? '#FF4F04' : 'rgba(255,255,255,0.32)'}`,
+                  cursor: cameraReady ? 'pointer' : 'not-allowed',
                 }}
               />
-              <button
-                type="button"
-                disabled={!cameraReady}
-                onClick={() => (recording ? stopVideo() : startVideo())}
-                style={{
-                  height: 40,
-                  padding: '0 16px',
-                  borderRadius: 999,
-                  background: recording ? '#EF4444' : 'rgba(255,255,255,0.12)',
-                  color: '#fff',
-                  fontSize: 12.5,
-                  fontWeight: 800,
-                  border: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                {recording ? 'Stop ●' : 'Record Video'}
-              </button>
+              <span style={{ width: 54, textAlign: 'center', fontSize: 11, color: 'rgba(255,255,255,0.5)', fontWeight: 700 }}>
+                {facing === 'user' ? 'Front' : 'Rear'}
+              </span>
             </div>
           </>
+        ) : (
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button
+              type="button"
+              onClick={() => setCaptured(null)}
+              style={{ flex: 1, height: 48, borderRadius: 999, background: 'rgba(255,255,255,0.1)', color: '#fff', fontSize: 14, fontWeight: 800, border: 'none', cursor: 'pointer' }}
+            >
+              Retake
+            </button>
+            <button
+              type="button"
+              onClick={() => onCapture({ ...captured, filterId: lensId })}
+              style={{ flex: 2, height: 48, borderRadius: 999, background: '#FF4F04', color: '#fff', fontSize: 14.5, fontWeight: 800, border: 'none', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+            >
+              <Check size={18} weight="bold" /> Use {captured.type === 'video' ? 'Video' : 'Photo'}
+            </button>
+          </div>
         )}
       </div>
     </div>

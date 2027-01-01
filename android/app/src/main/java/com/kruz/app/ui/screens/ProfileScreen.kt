@@ -193,6 +193,7 @@ fun ProfileScreen(
     onOpenSubscribe: (creatorId: String, handle: String, plan: CreatorSubPlanModel) -> Unit = { _, _, _ -> },
     ownerModeration: KruzAccountModerationState? = null,
     onOpenAppeal: () -> Unit = {},
+    onJoinLiveSpace: (spaceId: String, title: String, topic: String, campus: String, listenersCount: Int) -> Unit = { _, _, _, _, _ -> },
     onToast: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -292,6 +293,37 @@ fun ProfileScreen(
     var liveConnections by remember(handle, connectionsTab) { mutableStateOf<List<ProfileConnectionEntry>>(emptyList()) }
     var connectionsLoading by remember(handle, connectionsTab) { mutableStateOf(false) }
     var profileRepostedComments by remember(handle) { mutableStateOf<List<com.kruz.app.model.RepostedCommentItem>>(emptyList()) }
+    var liveSpaceObj by remember(handle, isSelf) { mutableStateOf<org.json.JSONObject?>(null) }
+    var profileHighlights by remember(handle, isSelf) { mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
+    var hasSecretCrush by remember(handle, isSelf) { mutableStateOf(false) }
+    var crushBusy by remember(handle, isSelf) { mutableStateOf(false) }
+
+    val targetProfileId = remember(isSelf, remoteProf) {
+        if (isSelf) KruzSupabaseClient.currentUserId
+        else KruzSupabaseClient.optClean(remoteProf, "id")
+    }
+
+    LaunchedEffect(targetProfileId, isSelf) {
+        val uid = targetProfileId?.takeIf { it.isNotBlank() && it.length == 36 } ?: return@LaunchedEffect
+        if (!KruzSupabaseClient.isSignedIn) return@LaunchedEffect
+        launch {
+            liveSpaceObj = runCatching { KruzSupabaseClient.getUserActiveSpace(uid) }.getOrNull()
+        }
+        launch {
+            val arr = runCatching { KruzSupabaseClient.listProfileHighlights(uid) }.getOrNull()
+            if (arr != null) {
+                profileHighlights = buildList {
+                    for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(it) }
+                }
+            }
+        }
+        if (!isSelf) {
+            launch {
+                val res = runCatching { KruzSupabaseClient.getSecretCrushStatus(uid) }.getOrNull()
+                hasSecretCrush = res?.optBoolean("has_crush", false) == true
+            }
+        }
+    }
 
     LaunchedEffect(handle, isSelf) {
         if (!KruzSupabaseClient.isSignedIn || handle.isBlank()) {
@@ -1471,6 +1503,12 @@ fun ProfileScreen(
                         val avatarShape = if (effectiveSquare) RoundedCornerShape(80.dp * 0.24f + 4.dp) else CircleShape
                         val avatarScale = 1f - 0.42f * collapseProgress
                         val avatarAlpha = (1f - ((collapseProgress - 0.72f) / 0.28f).coerceIn(0f, 1f))
+                        val isLiveInSpace = liveSpaceObj != null
+                        val spId = liveSpaceObj?.optString("space_id").orEmpty()
+                        val spTitle = liveSpaceObj?.optString("title").orEmpty().ifBlank { "Live Space" }
+                        val spTopic = liveSpaceObj?.optString("topic").orEmpty()
+                        val spCampus = liveSpaceObj?.optString("campus").orEmpty()
+                        val spListeners = liveSpaceObj?.optInt("listeners_count", 1) ?: 1
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
@@ -1483,8 +1521,22 @@ fun ProfileScreen(
                                     transformOrigin = TransformOrigin(0f, 1f)
                                     alpha = avatarAlpha
                                 }
-                                .background(p.bgCanvas, avatarShape)
-                                .padding(4.dp),
+                                .then(
+                                    if (isLiveInSpace) {
+                                        Modifier
+                                            .background(Brush.linearGradient(listOf(Color(0xFFFF4F04), Color(0xFFA855F7))), avatarShape)
+                                            .clickable {
+                                                if (spId.isNotBlank()) onJoinLiveSpace(spId, spTitle, spTopic, spCampus, spListeners)
+                                            }
+                                            .padding(3.dp)
+                                            .background(p.bgCanvas, avatarShape)
+                                            .padding(2.dp)
+                                    } else {
+                                        Modifier
+                                            .background(p.bgCanvas, avatarShape)
+                                            .padding(4.dp)
+                                    },
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
                             KruzAvatar(
@@ -1496,6 +1548,21 @@ fun ProfileScreen(
                                 size = 80.dp,
                                 isSquare = effectiveSquare,
                             )
+                            if (isLiveInSpace) {
+                                Text(
+                                    "LIVE",
+                                    color = Color.White,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .offset(y = 6.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFF4F04))
+                                        .border(1.5.dp, p.bgCanvas, CircleShape)
+                                        .padding(horizontal = 7.dp, vertical = 1.dp),
+                                )
+                            }
                         }
                         Box(
                             modifier = Modifier
@@ -1533,6 +1600,39 @@ fun ProfileScreen(
                                 }
                             } else {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (!targetProfileId.isNullOrBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(if (hasSecretCrush) Color(0xFFFF4F04).copy(alpha = 0.18f) else p.bgCard)
+                                                .clickable(enabled = !crushBusy) {
+                                                    crushBusy = true
+                                                    profileScope.launch {
+                                                        val res = KruzSupabaseClient.submitSparkAction(targetProfileId, "crush")
+                                                        crushBusy = false
+                                                        if (res?.optBoolean("ok", false) == true) {
+                                                            hasSecretCrush = true
+                                                            if (res.optBoolean("matched", false)) {
+                                                                onToast("Mutual Spark! Check your DMs")
+                                                            } else {
+                                                                onToast("Secret crush saved — only revealed if mutual")
+                                                            }
+                                                        } else {
+                                                            onToast(res?.optString("error").orEmpty().ifBlank { "Turn on Campus Spark in Vibe tab first." })
+                                                        }
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                if (hasSecretCrush) KruzIcons.HeartFill else KruzIcons.Heart,
+                                                contentDescription = "Secret Crush",
+                                                tint = if (hasSecretCrush) Color(0xFFFF4F04) else p.inkPrimary,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
                                     val notifOn = notifMode != "off"
                                     Box(
                                         modifier = Modifier
@@ -1685,6 +1785,114 @@ fun ProfileScreen(
                                 onHashtagClick = { onSearchHashtag("#$it") },
                                 onCommunityClick = { onOpenCommunity(it) },
                             )
+                        }
+
+                        if (liveSpaceObj != null) {
+                            val bSpId = liveSpaceObj?.optString("space_id").orEmpty()
+                            val bTitle = liveSpaceObj?.optString("title").orEmpty().ifBlank { "Live Space" }
+                            val bTopic = liveSpaceObj?.optString("topic").orEmpty()
+                            val bCampus = liveSpaceObj?.optString("campus").orEmpty()
+                            val bRole = liveSpaceObj?.optString("role").orEmpty()
+                            val bListeners = liveSpaceObj?.optInt("listeners_count", 1) ?: 1
+                            val roleLabel = when (bRole) {
+                                "host" -> "Hosting"
+                                "speaker" -> "Speaking"
+                                else -> "Listening"
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Brush.horizontalGradient(listOf(Color(0xFFFF4F04).copy(alpha = 0.16f), Color(0xFFA855F7).copy(alpha = 0.14f))))
+                                    .border(1.dp, Color(0xFFFF4F04).copy(alpha = 0.36f), RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        if (bSpId.isNotBlank()) onJoinLiveSpace(bSpId, bTitle, bTopic, bCampus, bListeners)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(Brush.linearGradient(listOf(Color(0xFFFF4F04), Color(0xFFA855F7)))),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(KruzIcons.Broadcast, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    }
+                                    Column {
+                                        Text(
+                                            "Live in Space · $bTitle",
+                                            color = p.inkPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            "$roleLabel · $bListeners listening",
+                                            color = p.inkMuted,
+                                            fontSize = 11.5.sp,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "Join",
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFF4F04))
+                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+
+                        if (profileHighlights.isNotEmpty()) {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(profileHighlights) { hl ->
+                                    val hTitle = hl.optString("title").ifBlank { "Highlight" }
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.width(64.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .clip(CircleShape)
+                                                .border(2.dp, Color(0xFFFF4F04), CircleShape)
+                                                .background(p.bgCard),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                hTitle.take(2).uppercase(),
+                                                color = Color(0xFFFF4F04),
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                            )
+                                        }
+                                        Text(
+                                            hTitle,
+                                            color = p.inkSecondary,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         if (isSelf && ownerModeration?.isRestricted == true) {

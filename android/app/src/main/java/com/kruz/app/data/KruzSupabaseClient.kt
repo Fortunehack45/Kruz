@@ -3931,6 +3931,64 @@ object KruzSupabaseClient {
             .getOrDefault(JSONArray())
     }
 
+    suspend fun fetchGameSession(sessionId: String): JSONObject? = withContext(Dispatchers.IO) {
+        if (sessionId.isBlank()) return@withContext null
+        runCatching {
+            val (code, text) = request(
+                "GET",
+                "$SUPABASE_URL/rest/v1/game_sessions?id=eq.$sessionId&select=*",
+                null,
+                accessToken,
+            )
+            if (code in 200..299 && text.isNotBlank()) {
+                val arr = JSONArray(text)
+                if (arr.length() > 0) arr.optJSONObject(0) else null
+            } else null
+        }.getOrNull()
+    }
+
+    suspend fun offerOrRespondDraw(sessionId: String, action: String): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject().put("p_session_id", sessionId).put("p_action", action)
+            JSONObject(rpc("offer_or_respond_draw", body).getOrNull().orEmpty().ifBlank { "{}" })
+        }.getOrNull()
+    }
+
+    suspend fun getStoryStickerSummary(storyId: String, stickerId: String): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject().put("p_story_id", storyId).put("p_sticker_id", stickerId)
+            JSONObject(rpc("get_story_sticker_summary", body).getOrNull().orEmpty().ifBlank { "{}" })
+        }.getOrNull()
+    }
+
+    suspend fun createOrAddStoryHighlight(
+        title: String,
+        storyId: String? = null,
+        slideType: String = "photo",
+        mediaUrl: String? = null,
+        caption: String? = null,
+        textOverlay: String? = null,
+        bgHexStart: String? = null,
+        bgHexEnd: String? = null,
+        stickersJson: String = "[]",
+        filterId: String? = null,
+    ): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject()
+                .put("p_title", title)
+                .put("p_slide_type", slideType)
+                .put("p_stickers_json", runCatching { JSONArray(stickersJson.ifBlank { "[]" }) }.getOrDefault(JSONArray()))
+            if (!storyId.isNullOrBlank()) body.put("p_story_id", storyId)
+            if (!mediaUrl.isNullOrBlank()) body.put("p_media_url", mediaUrl)
+            if (!caption.isNullOrBlank()) body.put("p_caption", caption)
+            if (!textOverlay.isNullOrBlank()) body.put("p_text_overlay", textOverlay)
+            if (!bgHexStart.isNullOrBlank()) body.put("p_bg_hex_start", bgHexStart)
+            if (!bgHexEnd.isNullOrBlank()) body.put("p_bg_hex_end", bgHexEnd)
+            if (!filterId.isNullOrBlank()) body.put("p_filter_id", filterId)
+            JSONObject(rpc("create_or_add_story_highlight", body).getOrNull().orEmpty().ifBlank { "{}" })
+        }.getOrNull()
+    }
+
     suspend fun toggleCloseFriend(friendId: String): JSONObject? = withContext(Dispatchers.IO) {
         runCatching {
             JSONObject(rpc("toggle_close_friend", JSONObject().put("p_friend_id", friendId)).getOrNull().orEmpty().ifBlank { "{}" })

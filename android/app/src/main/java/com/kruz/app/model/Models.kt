@@ -85,6 +85,8 @@ data class StorySlideItem(
     val viewsCount: Int = 0,
     val viewers: List<String> = emptyList(),
     val viewerItems: List<StoryViewerItem> = emptyList(),
+    val stickersJson: String = "[]",
+    val filterId: String? = null,
 )
 
 @Immutable

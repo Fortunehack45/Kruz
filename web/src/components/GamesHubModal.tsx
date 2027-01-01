@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { GameController, Trophy, X } from '@phosphor-icons/react';
+import { ArrowLeft, GameController, Trophy } from '@phosphor-icons/react';
 import { createGameSession, fetchGameLeaderboard, fetchMyGames, fetchOpenCampusGames } from '../services/kruzApi';
 import { createCheckersState } from '../games/checkersEngine';
 import { createChessState } from '../games/chessEngine';
@@ -25,6 +25,9 @@ interface GamesHubModalProps {
   onToast: (msg: string) => void;
 }
 
+/**
+ * Full-screen standalone Kruz Games Hub page (NOT a floating modal/sheet).
+ */
 export function GamesHubModal({ campus, conversationId, opponentId, onOpenGame, onClose, onToast }: GamesHubModalProps) {
   const [tab, setTab] = useState<'play' | 'open' | 'board'>('play');
   const [boardGame, setBoardGame] = useState<KruzGameType>('chess');
@@ -62,32 +65,33 @@ export function GamesHubModal({ campus, conversationId, opponentId, onOpenGame, 
   };
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 270, background: 'rgba(12,12,14,0.88)', backdropFilter: 'blur(10px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <div style={{ width: '100%', maxWidth: 440, maxHeight: '86vh', overflowY: 'auto', background: '#141418', borderRadius: 28, border: '1px solid rgba(255,255,255,0.1)', padding: 20, color: '#F5F5F7' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 270, background: 'var(--bg-canvas)', color: 'var(--ink-primary)', display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
+      {/* Standalone sticky top bar */}
+      <header style={{ position: 'sticky', top: 0, zIndex: 10, background: 'var(--bg-canvas)', borderBottom: '1px solid var(--border-hairline)', paddingTop: 'var(--safe-top)' }}>
+        <div style={{ maxWidth: 640, margin: '0 auto', height: 56, padding: '0 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ width: 36, height: 36, borderRadius: 12, background: 'rgba(255,79,4,0.18)', color: '#FF4F04', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-              <GameController size={20} weight="fill" />
-            </span>
+            <button type="button" onClick={onClose} aria-label="Back" style={{ width: 38, height: 38, borderRadius: '50%', background: 'transparent', color: 'var(--ink-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', cursor: 'pointer' }}>
+              <ArrowLeft size={20} weight="bold" />
+            </button>
             <div>
-              <div style={{ fontSize: 18, fontWeight: 900 }}>Kruz Arcade</div>
-              <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.56)' }}>
-                {conversationId ? 'Send a live game invite to chat' : `Multiplayer · ${campus}`}
+              <div style={{ fontSize: 18, fontWeight: 900, lineHeight: 1.1 }}>Campus Games</div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                {conversationId ? 'Send a live invite to chat' : `Multiplayer · ${campus}`}
               </div>
             </div>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" style={{ width: 34, height: 34, borderRadius: '50%', background: 'rgba(255,255,255,0.08)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', cursor: 'pointer' }}>
-            <X size={18} weight="bold" />
-          </button>
+          <GameController size={22} weight="fill" color="#FF4F04" />
         </div>
+      </header>
 
-        <div style={{ display: 'flex', gap: 6, background: 'rgba(255,255,255,0.06)', padding: 4, borderRadius: 999, marginBottom: 16 }}>
+      <main style={{ flex: 1, width: '100%', maxWidth: 640, margin: '0 auto', padding: '16px 16px calc(36px + var(--safe-bottom))' }}>
+        <div style={{ display: 'flex', gap: 6, background: 'var(--bg-subtle)', padding: 4, borderRadius: 999, marginBottom: 18 }}>
           {(['play', 'open', 'board'] as const).map((id) => (
             <button
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              style={{ flex: 1, height: 32, borderRadius: 999, fontSize: 12.5, fontWeight: 800, background: tab === id ? '#FF4F04' : 'transparent', color: '#fff', border: 'none', cursor: 'pointer' }}
+              style={{ flex: 1, height: 34, borderRadius: 999, fontSize: 12.5, fontWeight: 800, background: tab === id ? '#FF4F04' : 'transparent', color: tab === id ? '#FFFFFF' : 'var(--ink-secondary)', border: 'none', cursor: 'pointer' }}
             >
               {id === 'play' ? 'Play' : id === 'open' ? `Open (${openGames.length})` : 'Leaderboard'}
             </button>
@@ -96,7 +100,7 @@ export function GamesHubModal({ campus, conversationId, opponentId, onOpenGame, 
 
         {tab === 'play' && (
           <>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               {KRUZ_GAMES.map((g) => (
                 <button
                   key={g.id}
@@ -105,33 +109,37 @@ export function GamesHubModal({ campus, conversationId, opponentId, onOpenGame, 
                   onClick={() => void handleCreate(g.id)}
                   style={{
                     textAlign: 'left',
-                    padding: 14,
+                    padding: 18,
                     borderRadius: 18,
-                    background: '#1C1C23',
-                    border: '1px solid rgba(255,255,255,0.08)',
-                    color: '#fff',
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border-hairline)',
+                    color: 'var(--ink-primary)',
                     cursor: busyType ? 'wait' : 'pointer',
                   }}
                 >
-                  <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: g.accent, marginBottom: 10 }} />
-                  <div style={{ fontSize: 15, fontWeight: 800 }}>{g.label}</div>
-                  <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.58)', marginTop: 2 }}>{g.tagline}</div>
+                  <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: g.accent, marginBottom: 12 }} />
+                  <div style={{ fontSize: 16, fontWeight: 800 }}>{g.label}</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>{busyType === g.id ? 'Starting…' : g.tagline}</div>
                 </button>
               ))}
             </div>
+
             {myGames.length > 0 && (
-              <div style={{ marginTop: 18 }}>
-                <div style={{ fontSize: 11.5, fontWeight: 800, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', marginBottom: 8 }}>Recent Matches</div>
+              <div style={{ marginTop: 22 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 800, color: 'var(--ink-muted)', marginBottom: 10 }}>YOUR GAMES</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {myGames.slice(0, 6).map((mg) => (
+                  {myGames.slice(0, 12).map((gm) => (
                     <button
-                      key={String(mg.id)}
+                      key={String(gm.id)}
                       type="button"
-                      onClick={() => onOpenGame(String(mg.id))}
-                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', borderRadius: 14, background: 'rgba(255,255,255,0.05)', color: '#fff', border: 'none', cursor: 'pointer' }}
+                      onClick={() => onOpenGame(String(gm.id))}
+                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: 14, background: 'var(--bg-card)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)', cursor: 'pointer', textAlign: 'left' }}
                     >
-                      <span style={{ fontSize: 13.5, fontWeight: 700, textTransform: 'capitalize' }}>{String(mg.game_type)} · {String(mg.status)}</span>
-                      <span style={{ fontSize: 12, color: '#FF7A45', fontWeight: 700 }}>Open</span>
+                      <div>
+                        <div style={{ fontSize: 14, fontWeight: 700 }}>{String(gm.game_type).toUpperCase()} · {String(gm.status)}</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{gm.move_count ?? 0} moves</div>
+                      </div>
+                      <span style={{ fontSize: 12, fontWeight: 800, color: '#FF4F04' }}>Open</span>
                     </button>
                   ))}
                 </div>
@@ -141,55 +149,70 @@ export function GamesHubModal({ campus, conversationId, opponentId, onOpenGame, 
         )}
 
         {tab === 'open' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {openGames.length === 0 ? (
-              <div style={{ padding: '40px 12px', textAlign: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 13.5 }}>No open campus lobbies right now. Start one from the Play tab!</div>
-            ) : openGames.map((og) => (
-              <div key={String(og.id)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 12, borderRadius: 16, background: '#1C1C23' }}>
-                <div>
-                  <div style={{ fontSize: 14, fontWeight: 800, textTransform: 'capitalize' }}>{String(og.game_type)}</div>
-                  <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.6)' }}>@{String(og.host?.handle || 'player')} · {String(og.campus || 'ALL')}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenGame(String(og.id))}
-                  style={{ height: 34, padding: '0 14px', borderRadius: 999, background: '#FF4F04', color: '#fff', fontSize: 12, fontWeight: 800, border: 'none', cursor: 'pointer' }}
-                >
-                  Join
-                </button>
+              <div style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--ink-muted)', fontSize: 14 }}>
+                No open games right now. Start one from Play!
               </div>
-            ))}
+            ) : (
+              openGames.map((gm) => (
+                <div key={String(gm.id)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 16px', borderRadius: 14, background: 'var(--bg-card)', border: '1px solid var(--border-hairline)' }}>
+                  <div>
+                    <div style={{ fontSize: 14.5, fontWeight: 800 }}>{String(gm.game_type).toUpperCase()}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>@{gm.host?.handle || 'student'} · {gm.host?.campus || campus}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenGame(String(gm.id))}
+                    style={{ height: 34, padding: '0 16px', borderRadius: 999, background: '#FF4F04', color: '#fff', fontSize: 12.5, fontWeight: 800, border: 'none', cursor: 'pointer' }}
+                  >
+                    Join
+                  </button>
+                </div>
+              ))
+            )}
           </div>
         )}
 
         {tab === 'board' && (
           <div>
-            <div style={{ display: 'flex', gap: 6, marginBottom: 12, overflowX: 'auto' }}>
+            <div style={{ display: 'flex', gap: 6, overflowX: 'auto', marginBottom: 14 }}>
               {KRUZ_GAMES.map((g) => (
-                <button key={g.id} type="button" onClick={() => setBoardGame(g.id)} style={{ padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 700, background: boardGame === g.id ? '#fff' : 'rgba(255,255,255,0.08)', color: boardGame === g.id ? '#0C0C0E' : '#fff', border: 'none', cursor: 'pointer', flexShrink: 0 }}>
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => setBoardGame(g.id)}
+                  style={{ flexShrink: 0, height: 32, padding: '0 14px', borderRadius: 999, fontSize: 12, fontWeight: 800, background: boardGame === g.id ? '#FF4F04' : 'var(--bg-subtle)', color: boardGame === g.id ? '#fff' : 'var(--ink-secondary)', border: 'none', cursor: 'pointer' }}
+                >
                   {g.label}
                 </button>
               ))}
             </div>
             {leaders.length === 0 ? (
-              <div style={{ padding: '32px 12px', textAlign: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 13.5 }}>No ranked matches yet — play to claim #1!</div>
-            ) : leaders.map((l, idx) => (
-              <div key={String(l.user_id)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', borderRadius: 14, background: idx === 0 ? 'rgba(255,79,4,0.14)' : 'rgba(255,255,255,0.04)', marginBottom: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span style={{ width: 22, fontSize: 13, fontWeight: 900, color: idx === 0 ? '#FF4F04' : 'rgba(255,255,255,0.5)' }}>#{idx + 1}</span>
-                  <div>
-                    <div style={{ fontSize: 13.5, fontWeight: 800 }}>{String(l.display_name || l.handle)}</div>
-                    <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.56)' }}>{String(l.wins)}W · {String(l.losses)}L · {String(l.campus)}</div>
-                  </div>
-                </div>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13, fontWeight: 900, color: '#FF7A45' }}>
-                  <Trophy size={13} weight="fill" /> {String(l.rating)}
-                </span>
+              <div style={{ textAlign: 'center', padding: '42px 16px', color: 'var(--ink-muted)', fontSize: 14 }}>
+                No ranked games yet. Play a match to claim #1!
               </div>
-            ))}
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {leaders.map((row, idx) => (
+                  <div key={String(row.user_id)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: 14, background: 'var(--bg-card)', border: '1px solid var(--border-hairline)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span style={{ width: 24, fontSize: 13.5, fontWeight: 900, color: idx < 3 ? '#FF4F04' : 'var(--ink-muted)' }}>
+                        {idx === 0 ? <Trophy size={16} weight="fill" color="#FACC15" /> : `#${idx + 1}`}
+                      </span>
+                      <div>
+                        <div style={{ fontSize: 14, fontWeight: 800 }}>{row.display_name || row.handle}</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{row.wins}W · {row.losses}L · {row.draws}D</div>
+                      </div>
+                    </div>
+                    <span style={{ fontSize: 13.5, fontWeight: 900, color: '#FF4F04' }}>{row.rating ?? 1200}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
-      </div>
+      </main>
     </div>
   );
 }

@@ -785,6 +785,145 @@ fun StoryViewerOverlay(
                 }
             }
 
+            val parsedStickers = remember(slide.id, slide.stickersJson) {
+                runCatching {
+                    val arr = org.json.JSONArray(slide.stickersJson.ifBlank { "[]" })
+                    buildList {
+                        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(it) }
+                    }
+                }.getOrDefault(emptyList())
+            }
+            if (parsedStickers.isNotEmpty()) {
+                val isUuidSlide = slide.id.length == 36
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    parsedStickers.forEach { stk ->
+                        val stkId = stk.optString("id")
+                        val stkType = stk.optString("type", "poll")
+                        val stkPrompt = stk.optString("prompt", "Campus poll")
+                        var answered by remember(slide.id, stkId) { mutableStateOf(false) }
+                        var qaText by remember(slide.id, stkId) { mutableStateOf("") }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth(0.9f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xE612141A))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(stkPrompt, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
+                            if (stkType == "poll") {
+                                val opts = stk.optJSONArray("options") ?: org.json.JSONArray()
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    for (oi in 0 until minOf(2, opts.length())) {
+                                        val optLabel = opts.optString(oi, "Option ${oi + 1}")
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (answered) Color(0xFFFF4F04).copy(alpha = 0.35f) else Color.White.copy(alpha = 0.12f))
+                                                .clickable {
+                                                    answered = true
+                                                    if (isUuidSlide) {
+                                                        scope.launch {
+                                                            com.kruz.app.data.KruzSupabaseClient.submitStoryStickerResponse(
+                                                                slide.id,
+                                                                stkId,
+                                                                org.json.JSONObject().put("choice", oi.toString()).put("label", optLabel),
+                                                            )
+                                                        }
+                                                    }
+                                                    onToast("Voted: $optLabel")
+                                                }
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(optLabel, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            } else if (stkType == "slider") {
+                                val em = stk.optString("emoji", "🔥")
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    listOf(25, 50, 75, 100).forEach { pct ->
+                                        Text(
+                                            "$em $pct%",
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (answered) Color(0xFFFF4F04) else Color.White.copy(alpha = 0.14f))
+                                                .clickable {
+                                                    answered = true
+                                                    if (isUuidSlide) {
+                                                        scope.launch {
+                                                            com.kruz.app.data.KruzSupabaseClient.submitStoryStickerResponse(
+                                                                slide.id,
+                                                                stkId,
+                                                                org.json.JSONObject().put("value", pct).put("emoji", em),
+                                                            )
+                                                        }
+                                                    }
+                                                    onToast("Sent $pct% $em")
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
+                            } else {
+                                if (answered) {
+                                    Text("Answer sent!", color = Color(0xFFFF8A50), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                } else {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        BasicTextField(
+                                            value = qaText,
+                                            onValueChange = { if (it.length <= 120) qaText = it },
+                                            textStyle = TextStyle(color = Color.White, fontSize = 12.5.sp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.1f))
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        )
+                                        Text(
+                                            "Send",
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFFF4F04))
+                                                .clickable {
+                                                    val txt = qaText.trim()
+                                                    if (txt.isEmpty()) return@clickable
+                                                    answered = true
+                                                    if (isUuidSlide) {
+                                                        scope.launch {
+                                                            com.kruz.app.data.KruzSupabaseClient.submitStoryStickerResponse(
+                                                                slide.id,
+                                                                stkId,
+                                                                org.json.JSONObject().put("text", txt),
+                                                            )
+                                                        }
+                                                    }
+                                                    onToast("Reply sent")
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (activeGroup.isSelf) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -797,15 +936,44 @@ fun StoryViewerOverlay(
                             .background(storyPillBg)
                             .border(1.dp, storyPillBorder, CircleShape)
                             .clickable { showViewersSheet = true }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Icon(KruzIcons.Users, contentDescription = null, tint = storyPillInk, modifier = Modifier.size(15.dp))
+                        Icon(KruzIcons.Users, contentDescription = null, tint = storyPillInk, modifier = Modifier.size(14.dp))
                         val displayViews = maxOf(slide.viewsCount, liveViewers.size, slide.viewers.size)
-                        Text("Seen by $displayViews", color = storyPillInk, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("Seen $displayViews", color = storyPillInk, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(storyPillBg)
+                                .border(1.dp, storyPillBorder, CircleShape)
+                                .clickable {
+                                    scope.launch {
+                                        val res = com.kruz.app.data.KruzSupabaseClient.createOrAddStoryHighlight(
+                                            title = "Highlights",
+                                            storyId = slide.id.takeIf { it.length == 36 },
+                                            slideType = slide.type,
+                                            mediaUrl = slide.mediaUri,
+                                            caption = slide.caption,
+                                            textOverlay = slide.textOverlay.ifBlank { null },
+                                            bgHexStart = com.kruz.app.media.storyHexLongToCss(slide.bgHexStart),
+                                            bgHexEnd = com.kruz.app.media.storyHexLongToCss(slide.bgHexEnd),
+                                            stickersJson = slide.stickersJson,
+                                            filterId = slide.filterId,
+                                        )
+                                        onToast(if (res?.optBoolean("ok", false) == true) "Saved to Highlights" else "Could not save highlight")
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(KruzIcons.BookmarkSimpleFill, contentDescription = null, tint = Color(0xFFFF4F04), modifier = Modifier.size(13.dp))
+                            Text("Highlight", color = storyPillInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
@@ -815,18 +983,18 @@ fun StoryViewerOverlay(
                                     onDeleteSlide(activeGroup.id, slide.id)
                                     onToast("Story slide deleted")
                                 }
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                                .padding(horizontal = 11.dp, vertical = 9.dp),
                         ) {
-                            Text("Delete", color = p.crimson, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("Delete", color = p.crimson, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(storyAddBg)
                                 .clickable(onClick = onOpenComposer)
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                         ) {
-                            Text("+ Add", color = storyAddInk, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("+ Add", color = storyAddInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1114,6 +1282,15 @@ fun StoryComposerOverlay(
     var seekNonce by remember { mutableIntStateOf(0) }
     var isExporting by remember { mutableStateOf(false) }
     var shutterFlash by remember { mutableStateOf(false) }
+    var showArLens by remember { mutableStateOf(false) }
+    var activeFilterId by remember { mutableStateOf("none") }
+    var stickersList by remember { mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
+    var showStickerSheet by remember { mutableStateOf(false) }
+    var stickerType by remember { mutableStateOf("poll") }
+    var stkPrompt by remember { mutableStateOf("") }
+    var stkOptA by remember { mutableStateOf("") }
+    var stkOptB by remember { mutableStateOf("") }
+    var stkEmoji by remember { mutableStateOf("🔥") }
 
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (mode == "video" && selectedMediaUri == null && !isRecordingVideo) {
@@ -1628,6 +1805,26 @@ fun StoryComposerOverlay(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (activeFilterId != "none") Color(0xFFFF4F04) else Color(0x88000000))
+                        .clickable { showArLens = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.SparkleFill, contentDescription = "AR Lenses", tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (stickersList.isNotEmpty()) Color(0xFFFF4F04) else Color(0x88000000))
+                        .clickable { showStickerSheet = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.FlameFill, contentDescription = "Interactive sticker", tint = Color.White, modifier = Modifier.size(16.dp))
+                }
                 Box(
                     modifier = Modifier
                         .size(36.dp)
@@ -2319,6 +2516,8 @@ fun StoryComposerOverlay(
                                     timeAgo = "now",
                                     durationMs = if (mode != "text" && selectedIsVideo) resolvedClipMs else 5500L,
                                     viewers = emptyList(),
+                                    stickersJson = org.json.JSONArray(stickersList).toString(),
+                                    filterId = activeFilterId.takeIf { it != "none" },
                                 )
                                 onPublish(slide, closeFriends)
                             }
@@ -2515,6 +2714,156 @@ fun StoryComposerOverlay(
                     }
                 }
             }
+        }
+
+        if (showStickerSheet) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000))
+                    .clickable { showStickerSheet = false },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                        .background(p.sheetBg)
+                        .clickable(enabled = false) {}
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Interactive sticker", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("poll" to "Poll", "question" to "Q&A", "slider" to "Slider").forEach { (id, lbl) ->
+                            val act = stickerType == id
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(if (act) Color(0xFFFF4F04) else p.bgSubtle)
+                                    .clickable { stickerType = id }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(lbl, color = if (act) Color.White else p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+                    }
+                    BasicTextField(
+                        value = stkPrompt,
+                        onValueChange = { if (it.length <= 80) stkPrompt = it },
+                        textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
+                        cursorBrush = SolidColor(Color(0xFFFF4F04)),
+                        decorationBox = { inner ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(p.bgSubtle)
+                                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                            ) {
+                                if (stkPrompt.isEmpty()) Text("Ask a question or prompt...", color = p.inkMuted, fontSize = 13.5.sp)
+                                inner()
+                            }
+                        },
+                    )
+                    if (stickerType == "poll") {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BasicTextField(
+                                value = stkOptA,
+                                onValueChange = { if (it.length <= 28) stkOptA = it },
+                                textStyle = TextStyle(color = p.inkPrimary, fontSize = 13.sp),
+                                cursorBrush = SolidColor(Color(0xFFFF4F04)),
+                                modifier = Modifier.weight(1f),
+                                decorationBox = { inner ->
+                                    Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.bgSubtle).padding(horizontal = 10.dp, vertical = 10.dp)) {
+                                        if (stkOptA.isEmpty()) Text("Option A (Yes)", color = p.inkMuted, fontSize = 12.5.sp)
+                                        inner()
+                                    }
+                                },
+                            )
+                            BasicTextField(
+                                value = stkOptB,
+                                onValueChange = { if (it.length <= 28) stkOptB = it },
+                                textStyle = TextStyle(color = p.inkPrimary, fontSize = 13.sp),
+                                cursorBrush = SolidColor(Color(0xFFFF4F04)),
+                                modifier = Modifier.weight(1f),
+                                decorationBox = { inner ->
+                                    Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.bgSubtle).padding(horizontal = 10.dp, vertical = 10.dp)) {
+                                        if (stkOptB.isEmpty()) Text("Option B (No)", color = p.inkMuted, fontSize = 12.5.sp)
+                                        inner()
+                                    }
+                                },
+                            )
+                        }
+                    } else if (stickerType == "slider") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            listOf("🔥", "❤️", "😂", "🎓").forEach { em ->
+                                Text(
+                                    em,
+                                    fontSize = 22.sp,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (stkEmoji == em) Color(0xFFFF4F04).copy(alpha = 0.22f) else p.bgSubtle)
+                                        .clickable { stkEmoji = em }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFF4F04))
+                            .clickable {
+                                val prompt = stkPrompt.trim().ifBlank {
+                                    when (stickerType) {
+                                        "poll" -> "Quick campus poll"
+                                        "slider" -> "Vibe check"
+                                        else -> "Ask me anything"
+                                    }
+                                }
+                                val stkObj = org.json.JSONObject()
+                                    .put("id", "stk-${System.currentTimeMillis()}")
+                                    .put("type", stickerType)
+                                    .put("prompt", prompt)
+                                if (stickerType == "poll") {
+                                    stkObj.put("options", org.json.JSONArray(listOf(stkOptA.trim().ifBlank { "Yes" }, stkOptB.trim().ifBlank { "No" })))
+                                } else if (stickerType == "slider") {
+                                    stkObj.put("emoji", stkEmoji)
+                                }
+                                stickersList = stickersList.filterNot { it.optString("type") == stickerType } + stkObj
+                                stkPrompt = ""
+                                stkOptA = ""
+                                stkOptB = ""
+                                showStickerSheet = false
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Add sticker", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
+        }
+
+        if (showArLens) {
+            KruzArCameraSheet(
+                onPhotoCaptured = { uri, filterId ->
+                    showArLens = false
+                    selectedMediaUri = uri
+                    selectedIsVideo = false
+                    mode = "photo"
+                    activeFilterId = filterId
+                },
+                onCaptureFilterSelected = { filterId ->
+                    activeFilterId = filterId
+                },
+                onClose = { showArLens = false },
+            )
         }
     }
 }

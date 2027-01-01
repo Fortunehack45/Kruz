@@ -500,6 +500,7 @@ fun ComposeScreen(
     }
     var maskMode by remember(initialScheduledPost?.id) { mutableStateOf(initialScheduledPost?.anonymousMask == true) }
     var showGallery by remember { mutableStateOf(false) }
+    var showArCamera by remember { mutableStateOf(false) }
     var galleryTab by remember { mutableStateOf("photos") } // "photos" | "videos"
     var recentPhotos by remember { mutableStateOf<List<DeviceMediaEntry>>(emptyList()) }
     var recentVideos by remember { mutableStateOf<List<DeviceMediaEntry>>(emptyList()) }
@@ -1639,6 +1640,18 @@ fun ComposeScreen(
                             },
                         )
                         Icon(
+                            KruzIcons.CameraBold,
+                            contentDescription = "Take photo with AR camera",
+                            tint = p.inkSecondary,
+                            modifier = Modifier.size(21.dp).clickable {
+                                if (mode == "Post" && addPoll && safeActiveIdx == 0) {
+                                    onToast("Remove the poll to attach photos")
+                                } else {
+                                    showArCamera = true
+                                }
+                            },
+                        )
+                        Icon(
                             if (showGallery && galleryTab == "videos") KruzIcons.VideoCameraFill else KruzIcons.VideoCamera,
                             contentDescription = "Video",
                             tint = if (showGallery && galleryTab == "videos") p.brand else if (mode == "Post" && addPoll && safeActiveIdx == 0) p.inkMuted else p.inkSecondary,
@@ -1797,6 +1810,30 @@ fun ComposeScreen(
             onToast = onToast,
             onDismissManage = { showManageFlairsInCompose = false },
         )
+
+        if (showArCamera) {
+            com.kruz.app.ui.components.KruzArCameraSheet(
+                onPhotoCaptured = { uri, filterId ->
+                    showArCamera = false
+                    val newItem = PostMediaItem(url = uri.toString(), isVideo = false)
+                    if (mode == "Post") {
+                        val existing = threadItems[safeActiveIdx].mediaItems
+                        if (existing.size < 4) {
+                            threadItems = threadItems.mapIndexed { i, old ->
+                                if (i == safeActiveIdx) old.copy(mediaItems = existing + newItem) else old
+                            }
+                            if (safeActiveIdx == 0) addPoll = false
+                        }
+                    } else if (mode == "Squad") {
+                        if (squadMedia.size < 4) {
+                            squadMedia = squadMedia + newItem
+                        }
+                    }
+                    onToast(if (filterId != "none") "Captured with lens" else "Photo captured")
+                },
+                onClose = { showArCamera = false },
+            )
+        }
 
         // X-style "Schedule post" Draggable Bottom Sheet
         if (showScheduleSheet) {

@@ -1172,6 +1172,8 @@ fun KruzAppRoot(
     var savedAccounts by remember { mutableStateOf(if (!isRobolectric) KruzSupabaseClient.listSavedAccounts(ctx) else emptyList()) }
     var accountSwitchNonce by remember { mutableIntStateOf(0) }
     var showCallsHub by rememberSaveable(initialPreviewRoute) { mutableStateOf(false) }
+    var showGamesHub by rememberSaveable(initialPreviewRoute) { mutableStateOf(false) }
+    var activeGlobalGameId by rememberSaveable(initialPreviewRoute) { mutableStateOf<String?>(null) }
     var myCalls by remember { mutableStateOf<List<KruzCallRecord>>(emptyList()) }
     var mutualFriends by remember { mutableStateOf<List<MutualFriendItem>>(emptyList()) }
     var activeCall by remember { mutableStateOf<KruzCallRecord?>(null) }
@@ -3109,6 +3111,8 @@ fun KruzAppRoot(
                     timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(s, "created_at")),
                     liked = sid in likedStoryIds,
                     viewsCount = s.optInt("views_count", 0),
+                    stickersJson = s.optJSONArray("stickers_json")?.toString() ?: "[]",
+                    filterId = KruzSupabaseClient.optClean(s, "filter_id"),
                 ),
             )
         }
@@ -5938,6 +5942,10 @@ fun KruzAppRoot(
                                         incomingSessionNonce = vibeSessionNonce,
                                         incomingVibeMessage = vibeMessageEvent,
                                         incomingVibeMessageNonce = vibeMessageNonce,
+                                        onOpenDm = { convId ->
+                                            if (convId.isNotBlank()) initialOpenChatThreadId = convId
+                                            activeTab = KruzTab.CHAT
+                                        },
                                         onToast = ::showToast,
                                         onAddFriend = { peer ->
                                             val localThreadId = "ch-vibe-${peer.id}"
@@ -7240,6 +7248,20 @@ fun KruzAppRoot(
                             },
                             onFollowChanged = { nowFollowing, _, selfFollowing ->
                                 followingCount = if (selfFollowing >= 0) selfFollowing else (followingCount + if (nowFollowing) 1 else -1).coerceAtLeast(0)
+                            },
+                            onJoinLiveSpace = { sid, title, topic, spCampus, listeners ->
+                                showProfile = false
+                                val existing = spaces.firstOrNull { it.id == sid }
+                                handleJoinSpace(
+                                    existing ?: SpaceItem(
+                                        id = sid,
+                                        title = title,
+                                        campus = spCampus.ifBlank { campus },
+                                        topic = topic.ifBlank { "Live Space" },
+                                        listeners = maxOf(1, listeners),
+                                        status = "live",
+                                    ),
+                                )
                             },
                             subscriptionTier = if (viewingSelf) subscriptionTier else if (authorSample?.isGov == true || chatPeerSample?.isGov == true) SubscriptionTier.GOV_SCHOOL else if (authorSample?.isSquareAvatar == true || chatPeerSample?.isSquareAvatar == true) SubscriptionTier.ORG_STARTER else SubscriptionTier.FREE,
                             affiliatedOrg = if (viewingSelf) userAffiliatedOrg else (authorSample?.affiliatedOrg ?: chatPeerSample?.affiliatedOrg ?: vibePeerSample?.affiliatedOrg),
@@ -8623,6 +8645,8 @@ fun KruzAppRoot(
                                             .put("bg_hex_end", com.kruz.app.media.storyHexLongToCss(optimisticSlide.bgHexEnd))
                                             .put("media_fit", optimisticSlide.mediaFit)
                                             .put("shared_post", optimisticSlide.sharedPost?.let { com.kruz.app.media.storySharedPostToJson(it) } ?: JSONObject.NULL)
+                                            .put("stickers_json", runCatching { org.json.JSONArray(optimisticSlide.stickersJson.ifBlank { "[]" }) }.getOrDefault(org.json.JSONArray()))
+                                            .put("filter_id", optimisticSlide.filterId ?: JSONObject.NULL)
                                             .put("expires_at", expiresIso)
                                         val inserted = KruzSupabaseClient.insertRow("stories", payload)
                                         val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
@@ -10317,6 +10341,8 @@ fun KruzAppRoot(
                                                 timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(s, "created_at")),
                                                 liked = sid in lIds,
                                                 viewsCount = s.optInt("views_count", 0),
+                                                stickersJson = s.optJSONArray("stickers_json")?.toString() ?: "[]",
+                                                filterId = KruzSupabaseClient.optClean(s, "filter_id"),
                                             ),
                                         )
                                     }
@@ -10488,6 +10514,27 @@ fun KruzAppRoot(
                                 // Ignore transient network/background errors so app never crashes on resume
                             }
                         }
+                    }
+
+                    if (showGamesHub) {
+                        com.kruz.app.ui.components.KruzGamesHubSheet(
+                            campus = campus,
+                            onOpenGame = { sid ->
+                                showGamesHub = false
+                                activeGlobalGameId = sid
+                            },
+                            onClose = { showGamesHub = false },
+                            onToast = ::showToast,
+                        )
+                    }
+
+                    activeGlobalGameId?.let { gid ->
+                        com.kruz.app.ui.components.KruzGameBoardSheet(
+                            sessionId = gid,
+                            currentUserId = KruzSupabaseClient.currentUserId.orEmpty(),
+                            onClose = { activeGlobalGameId = null },
+                            onToast = ::showToast,
+                        )
                     }
 
                     if (showCallsHub) {
@@ -11289,6 +11336,15 @@ fun KruzAppRoot(
                                         openPulsePostId = null
                                         activeTab = KruzTab.PULSE
                                         expandSpacesNonce += 1
+                                    }
+                                    DrawerMenuRow(
+                                        KruzIcons.Crown,
+                                        "Campus Games",
+                                        meta = "Play",
+                                        pillMeta = true,
+                                    ) {
+                                        scope.launch { drawerState.close() }
+                                        showGamesHub = true
                                     }
                                     DrawerMenuRow(
                                         KruzIcons.MapPin,

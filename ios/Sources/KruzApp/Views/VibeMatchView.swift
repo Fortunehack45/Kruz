@@ -23,6 +23,7 @@ struct VibeMatchView: View {
 
     @Environment(\.kruzLayoutMode) private var layoutMode
     @State private var phase: String = "lobby" // lobby | matching | connected
+    @State private var matchMode: String = "vibe" // vibe | spark
     @State private var mode: String = "video"  // video | voice
     @State private var privacyVeil = false
     @State private var frontCamera = true
@@ -216,7 +217,38 @@ struct VibeMatchView: View {
             } else if phase == "matching" {
                 matchingStage
             } else {
-                lobbyStage
+                ZStack(alignment: .top) {
+                    if matchMode == "spark" {
+                        CampusSparkView(campus: campus, onToast: onToast)
+                    } else {
+                        lobbyStage
+                    }
+                    HStack(spacing: 2) {
+                        Button(action: { matchMode = "vibe" }) {
+                            Text("Live Vibe")
+                                .font(.system(size: 12.5, weight: .heavy))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+                                .background(matchMode == "vibe" ? Color(red: 1, green: 0.31, blue: 0.016) : Color.clear)
+                                .clipShape(Capsule())
+                        }
+                        Button(action: { matchMode = "spark" }) {
+                            Text("Spark")
+                                .font(.system(size: 12.5, weight: .heavy))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+                                .background(matchMode == "spark" ? Color(red: 1, green: 0.31, blue: 0.016) : Color.clear)
+                                .clipShape(Capsule())
+                        }
+                    }
+                    .padding(3)
+                    .background(Color(red: 0.07, green: 0.08, blue: 0.1).opacity(0.84))
+                    .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                    .clipShape(Capsule())
+                    .padding(.top, 10)
+                }
             }
         }
         .onAppear {

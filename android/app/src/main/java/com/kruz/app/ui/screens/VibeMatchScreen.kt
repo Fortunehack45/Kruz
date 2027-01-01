@@ -162,6 +162,7 @@ fun VibeMatchScreen(
     incomingVibeMessage: JSONObject? = null,
     incomingVibeMessageNonce: Int = 0,
     onAddFriend: (VibePeerItem) -> Unit = {},
+    onOpenDm: (String) -> Unit = {},
     onToast: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
@@ -170,6 +171,7 @@ fun VibeMatchScreen(
     val scope = rememberCoroutineScope()
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
     var phase by remember { mutableStateOf(initialPhase) }
+    var matchMode by remember { mutableStateOf("vibe") } // "vibe" | "spark"
     var voiceOnly by remember { mutableStateOf(initialMode == "voice") }
     var peerIdx by remember { mutableIntStateOf(0) }
     var liveMatchedPeer by remember { mutableStateOf<VibePeerItem?>(null) }
@@ -437,6 +439,13 @@ fun VibeMatchScreen(
     Box(modifier = Modifier.fillMaxSize().background(VIBE_BG)) {
         when (phase) {
             "lobby" -> {
+                if (matchMode == "spark") {
+                    CampusSparkPanel(
+                        campus = campus,
+                        onOpenDm = onOpenDm,
+                        onToast = onToast,
+                    )
+                } else {
                 // Background: full-bleed viewfinder (Video) or calm matte stage (Voice)
                 if (!voiceOnly) {
                     com.kruz.app.ui.components.KruzLiveCameraView(
@@ -572,7 +581,7 @@ fun VibeMatchScreen(
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 54.dp, bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -761,6 +770,33 @@ fun VibeMatchScreen(
                             color = Color.White.copy(alpha = 0.58f),
                             fontSize = 11.5.sp,
                         )
+                    }
+                }
+                }
+
+                // Centered Live Vibe | Spark mode switcher
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 8.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCC12141A))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    listOf("vibe" to "Live Vibe", "spark" to "Spark").forEach { (id, label) ->
+                        val active = matchMode == id
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) VIBE_BRAND else Color.Transparent)
+                                .clickable { matchMode = id }
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                        ) {
+                            Text(label, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+                        }
                     }
                 }
             }

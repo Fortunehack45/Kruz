@@ -502,6 +502,9 @@ fun ChatHubScreen(
 
     var activeCallMode by remember { mutableStateOf<String?>(null) }
     var showAttachStrip by remember { mutableStateOf(false) }
+    var showArCamera by remember { mutableStateOf(false) }
+    var showGamesHub by remember { mutableStateOf(false) }
+    var activeGameSessionId by remember { mutableStateOf<String?>(null) }
     var showEmojiStrip by remember { mutableStateOf(false) }
     var showJoinServer by remember(initialShowJoinSheet) { mutableStateOf(initialShowJoinSheet) }
     var showNewActionSheet by remember { mutableStateOf(false) }
@@ -1848,7 +1851,41 @@ fun ChatHubScreen(
                                                         )
                                                     }
                                                 } else {
-                                                    Text(displayBody, color = textInk, fontSize = 14.5.sp, lineHeight = 20.sp)
+                                                    val gameMatch = Regex("^\\[KRUZ_GAME:([^:\\]]+):([^\\]]+)\\]").find(displayBody.trim())
+                                                    if (gameMatch != null) {
+                                                        val gSid = gameMatch.groupValues[1]
+                                                        val gType = gameMatch.groupValues[2].lowercase()
+                                                        val gTitle = when (gType) {
+                                                            "chess" -> "Chess"
+                                                            "connect4" -> "Connect 4"
+                                                            "checkers" -> "Checkers"
+                                                            else -> "Tic-Tac-Toe"
+                                                        }
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .widthIn(min = 200.dp, max = 250.dp)
+                                                                .clip(RoundedCornerShape(14.dp))
+                                                                .background(if (isMine) Color.Black.copy(alpha = 0.28f) else Color(0xFF141418))
+                                                                .border(1.dp, Color(0xFFFF4F04).copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                                                                .clickable { activeGameSessionId = gSid }
+                                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFFFF4F04)),
+                                                                contentAlignment = Alignment.Center,
+                                                            ) {
+                                                                Icon(KruzIcons.CrownFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                                            }
+                                                            Column {
+                                                                Text("Campus Game · $gTitle", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                                                Text("Tap to play now", color = Color(0xFFFF8A50), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                                            }
+                                                        }
+                                                    } else {
+                                                        Text(displayBody, color = textInk, fontSize = 14.5.sp, lineHeight = 20.sp)
+                                                    }
                                                 }
                                             }
                                         }
@@ -1996,7 +2033,32 @@ fun ChatHubScreen(
                                                 Text(m.time, color = p.inkMuted, fontSize = 11.sp)
                                                 if (m.edited) Text("Edited", color = p.inkMuted, fontSize = 10.5.sp)
                                             }
-                                            Text(m.text, color = p.inkPrimary, fontSize = 14.sp, lineHeight = 19.5.sp)
+                                            val chGameMatch = Regex("^\\[KRUZ_GAME:([^:\\]]+):([^\\]]+)\\]").find(m.text.trim())
+                                            if (chGameMatch != null) {
+                                                val gSid = chGameMatch.groupValues[1]
+                                                val gType = chGameMatch.groupValues[2].lowercase()
+                                                val gTitle = when (gType) {
+                                                    "chess" -> "Chess"
+                                                    "connect4" -> "Connect 4"
+                                                    "checkers" -> "Checkers"
+                                                    else -> "Tic-Tac-Toe"
+                                                }
+                                                Row(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(Color(0xFF141418))
+                                                        .border(1.dp, Color(0xFFFF4F04).copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                                                        .clickable { activeGameSessionId = gSid }
+                                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    Icon(KruzIcons.CrownFill, contentDescription = null, tint = Color(0xFFFF4F04), modifier = Modifier.size(16.dp))
+                                                    Text("Campus Game · $gTitle · Tap to play", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                                }
+                                            } else {
+                                                Text(m.text, color = p.inkPrimary, fontSize = 14.sp, lineHeight = 19.5.sp)
+                                            }
                                             if (baseReactions.isNotEmpty()) {
                                                 Row(
                                                     modifier = Modifier.padding(top = 4.dp),
@@ -2091,6 +2153,8 @@ fun ChatHubScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         listOfNotNull(
+                            "Camera" to KruzIcons.CameraBold,
+                            "Game" to KruzIcons.Crown,
                             "Photo" to KruzIcons.Image,
                             "Video" to KruzIcons.VideoCamera,
                             "Voice" to KruzIcons.MicrophoneFill,
@@ -2106,6 +2170,8 @@ fun ChatHubScreen(
                                     .clickable {
                                         showAttachStrip = false
                                         when (label) {
+                                            "Camera" -> showArCamera = true
+                                            "Game" -> showGamesHub = true
                                             "Photo" -> photoAttachLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                             "Video" -> videoAttachLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                                             "Voice" -> {
@@ -2565,6 +2631,40 @@ fun ChatHubScreen(
                         onSendAttachment(roomKey, "", null, null, false, null, postAtt, !isDmRoom, activeServer?.id, openChannel?.id)
                     },
                     onDismiss = { showPostPickerSheet = false },
+                )
+            }
+
+            if (showArCamera) {
+                com.kruz.app.ui.components.KruzArCameraSheet(
+                    onPhotoCaptured = { uri, _ ->
+                        showArCamera = false
+                        stagedMediaUri = uri
+                        stagedMediaIsVideo = false
+                    },
+                    onClose = { showArCamera = false },
+                )
+            }
+
+            if (showGamesHub) {
+                com.kruz.app.ui.components.KruzGamesHubSheet(
+                    campus = campus,
+                    conversationId = openThread?.id?.takeIf { it.length == 36 },
+                    opponentId = openThread?.peerUserId?.takeIf { it.length == 36 },
+                    onOpenGame = { sid ->
+                        showGamesHub = false
+                        activeGameSessionId = sid
+                    },
+                    onClose = { showGamesHub = false },
+                    onToast = onToast,
+                )
+            }
+
+            activeGameSessionId?.let { gid ->
+                com.kruz.app.ui.components.KruzGameBoardSheet(
+                    sessionId = gid,
+                    currentUserId = KruzSupabaseClient.currentUserId.orEmpty(),
+                    onClose = { activeGameSessionId = null },
+                    onToast = onToast,
                 )
             }
 
