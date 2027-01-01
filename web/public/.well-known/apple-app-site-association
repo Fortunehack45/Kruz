@@ -3,7 +3,7 @@
     "apps": [],
     "details": [
       {
-        "appID": "TEAM_ID.com.kruz.app",
+        "appID": "TEAM_ID.xyz.kruzsocial.app",
         "paths": [
           "/post/*",
           "/p/*",

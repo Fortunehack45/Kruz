@@ -13,7 +13,7 @@ android {
     val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
     defaultConfig {
-        applicationId = "com.kruz.app"
+        applicationId = "xyz.kruzsocial.app"
         minSdk = 24
         targetSdk = 35
         versionCode = 100 + ciRunNumber

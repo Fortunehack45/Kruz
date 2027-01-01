@@ -567,7 +567,38 @@ public final class KruzBackendClient {
         return isSignedIn
     }
 
-    public func googleOAuthURL(redirectTo: String = "kruz://auth/callback") -> URL? {
+    public static let appleOAuthEnabled = false
+
+    public struct KruzOnboardingState: Equatable {
+        public let onboardingCompleted: Bool
+        public let provider: String
+        public let isOAuth: Bool
+        public let email: String
+        public let displayName: String
+        public let avatarUrl: String?
+        public let handle: String
+        public let campus: String
+        public let homeHub: String
+        public let hasPhone: Bool
+    }
+
+    public func isOAuthProviderEnabled(_ provider: String) async -> Bool {
+        let clean = provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if clean == "apple" && !Self.appleOAuthEnabled { return false }
+        guard let req = buildRequest(method: "GET", urlString: "\(supabaseURL)/auth/v1/settings", bearer: nil) else {
+            return false
+        }
+        guard let (data, http) = try? await performWithRefresh(req, isAuthEndpoint: true),
+              (200...299).contains(http.statusCode),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let external = obj["external"] as? [String: Any] else {
+            return false
+        }
+        return (external[clean] as? Bool) == true
+    }
+
+    public func oauthURL(provider: String = "google", redirectTo: String = "kruz://auth/callback") -> URL? {
+        let clean = provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var bytes = [UInt8](repeating: 0, count: 32)
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         let verifier = Data(bytes).base64EncodedString()
@@ -581,7 +612,93 @@ public final class KruzBackendClient {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
         let encodedRedirect = redirectTo.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? redirectTo
-        return URL(string: "\(supabaseURL)/auth/v1/authorize?provider=google&redirect_to=\(encodedRedirect)&code_challenge=\(challenge)&code_challenge_method=S256")
+        let promptParam = clean == "google" ? "&prompt=select_account" : ""
+        return URL(string: "\(supabaseURL)/auth/v1/authorize?provider=\(clean)&redirect_to=\(encodedRedirect)&code_challenge=\(challenge)&code_challenge_method=S256\(promptParam)")
+    }
+
+    public func googleOAuthURL(redirectTo: String = "kruz://auth/callback") -> URL? {
+        oauthURL(provider: "google", redirectTo: redirectTo)
+    }
+
+    public func fetchMyOnboardingState() async -> KruzOnboardingState? {
+        guard let token = accessToken, !token.isEmpty,
+              let req = buildRequest(
+                  method: "POST",
+                  urlString: "\(supabaseURL)/rest/v1/rpc/get_my_onboarding_state",
+                  body: [:],
+                  bearer: token
+              ) else { return nil }
+        guard let (data, http) = try? await performWithRefresh(req),
+              (200...299).contains(http.statusCode),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (obj["ok"] as? Bool) == true else { return nil }
+        let rawAvatar = (obj["avatar_url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return KruzOnboardingState(
+            onboardingCompleted: (obj["onboarding_completed"] as? Bool) ?? true,
+            provider: ((obj["provider"] as? String) ?? "email").lowercased(),
+            isOAuth: (obj["is_oauth"] as? Bool) ?? false,
+            email: (obj["email"] as? String) ?? "",
+            displayName: (obj["display_name"] as? String) ?? "",
+            avatarUrl: (rawAvatar?.isEmpty == false) ? rawAvatar : nil,
+            handle: (obj["handle"] as? String) ?? "",
+            campus: (obj["campus"] as? String) ?? "ALL",
+            homeHub: (obj["home_hub"] as? String) ?? "Lagos",
+            hasPhone: (obj["has_phone"] as? Bool) ?? false
+        )
+    }
+
+    public func completeOAuthOnboarding(
+        displayName: String,
+        handle: String,
+        phoneE164: String,
+        countryCode: String = "NG",
+        dobIso: String,
+        gender: String,
+        campus: String,
+        homeHub: String,
+        interests: [String],
+        avatarUrl: String? = nil,
+        clearAvatar: Bool = false
+    ) async -> Result<[String: Any], Error> {
+        guard let token = accessToken, !token.isEmpty else {
+            return .failure(NSError(domain: "KruzAuth", code: 401, userInfo: [NSLocalizedDescriptionKey: "Please sign in first."]))
+        }
+        var body: [String: Any] = [
+            "p_display_name": String(displayName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(50)),
+            "p_handle": handle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+            "p_phone_e164": phoneE164,
+            "p_country_code": countryCode.isEmpty ? "NG" : countryCode,
+            "p_dob": dobIso,
+            "p_gender": gender.lowercased(),
+            "p_campus": campus.isEmpty ? "ALL" : campus,
+            "p_home_hub": homeHub.isEmpty ? (campus.isEmpty ? "Lagos" : campus) : homeHub,
+            "p_interests": interests,
+            "p_clear_avatar": clearAvatar,
+        ]
+        if let av = avatarUrl, !av.isEmpty {
+            body["p_avatar_url"] = av
+        } else {
+            body["p_avatar_url"] = NSNull()
+        }
+        guard let req = buildRequest(
+            method: "POST",
+            urlString: "\(supabaseURL)/rest/v1/rpc/complete_oauth_onboarding",
+            body: body,
+            bearer: token
+        ) else {
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not finish account setup."]))
+        }
+        do {
+            let (data, http) = try await performWithRefresh(req)
+            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            if !(200...299).contains(http.statusCode) {
+                let raw = (obj["error"] as? String) ?? (obj["message"] as? String)
+                return .failure(NSError(domain: "KruzAuth", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(raw, fallback: "Could not finish account setup.")]))
+            }
+            return .success(obj)
+        } catch {
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(error: error)]))
+        }
     }
 
     public func exchangeOAuthCode(_ code: String) async -> Result<[String: Any], Error> {
@@ -815,7 +932,8 @@ public final class KruzBackendClient {
         location: String = "",
         dobIso: String? = nil,
         gender: String? = nil,
-        avatarUrl: String? = nil
+        avatarUrl: String? = nil,
+        onboardingCompleted: Bool = false
     ) async -> Bool {
         guard let uid = currentUserId, !uid.isEmpty else { return false }
         let v = KruzHandleValidator.validate(handle)
@@ -839,6 +957,7 @@ public final class KruzBackendClient {
         if let dobIso, !dobIso.isEmpty { payload["dob"] = dobIso }
         if let gender, !gender.isEmpty { payload["gender"] = gender.lowercased() }
         if let avatarUrl, !avatarUrl.isEmpty { payload["avatar_url"] = avatarUrl }
+        if onboardingCompleted { payload["onboarding_completed"] = true }
         guard let req = buildRequest(
             method: "POST",
             urlString: "\(supabaseURL)/rest/v1/profiles",

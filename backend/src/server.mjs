@@ -150,7 +150,7 @@ function sanitizeUserError(raw, fallback = 'Something went wrong. Please try aga
   if (!msg) return fallback;
   const lower = msg.toLowerCase();
   if (lower.includes('invalid login credentials') || lower.includes('invalid_grant')) return 'Incorrect email or password.';
-  if (lower.includes('email not confirmed')) return 'Please confirm your email address before signing in.';
+  if (lower.includes('email not confirmed')) return 'Unable to sign in right now. Please try again or reset your password.';
   if (lower.includes('already registered') || lower.includes('duplicate key')) return 'That account or username is already taken.';
   if (lower.includes('rate limit') || lower.includes('too many requests')) return 'Too many attempts. Please wait a moment and try again.';
   if (msg.length > 160 || DEV_ERROR_RE.test(msg)) return fallback;
@@ -439,7 +439,7 @@ export function buildShareHtml({ title, description, canonicalUrl, imageUrl, ogT
   const appSchemeEsc = escHtml(appSchemeUrl);
   const parsedCanon = (() => { try { return new URL(canonicalUrl); } catch { return null; } })();
   const androidIntentUrl = parsedCanon
-    ? `intent://${parsedCanon.host}${parsedCanon.pathname}${parsedCanon.search}#Intent;scheme=https;package=com.kruz.app;S.browser_fallback_url=${encodeURIComponent(canonicalUrl)};end`
+    ? `intent://${parsedCanon.host}${parsedCanon.pathname}${parsedCanon.search}#Intent;scheme=https;package=xyz.kruzsocial.app;S.browser_fallback_url=${encodeURIComponent(canonicalUrl)};end`
     : canonicalUrl;
   const isCrawler = CRAWLER_UA_RE.test(String(userAgent || ''));
   const isAndroid = /android/i.test(String(userAgent || ''));
@@ -2724,12 +2724,30 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/v1/auth/signup') {
       const body = await readJsonBody(req);
-      const email = String(body.email || '').trim();
+      const email = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
       const metadata = body.data && typeof body.data === 'object' ? body.data : {};
       const redirectTo = String(body.redirectTo || PUBLIC_APP_URL).trim();
       if (!email || !email.includes('@') || password.length < 8) {
         return sendJson(req, res, 400, { ok: false, error: 'Enter a valid email and 8+ character password.' });
+      }
+      if (hasServiceRoleKey()) {
+        const created = await createAuthUserAdmin({ email, password, metadata });
+        if (!created.ok) {
+          return sendJson(req, res, created.status || 400, {
+            ok: false,
+            error: sanitizeUserError(created.error, 'Could not create account.'),
+          });
+        }
+        let login = await signInWithPassword(email, password);
+        if (!login.ok || !login.data?.access_token) {
+          await new Promise((r) => setTimeout(r, 300));
+          login = await signInWithPassword(email, password);
+        }
+        if (login.ok && login.data?.access_token) {
+          return sendJson(req, res, 200, { ok: true, ...login.data });
+        }
+        return sendJson(req, res, 200, { ok: true, user: created.data });
       }
       const signup = await signUpWithPassword(email, password, metadata, redirectTo);
       if (!signup.ok) {
@@ -2817,7 +2835,11 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      const login = await signInWithPassword(authEmail, password);
+      let login = await signInWithPassword(authEmail, password);
+      if (!login.ok || !login.data?.access_token) {
+        await new Promise((r) => setTimeout(r, 300));
+        login = await signInWithPassword(authEmail, password);
+      }
       if (!login.ok || !login.data?.access_token) {
         return sendJson(req, res, 200, {
           ok: true,
@@ -3247,6 +3269,7 @@ const server = http.createServer(async (req, res) => {
         gender: body.gender,
         interests: body.interests,
         avatarUrl: body.avatarUrl,
+        onboardingCompleted: body.onboardingCompleted === true || body.onboarding_completed === true,
         userBearerToken: auth.token,
       });
       if (!synced.ok) {

@@ -53,6 +53,7 @@ import {
   fetchFeedPage,
   fetchMyFollowingHandles,
   fetchMyModerationStatus,
+  fetchMyOnboardingStateWeb,
   fetchNotificationsWeb,
   fetchOlderMessages,
   fetchProfileAchievements,
@@ -225,6 +226,7 @@ const DraftsScheduledModal = lazy(() => import('./components/DraftsScheduledModa
 const PostAnalyticsModal = lazy(() => import('./components/PostAnalyticsModal').then((m) => ({ default: m.PostAnalyticsModal })));
 const EditContentModal = lazy(() => import('./components/EditContentModal').then((m) => ({ default: m.EditContentModal })));
 const EditHistoryModal = lazy(() => import('./components/EditHistoryModal').then((m) => ({ default: m.EditHistoryModal })));
+import type { OAuthOnboardingSeed } from './components/OnboardingAuth';
 import type { EditContentSavedPayload, EditContentTarget } from './components/EditContentModal';
 import type { EditHistoryTarget } from './components/EditHistoryModal';
 
@@ -459,6 +461,11 @@ export function App() {
     if (isDeepLink) return null;
     return initialTabParam || initialView || initialThread || initialCompose || initialSheetParam ? null : 'welcome';
   });
+  const [oauthOnboardingSeed, setOauthOnboardingSeed] = useState<OAuthOnboardingSeed | null>(null);
+  const authStageRef = useRef(authStage);
+  const oauthSeedRef = useRef<OAuthOnboardingSeed | null>(null);
+  useEffect(() => { authStageRef.current = authStage; }, [authStage]);
+  useEffect(() => { oauthSeedRef.current = oauthOnboardingSeed; }, [oauthOnboardingSeed]);
   const [showSplash, setShowSplash] = useState<boolean>(
     () => !initialView && !initialTabParam && !initialThread && !initialCompose && !initialSheetParam && !isRecoveryEntry && !isRecoveryError,
   );
@@ -1105,20 +1112,44 @@ export function App() {
     };
     const bootSnap = loadWebSnapshot(null);
     if (bootSnap?.profile?.id) applySnap(bootSnap);
+    const resolvePostAuthOnboarding = async (uid: string) => {
+      const state = await fetchMyOnboardingStateWeb();
+      if (!active) return false;
+      if (state && !state.onboarding_completed) {
+        const seed: OAuthOnboardingSeed = {
+          provider: state.provider === 'apple' ? 'apple' : 'google',
+          email: state.email || '',
+          fullName: state.display_name || '',
+          avatarUrl: state.avatar_url || '',
+          handle: state.handle || '',
+        };
+        setOauthOnboardingSeed(seed);
+        setAuthStage((cur) => (cur && cur.startsWith('signup_') && cur !== 'signup_2' ? cur : 'signup_1'));
+        setIsHydratingFeed(false);
+        return false;
+      }
+      setOauthOnboardingSeed(null);
+      setAuthStage(null);
+      if (!bootSnap || bootSnap.profile?.id !== uid) {
+        applySnap(loadWebSnapshot(uid));
+      }
+      if (hydratedUserIdRef.current !== uid) {
+        hydratedUserIdRef.current = uid;
+        void hydrateLiveData(uid);
+      }
+      return true;
+    };
     supabase.auth.getSession().then(({ data }) => {
       if (!active) return;
       const uid = data.session?.user?.id ?? null;
       setAuthUserId(uid);
       if (uid) {
-        setAuthStage(null);
-        if (!bootSnap || bootSnap.profile?.id !== uid) {
-          applySnap(loadWebSnapshot(uid));
-        }
         void checkMyDeviceSession().then((sess) => {
           if (sess?.revoked) {
             clearUserCache(uid);
             void supabase.auth.signOut();
             setAuthUserId(null);
+            setOauthOnboardingSeed(null);
             resetAccountUiState();
             setPosts([]);
             setSquadPosts([]);
@@ -1130,8 +1161,8 @@ export function App() {
             void registerWebLoginSession(false);
           }
         });
-      }
-      if (hydratedUserIdRef.current !== uid) {
+        void resolvePostAuthOnboarding(uid);
+      } else if (hydratedUserIdRef.current !== uid) {
         hydratedUserIdRef.current = uid;
         void hydrateLiveData(uid);
       }
@@ -1147,6 +1178,11 @@ export function App() {
       setAuthUserId(uid);
       if (event === 'SIGNED_IN' && uid) {
         void registerWebLoginSession(true);
+        const curStage = authStageRef.current;
+        if (!(curStage && curStage.startsWith('signup_') && !oauthSeedRef.current)) {
+          void resolvePostAuthOnboarding(uid);
+        }
+        return;
       }
       if (event === 'INITIAL_SESSION' && hydratedUserIdRef.current === uid) return;
       if (event === 'TOKEN_REFRESHED') return;
@@ -3032,10 +3068,18 @@ export function App() {
             <OnboardingAuth
               initialStage={authStage}
             initialCampus={campus}
+            oauthSeed={oauthOnboardingSeed}
+            onCancelOAuth={() => {
+              void supabase.auth.signOut();
+              setOauthOnboardingSeed(null);
+              setAuthUserId(null);
+              setAuthStage('welcome');
+            }}
             onStageChange={(next) => setAuthStage(next)}
-            onCancelToApp={authUserId ? () => setAuthStage(null) : undefined}
+            onCancelToApp={authUserId && !oauthOnboardingSeed ? () => setAuthStage(null) : undefined}
             onOpenUrl={(url) => setBrowserUrl(url)}
             onComplete={(name, handle, chosenCampus, chosenAvatarUrl, isNewSignup) => {
+              setOauthOnboardingSeed(null);
               resetAccountUiState();
               setUser({
                 ...EMPTY_PROFILE,

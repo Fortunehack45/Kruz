@@ -33,6 +33,7 @@ public struct KruzRootView: View {
     @State private var campusCategory = "All"
 
     @State private var authStage: String? = KruzBackendClient.shared.isSignedIn ? nil : "welcome"
+    @State private var oauthOnboardingSeed: KruzOAuthOnboardingSeed? = nil
     @State private var showSplash = false
     @State private var showColdLaunchSplash = true
     @State private var navBarHidden = false
@@ -197,7 +198,17 @@ public struct KruzRootView: View {
                     _ = await hydrateTask
                     let valid = await validTask
                     if !valid {
+                        oauthOnboardingSeed = nil
                         authStage = "welcome"
+                    } else if let st = await KruzBackendClient.shared.fetchMyOnboardingState(), !st.onboardingCompleted {
+                        oauthOnboardingSeed = KruzOAuthOnboardingSeed(
+                            provider: st.provider,
+                            email: st.email,
+                            fullName: st.displayName,
+                            avatarUrl: st.avatarUrl,
+                            handle: st.handle
+                        )
+                        authStage = "signup_1"
                     }
                 }
             }
@@ -211,7 +222,17 @@ public struct KruzRootView: View {
                     palette: palette,
                     stage: curAuthStage,
                     initialHub: campus,
+                    oauthSeed: oauthOnboardingSeed,
+                    onOAuthCallbackURL: { cbURL in
+                        handleIncomingURL(cbURL)
+                    },
+                    onCancelOAuth: {
+                        KruzBackendClient.shared.signOut()
+                        oauthOnboardingSeed = nil
+                        authStage = "welcome"
+                    },
                     onComplete: { _, _, chosenHub, _, isNew in
+                        oauthOnboardingSeed = nil
                         campus = chosenHub
                         openPulsePostId = nil
                         openSquadPostId = nil
@@ -1758,12 +1779,28 @@ public struct KruzRootView: View {
         if let code = target.oauthCode {
             Task {
                 let res = await KruzBackendClient.shared.exchangeOAuthCode(code)
-                await MainActor.run {
-                    switch res {
-                    case .success:
-                        authStage = nil
-                        Task { await hydrateAndConnect() }
-                    case .failure(let err):
+                switch res {
+                case .success:
+                    let st = await KruzBackendClient.shared.fetchMyOnboardingState()
+                    await MainActor.run {
+                        if let st, !st.onboardingCompleted {
+                            oauthOnboardingSeed = KruzOAuthOnboardingSeed(
+                                provider: st.provider,
+                                email: st.email,
+                                fullName: st.displayName,
+                                avatarUrl: st.avatarUrl,
+                                handle: st.handle
+                            )
+                            authStage = "signup_1"
+                            showToast("Signed in with Google. Finish setting up your account.")
+                        } else {
+                            oauthOnboardingSeed = nil
+                            authStage = nil
+                            Task { await hydrateAndConnect() }
+                        }
+                    }
+                case .failure(let err):
+                    await MainActor.run {
                         showToast(KruzErrorFormatter.friendly(error: err))
                     }
                 }
@@ -1773,12 +1810,28 @@ public struct KruzRootView: View {
         if let token = target.oauthAccessToken {
             Task {
                 let res = await KruzBackendClient.shared.completeOAuthImplicit(token: token, refresh: target.oauthRefreshToken)
-                await MainActor.run {
-                    switch res {
-                    case .success:
-                        authStage = nil
-                        Task { await hydrateAndConnect() }
-                    case .failure(let err):
+                switch res {
+                case .success:
+                    let st = await KruzBackendClient.shared.fetchMyOnboardingState()
+                    await MainActor.run {
+                        if let st, !st.onboardingCompleted {
+                            oauthOnboardingSeed = KruzOAuthOnboardingSeed(
+                                provider: st.provider,
+                                email: st.email,
+                                fullName: st.displayName,
+                                avatarUrl: st.avatarUrl,
+                                handle: st.handle
+                            )
+                            authStage = "signup_1"
+                            showToast("Signed in with Google. Finish setting up your account.")
+                        } else {
+                            oauthOnboardingSeed = nil
+                            authStage = nil
+                            Task { await hydrateAndConnect() }
+                        }
+                    }
+                case .failure(let err):
+                    await MainActor.run {
                         showToast(KruzErrorFormatter.friendly(error: err))
                     }
                 }

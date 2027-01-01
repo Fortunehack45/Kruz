@@ -292,13 +292,61 @@ private fun blinkCurve(t: Float): Float {
     return (1f - 0.94f * s).coerceIn(0.06f, 1f)
 }
 
+data class OAuthOnboardingSeed(
+    val provider: String,
+    val email: String,
+    val fullName: String,
+    val avatarUrl: String? = null,
+    val handle: String = "",
+)
+
+private fun launchOAuthFlow(
+    ctx: android.content.Context,
+    scope: kotlinx.coroutines.CoroutineScope,
+    provider: String,
+    onBusy: (Boolean) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val clean = provider.trim().lowercase()
+    if (clean == "apple" && !KruzSupabaseClient.APPLE_OAUTH_ENABLED) {
+        onError("Sign in with Apple is coming soon.")
+        return
+    }
+    onBusy(true)
+    scope.launch {
+        val enabled = KruzSupabaseClient.isOAuthProviderEnabled(clean)
+        onBusy(false)
+        if (!enabled) {
+            onError(
+                if (clean == "apple") {
+                    "Sign in with Apple is coming soon."
+                } else {
+                    "Google sign-in is being enabled right now. Please try again shortly or continue with your email and phone."
+                },
+            )
+            return@launch
+        }
+        val url = KruzSupabaseClient.startOAuthUrl(ctx, clean)
+        runCatching {
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+        }.onFailure {
+            onError("Could not open browser for ${clean.replaceFirstChar { it.uppercase() }} sign-in.")
+        }
+    }
+}
+
 /**
- * Complete Welcome + Auth + X/Reddit-Style 6-Step Sign-Up & Onboarding Flow (Broad — not university-only).
+ * Complete Welcome + Auth + X/Reddit-Style Sign-Up & Onboarding Flow.
+ * Google OAuth skips ONLY Step 2 (Password); all other steps remain required/standard.
  */
 @Composable
 fun OnboardingAuthScreen(
-    initialStage: String = "welcome", // "welcome" | "login" | "signup_1" .. "signup_6"
+    initialStage: String = "welcome", // "welcome" | "login" | "signup_1" .. "signup_7"
     initialCampus: String = "Lagos",
+    oauthSeed: OAuthOnboardingSeed? = null,
+    onCancelOAuth: (() -> Unit)? = null,
     onCancelToApp: (() -> Unit)? = null,
     onComplete: (name: String, handle: String, campus: String, avatarRes: Int?, avatarUri: Uri?, avatarUrl: String?, isNewSignup: Boolean) -> Unit,
 ) {
@@ -306,7 +354,11 @@ fun OnboardingAuthScreen(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val isRobolectric = remember { android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
+    val isOAuthMode = oauthSeed != null
     var stage by remember(initialStage) { mutableStateOf(initialStage) }
+    var oauthBusy by remember { mutableStateOf(false) }
+    var welcomeNotice by remember { mutableStateOf<String?>(null) }
+    var oauthAvatarCleared by remember(oauthSeed?.email) { mutableStateOf(false) }
     var loginIdentifier by remember { mutableStateOf("") }
     var loginPassword by remember { mutableStateOf("") }
     var loginShowPw by remember { mutableStateOf(false) }
@@ -389,7 +441,32 @@ fun OnboardingAuthScreen(
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
-        if (uri != null) pickedAvatarUri = uri
+        if (uri != null) {
+            pickedAvatarUri = uri
+            oauthAvatarCleared = false
+        }
+    }
+    LaunchedEffect(oauthSeed) {
+        val seed = oauthSeed ?: return@LaunchedEffect
+        if (seed.email.isNotBlank()) optionalEmail = seed.email.trim().lowercase()
+        if (fullName.isBlank() && seed.fullName.isNotBlank()) {
+            fullName = seed.fullName.trim().take(16)
+        }
+        if (handle.isBlank()) {
+            val base = seed.handle.ifBlank { seed.fullName.ifBlank { seed.email.substringBefore("@") } }
+                .trim()
+                .lowercase()
+                .replace(Regex("[^a-z0-9]"), "_")
+                .replace(Regex("_+"), "_")
+                .trim('_')
+                .take(14)
+            if (base.isNotBlank()) handle = base
+        }
+    }
+    LaunchedEffect(isOAuthMode, stage) {
+        if (isOAuthMode && stage == "signup_2") {
+            stage = "signup_3"
+        }
     }
     var selectedInterests by remember { mutableStateOf(emptySet<String>()) }
     var joinedSquads by remember { mutableStateOf(emptySet<String>()) }
@@ -549,7 +626,7 @@ fun OnboardingAuthScreen(
     fun submitRealSignup() {
         if (signupBusy) return
         val normalizedPhone = com.kruz.app.data.KruzContactsManager.normalizePhoneE164(phoneNumber.trim(), selectedDialCode)
-        val cleanOptionalEmail = optionalEmail.trim().lowercase()
+        val cleanOptionalEmail = (if (isOAuthMode) oauthSeed?.email.orEmpty().ifBlank { optionalEmail } else optionalEmail).trim().lowercase()
         val finalName = fullName.trim().take(16)
         val handleValidation = KruzHandleValidator.validate(handle)
         val finalHandle = handleValidation.handle
@@ -563,7 +640,7 @@ fun OnboardingAuthScreen(
             stage = "signup_1"
             return
         }
-        if (password.length < 8) {
+        if (!isOAuthMode && password.length < 8) {
             signupError = "Password must be at least 8 characters."
             stage = "signup_2"
             return
@@ -602,6 +679,69 @@ fun OnboardingAuthScreen(
             val monthStr = (dobMonthIdx + 1).toString().padStart(2, '0')
             val dayStr = dobDay.coerceIn(1, daysInGregorianMonth(dobMonthIdx, dobYear)).toString().padStart(2, '0')
             val dobIso = "$dobYear-$monthStr-$dayStr"
+
+            if (isOAuthMode) {
+                var uploadedAvatarUrl: String? = null
+                val avatarUri = pickedAvatarUri
+                if (avatarUri != null) {
+                    val bytes = withContext(Dispatchers.IO) {
+                        runCatching { ctx.contentResolver.openInputStream(avatarUri)?.use { it.readBytes() } }.getOrNull()
+                    }
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        uploadedAvatarUrl = KruzSupabaseClient.uploadMedia("avatars", "avatar.jpg", bytes, "image/jpeg")
+                    }
+                }
+                val finalAvatarUrl = uploadedAvatarUrl ?: if (oauthAvatarCleared) null else oauthSeed?.avatarUrl
+                val rpcRes = KruzSupabaseClient.completeOAuthOnboarding(
+                    displayName = finalName,
+                    handle = finalHandle,
+                    phoneE164 = normalizedPhone,
+                    countryCode = selectedCountryCode,
+                    dobIso = dobIso,
+                    gender = selectedGender,
+                    campus = selectedHub,
+                    homeHub = selectedHub,
+                    interests = selectedInterests.toList(),
+                    avatarUrl = finalAvatarUrl,
+                    clearAvatar = oauthAvatarCleared && uploadedAvatarUrl == null,
+                )
+                val rpcJson = rpcRes.getOrNull()
+                if (rpcRes.isFailure || rpcJson == null || !rpcJson.optBoolean("ok", false)) {
+                    val field = rpcJson?.optString("field").orEmpty()
+                    val reason = rpcJson?.optString("reason").orEmpty()
+                    signupError = rpcJson?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: rpcRes.exceptionOrNull()?.message
+                        ?: "Could not finish account setup."
+                    if (field == "phone" || field == "dob" || field == "gender" || field == "display_name") {
+                        stage = "signup_1"
+                    } else if (field == "handle") {
+                        if (reason.isNotBlank()) handleStatus = reason
+                        stage = "signup_3"
+                    }
+                    signupBusy = false
+                    return@launch
+                }
+                com.kruz.app.data.KruzContactsManager.setContactsSyncEnabled(ctx, contactsSyncOn)
+                if (contactsSyncOn && pendingHashedContacts.isNotEmpty()) {
+                    val synced = KruzSupabaseClient.syncUserContacts(pendingHashedContacts)
+                    if (synced.isSuccess) {
+                        com.kruz.app.data.KruzContactsManager.markSyncedNow(ctx)
+                    }
+                }
+                val uid = KruzSupabaseClient.currentUserId
+                if (!uid.isNullOrBlank()) {
+                    joinedSquads.forEach { slug ->
+                        KruzSupabaseClient.insertRow("community_members", JSONObject().put("community_slug", slug).put("user_id", uid))
+                    }
+                    followedCreators.forEach { targetHandle ->
+                        KruzSupabaseClient.rpc("toggle_follow", JSONObject().put("p_target_handle", targetHandle))
+                    }
+                }
+                signupBusy = false
+                onComplete(finalName, finalHandle, selectedHub, null, pickedAvatarUri, finalAvatarUrl, true)
+                return@launch
+            }
+
             val signupMeta = JSONObject()
                 .put("handle", finalHandle)
                 .put("display_name", finalName)
@@ -625,10 +765,14 @@ fun OnboardingAuthScreen(
                 return@launch
             }
             val json = res.getOrNull()
-            val hasSession = !json?.optString("access_token").isNullOrBlank() && KruzSupabaseClient.isSignedIn
+            var hasSession = !json?.optString("access_token").isNullOrBlank() && KruzSupabaseClient.isSignedIn
+            if (!hasSession) {
+                val retry = KruzSupabaseClient.signInWithEmail(ctx, cleanOptionalEmail, password)
+                hasSession = retry.isSuccess && KruzSupabaseClient.isSignedIn
+            }
             if (!hasSession) {
                 signupBusy = false
-                loginError = "Account created! Log in with your phone number to finish setup."
+                loginError = "Account created. Log in with your phone number or email to finish setup."
                 stage = "login"
                 return@launch
             }
@@ -651,6 +795,7 @@ fun OnboardingAuthScreen(
                 dobIso = dobIso,
                 gender = selectedGender,
                 avatarUrl = uploadedAvatarUrl,
+                onboardingCompleted = true,
             )
             if (!ok) {
                 signupError = "Account created, but profile setup failed. Please try logging in."
@@ -681,9 +826,13 @@ fun OnboardingAuthScreen(
 
     BackHandler(enabled = stage != "welcome") {
         stage = when (stage) {
-            "login", "signup_1" -> "welcome"
+            "signup_1" -> if (isOAuthMode && onCancelOAuth != null) {
+                onCancelOAuth()
+                return@BackHandler
+            } else "welcome"
+            "login" -> "welcome"
             "signup_2" -> "signup_1"
-            "signup_3" -> "signup_2"
+            "signup_3" -> if (isOAuthMode) "signup_1" else "signup_2"
             "signup_4" -> "signup_3"
             "signup_5" -> "signup_4"
             "signup_6" -> "signup_5"
@@ -712,8 +861,16 @@ fun OnboardingAuthScreen(
     ) { cur ->
         when (cur) {
             "welcome" -> WelcomeMascotScreen(
-                onGetStarted = { stage = "signup_1" },
-                onLogin = { stage = "login" },
+                noticeMessage = welcomeNotice,
+                oauthBusy = oauthBusy,
+                onGoogleLogin = {
+                    launchOAuthFlow(ctx, scope, "google", { oauthBusy = it }, { welcomeNotice = it })
+                },
+                onAppleLogin = {
+                    launchOAuthFlow(ctx, scope, "apple", { oauthBusy = it }, { welcomeNotice = it })
+                },
+                onGetStarted = { welcomeNotice = null; stage = "signup_1" },
+                onLogin = { welcomeNotice = null; stage = "login" },
             )
             "login" -> LoginAuthScreen(
                 identifier = loginIdentifier,
@@ -746,10 +903,10 @@ fun OnboardingAuthScreen(
                 },
                 onSwitchToSignup = { stage = "signup_1" },
                 onGoogleLogin = {
-                    loginError = "Continue with Google is currently unavailable. Please sign in with your phone number or email."
+                    launchOAuthFlow(ctx, scope, "google", { oauthBusy = it }, { loginError = it })
                 },
                 onAppleLogin = {
-                    loginError = "Sign in with Apple is coming soon."
+                    launchOAuthFlow(ctx, scope, "apple", { oauthBusy = it }, { loginError = it })
                 },
                 onSubmit = {
                     if (loginBusy) return@LoginAuthScreen
@@ -789,15 +946,22 @@ fun OnboardingAuthScreen(
             )
             else -> {
                 val step = cur.removePrefix("signup_").toIntOrNull() ?: 1
+                val oauthSteps = listOf(1, 3, 4, 5, 6, 7)
+                val visualStep = if (isOAuthMode) (oauthSteps.indexOf(step).takeIf { it >= 0 }?.plus(1) ?: 1) else step
+                val visualTotal = if (isOAuthMode) 6 else 7
                 SignupOnboardingScaffold(
-                    step = step,
-                    totalSteps = 7,
+                    step = visualStep,
+                    totalSteps = visualTotal,
                     showSkip = step in 4..6,
                     onBack = {
-                        if (step <= 1) {
-                            if (onCancelToApp != null) onCancelToApp() else stage = "welcome"
-                        } else {
-                            stage = "signup_${step - 1}"
+                        when {
+                            step <= 1 -> {
+                                if (isOAuthMode && onCancelOAuth != null) onCancelOAuth()
+                                else if (onCancelToApp != null) onCancelToApp()
+                                else stage = "welcome"
+                            }
+                            isOAuthMode && step == 3 -> stage = "signup_1"
+                            else -> stage = "signup_${step - 1}"
                         }
                     },
                     onSkip = {
@@ -819,7 +983,7 @@ fun OnboardingAuthScreen(
                             phoneNumber = phoneNumber,
                             onPhoneNumberChange = { phoneNumber = it; signupError = null },
                             optionalEmail = optionalEmail,
-                            onOptionalEmailChange = { optionalEmail = it; signupError = null },
+                            onOptionalEmailChange = { if (!isOAuthMode) { optionalEmail = it; signupError = null } },
                             monthIdx = dobMonthIdx,
                             onMonthChange = { nextM ->
                                 dobMonthIdx = nextM
@@ -835,9 +999,17 @@ fun OnboardingAuthScreen(
                             gender = selectedGender,
                             onGenderChange = { selectedGender = it; signupError = null },
                             error = signupError,
+                            oauthProvider = oauthSeed?.provider,
+                            oauthBusy = oauthBusy,
+                            onGoogleSignUp = {
+                                launchOAuthFlow(ctx, scope, "google", { oauthBusy = it }, { signupError = it })
+                            },
+                            onAppleSignUp = {
+                                launchOAuthFlow(ctx, scope, "apple", { oauthBusy = it }, { signupError = it })
+                            },
                             onSwitchToLogin = { stage = "login" },
                             onNext = {
-                                if (fullName.trim().isNotEmpty()) {
+                                if (fullName.trim().isNotEmpty() && handle.isBlank()) {
                                     handle = fullName.trim().lowercase()
                                         .replace(Regex("[^a-z0-9]"), "_")
                                         .replace(Regex("_+"), "_")
@@ -846,7 +1018,7 @@ fun OnboardingAuthScreen(
                                         .ifBlank { "kruz_user" }
                                 }
                                 signupError = null
-                                stage = "signup_2"
+                                stage = if (isOAuthMode) "signup_3" else "signup_2"
                             },
                         )
                         2 -> SignupPasswordStep(
@@ -877,11 +1049,15 @@ fun OnboardingAuthScreen(
                             },
                             onRetryCheck = { handleRetryNonce += 1 },
                             pickedBitmap = pickedAvatarBitmap,
-                            hasPickedPhoto = pickedAvatarUri != null,
+                            avatarUrl = if (oauthAvatarCleared) null else oauthSeed?.avatarUrl,
+                            hasPickedPhoto = pickedAvatarUri != null || (!oauthAvatarCleared && !oauthSeed?.avatarUrl.isNullOrBlank()),
                             onPickPhoto = {
                                 photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             },
-                            onRemovePhoto = { pickedAvatarUri = null },
+                            onRemovePhoto = {
+                                pickedAvatarUri = null
+                                oauthAvatarCleared = true
+                            },
                             onNext = { signupError = null; stage = "signup_4" },
                         )
                         4 -> SignupHomeHubStep(
@@ -1002,6 +1178,37 @@ fun OnboardingAuthScreen(
                             fontSize = 14.sp,
                             textAlign = TextAlign.Center,
                         )
+                        if (!welcomeNotice.isNullOrBlank()) {
+                            Text(
+                                welcomeNotice!!,
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            OAuthPillButton(
+                                label = "Google",
+                                modifier = Modifier.weight(1f),
+                                icon = { GoogleLogoMark(size = 18.dp) },
+                                onClick = {
+                                    launchOAuthFlow(ctx, scope, "google", { oauthBusy = it }, { welcomeNotice = it })
+                                },
+                            )
+                            OAuthPillButton(
+                                label = "Apple",
+                                badge = "Soon",
+                                modifier = Modifier.weight(1f),
+                                icon = { AppleLogoMark(tint = Color.White, size = 18.dp) },
+                                onClick = {
+                                    launchOAuthFlow(ctx, scope, "apple", { oauthBusy = it }, { welcomeNotice = it })
+                                },
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1162,6 +1369,10 @@ private val WELCOME_MASCOT_PATH: Path by lazy {
  */
 @Composable
 private fun WelcomeMascotScreen(
+    noticeMessage: String? = null,
+    oauthBusy: Boolean = false,
+    onGoogleLogin: () -> Unit = {},
+    onAppleLogin: () -> Unit = {},
     onGetStarted: () -> Unit,
     onLogin: () -> Unit,
 ) {
@@ -1305,8 +1516,66 @@ private fun WelcomeMascotScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp),
         ) {
+            if (!noticeMessage.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xE618181C))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        noticeMessage,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xE618181C))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                        .clickable(enabled = !oauthBusy, onClick = onGoogleLogin),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    GoogleLogoMark(size = 17.dp)
+                    Text("Google", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCC18181C))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .clickable(onClick = onAppleLogin),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                ) {
+                    AppleLogoMark(tint = Color.White.copy(alpha = 0.9f), size = 17.dp)
+                    Text("Apple", color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text("Soon", color = Color.White.copy(alpha = 0.85f), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1590,12 +1859,13 @@ private fun LoginAuthScreen(
             ) {
                 OAuthPillButton(
                     label = "Google",
-                    modifier = Modifier.weight(1f).alpha(0.52f),
+                    modifier = Modifier.weight(1f),
                     icon = { GoogleLogoMark(size = 18.dp) },
                     onClick = onGoogleLogin,
                 )
                 OAuthPillButton(
                     label = "Apple",
+                    badge = "Soon",
                     modifier = Modifier.weight(1f),
                     icon = { AppleLogoMark(tint = p.inkPrimary, size = 18.dp) },
                     onClick = onAppleLogin,
@@ -1627,6 +1897,7 @@ private fun LoginAuthScreen(
 private fun OAuthPillButton(
     label: String,
     modifier: Modifier = Modifier,
+    badge: String? = null,
     icon: @Composable () -> Unit,
     onClick: () -> Unit,
 ) {
@@ -1639,10 +1910,20 @@ private fun OAuthPillButton(
             .border(1.dp, p.borderHairline, CircleShape)
             .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
     ) {
         icon()
-        Text(label, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        if (!badge.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(p.bgCard)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text(badge, color = p.inkMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
 
@@ -1741,10 +2022,16 @@ private fun ColumnScope.SignupAccountStep(
     gender: String,
     onGenderChange: (String) -> Unit,
     error: String?,
+    oauthProvider: String? = null,
+    oauthBusy: Boolean = false,
+    onGoogleSignUp: () -> Unit = {},
+    onAppleSignUp: () -> Unit = {},
     onSwitchToLogin: () -> Unit,
     onNext: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    val isOAuthMode = !oauthProvider.isNullOrBlank()
+    val oauthLabel = if (oauthProvider.equals("apple", ignoreCase = true)) "Apple" else "Google"
     var activeDobPicker by remember { mutableStateOf<String?>(null) } // null | "month" | "day" | "year"
     var showCountryPicker by remember { mutableStateOf(false) }
     val maxDay = daysInGregorianMonth(monthIdx, year)
@@ -1768,11 +2055,65 @@ private fun ColumnScope.SignupAccountStep(
             letterSpacing = (-0.8).sp,
         )
         Text(
-            "Tell us a few basics to get started.",
+            if (isOAuthMode) {
+                "Finish setting up your Kruz account. Your $oauthLabel email is verified, so you can skip creating a password."
+            } else {
+                "Tell us a few basics to get started."
+            },
             color = p.inkMuted,
-            fontSize = 14.sp,
-            modifier = Modifier.padding(top = 4.dp, bottom = 24.dp),
+            fontSize = 13.5.sp,
+            lineHeight = 19.sp,
+            modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
         )
+        if (isOAuthMode) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x1F10B981))
+                    .border(1.dp, Color(0x4710B981), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(KruzIcons.CheckBold, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(14.dp))
+                Text(
+                    "Signed in with $oauthLabel. Complete your details below.",
+                    color = Color(0xFF10B981),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OAuthPillButton(
+                    label = "Google",
+                    modifier = Modifier.weight(1f),
+                    icon = { GoogleLogoMark(size = 17.dp) },
+                    onClick = { if (!oauthBusy) onGoogleSignUp() },
+                )
+                OAuthPillButton(
+                    label = "Apple",
+                    badge = "Soon",
+                    modifier = Modifier.weight(1f),
+                    icon = { AppleLogoMark(tint = p.inkPrimary, size = 17.dp) },
+                    onClick = onAppleSignUp,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HorizontalDivider(modifier = Modifier.weight(1f), color = p.borderHairline)
+                Text("or sign up with email", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                HorizontalDivider(modifier = Modifier.weight(1f), color = p.borderHairline)
+            }
+        }
 
         // Full Name + live counter
         AuthCleanField(
@@ -1870,17 +2211,21 @@ private fun ColumnScope.SignupAccountStep(
         ) {
             Text("Email address", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Required",
-                color = if (emailValid) Color(0xFF10B981) else p.brand,
+                if (isOAuthMode) "Verified via $oauthLabel" else "Required",
+                color = if (isOAuthMode || emailValid) Color(0xFF10B981) else p.brand,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
             )
         }
         AuthCleanField(
             value = optionalEmail,
-            onValueChange = onOptionalEmailChange,
+            onValueChange = { if (!isOAuthMode) onOptionalEmailChange(it) },
             placeholder = "Email address",
             keyboardType = KeyboardType.Email,
+            readOnly = isOAuthMode,
+            trailing = if (isOAuthMode) {
+                { Icon(KruzIcons.CheckBold, contentDescription = "Verified", tint = Color(0xFF10B981), modifier = Modifier.size(15.dp)) }
+            } else null,
         )
         Spacer(Modifier.height(18.dp))
 
@@ -2273,6 +2618,7 @@ private fun ColumnScope.SignupUsernameStep(
     onPickSuggestion: (String) -> Unit,
     onRetryCheck: () -> Unit,
     pickedBitmap: ImageBitmap?,
+    avatarUrl: String? = null,
     hasPickedPhoto: Boolean,
     onPickPhoto: () -> Unit,
     onRemovePhoto: () -> Unit,
@@ -2318,6 +2664,7 @@ private fun ColumnScope.SignupUsernameStep(
                     initials = fullName.take(2).uppercase(),
                     colorHex = 0xFF2E323B,
                     drawableRes = null,
+                    avatarUrl = if (pickedBitmap == null) avatarUrl else null,
                     customBitmap = pickedBitmap,
                     size = 64.dp,
                 )
@@ -3221,6 +3568,7 @@ private fun AuthCleanField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     isPassword: Boolean = false,
+    readOnly: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -3233,10 +3581,10 @@ private fun AuthCleanField(
             .fillMaxWidth()
             .height(52.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(p.bgSubtle)
+            .background(if (readOnly) p.bgSubtle.copy(alpha = 0.72f) else p.bgSubtle)
             .border(
-                width = if (focused) 1.5.dp else 1.dp,
-                color = if (focused) KruzBrandOrange else p.borderHairline,
+                width = if (focused && !readOnly) 1.5.dp else 1.dp,
+                color = if (focused && !readOnly) KruzBrandOrange else p.borderHairline,
                 shape = RoundedCornerShape(14.dp),
             )
             .padding(horizontal = 15.dp),
@@ -3247,6 +3595,7 @@ private fun AuthCleanField(
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
+            readOnly = readOnly,
             singleLine = true,
             cursorBrush = SolidColor(KruzBrandOrange),
             visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,

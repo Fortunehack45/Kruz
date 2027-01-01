@@ -31,10 +31,12 @@ import { validateKruzHandle } from '../utils/handleValidation';
 import {
   buildWhoToFollowList,
   checkHandleAvailabilityWeb,
+  completeOAuthOnboardingWeb,
   MAX_WHO_TO_FOLLOW,
   registerUserPhoneWeb,
   signInWithPhoneWeb,
   signUpWithPhoneWeb,
+  startOAuthSignInWeb,
   suggestAvailableHandlesWeb,
   syncUserContactsWeb,
 } from '../services/kruzApi';
@@ -217,6 +219,14 @@ function AppleLogoMark() {
   );
 }
 
+export interface OAuthOnboardingSeed {
+  provider: 'google' | 'apple';
+  email: string;
+  fullName: string;
+  avatarUrl: string;
+  handle?: string;
+}
+
 export type AuthStage =
   | 'welcome'
   | 'login'
@@ -229,12 +239,14 @@ export type AuthStage =
   | 'signup_7';
 
 /**
- * Welcome + Auth + X/Reddit-Style 6-Step Sign-Up Onboarding (1:1 with Android OnboardingAuthScreen).
- * Broad community framing — NOT university-only.
+ * Welcome + Auth + X/Reddit-Style Sign-Up Onboarding (1:1 with Android OnboardingAuthScreen).
+ * Google OAuth skips ONLY Step 2 (Password); all other steps remain required/standard.
  */
 export function OnboardingAuth({
   initialStage = 'welcome',
   initialCampus = 'Lagos',
+  oauthSeed = null,
+  onCancelOAuth,
   onStageChange,
   onCancelToApp,
   onComplete,
@@ -242,12 +254,19 @@ export function OnboardingAuth({
 }: {
   initialStage?: AuthStage;
   initialCampus?: string;
+  oauthSeed?: OAuthOnboardingSeed | null;
+  onCancelOAuth?: () => void;
   onStageChange?: (stage: AuthStage) => void;
   onCancelToApp?: () => void;
   onComplete: (name: string, handle: string, campus: string, avatarUrl: string, isNewSignup: boolean) => void;
   onOpenUrl?: (url: string) => void;
 }) {
+  const isOAuthMode = Boolean(oauthSeed);
+  const oauthProviderLabel = oauthSeed?.provider === 'apple' ? 'Apple' : 'Google';
   const [stage, setStageState] = useState<AuthStage>(initialStage);
+  const [oauthBusy, setOauthBusy] = useState(false);
+  const [welcomeNotice, setWelcomeNotice] = useState<string | null>(null);
+  const [avatarCleared, setAvatarCleared] = useState(false);
   const setStage = (next: AuthStage) => {
     setStageState(next);
     onStageChange?.(next);
@@ -256,6 +275,12 @@ export function OnboardingAuth({
   useEffect(() => {
     setStageState(initialStage);
   }, [initialStage]);
+
+  useEffect(() => {
+    if (isOAuthMode && stage === 'signup_2') {
+      setStage('signup_3');
+    }
+  }, [isOAuthMode, stage]);
 
   useEffect(() => {
     if (stage !== 'welcome') return;
@@ -316,12 +341,54 @@ export function OnboardingAuth({
     const file = e.target.files?.[0];
     if (!file) return;
     avatarFileRef.current = file;
+    setAvatarCleared(false);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') setAvatarUrl(reader.result);
     };
     reader.readAsDataURL(file);
     e.target.value = '';
+  };
+
+  useEffect(() => {
+    if (!oauthSeed) return;
+    if (oauthSeed.email) setOptionalEmail(oauthSeed.email.trim().toLowerCase());
+    if (oauthSeed.fullName) {
+      setFullName((prev) => prev.trim() ? prev : oauthSeed.fullName.trim().slice(0, 16));
+    }
+    if (oauthSeed.avatarUrl && !avatarFileRef.current) {
+      setAvatarUrl((prev) => prev || oauthSeed.avatarUrl);
+      setAvatarCleared(false);
+    }
+    setHandle((prev) => {
+      if (prev.trim()) return prev;
+      const base = (oauthSeed.handle || oauthSeed.fullName || oauthSeed.email.split('@')[0] || 'kruz_user')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_|_$/g, '')
+        .slice(0, 14);
+      return base || 'kruz_user';
+    });
+  }, [oauthSeed]);
+
+  const handleOAuthClick = async (provider: 'google' | 'apple', target: 'welcome' | 'login' | 'signup') => {
+    if (oauthBusy) return;
+    setOauthBusy(true);
+    if (target === 'welcome') setWelcomeNotice(null);
+    if (target === 'login') setLoginErr(null);
+    if (target === 'signup') setSignupErr(null);
+    const res = await startOAuthSignInWeb(provider);
+    if (!res.ok) {
+      const msg = res.error || (provider === 'apple' ? 'Sign in with Apple is coming soon.' : 'Could not start Google sign-in.');
+      if (target === 'welcome') setWelcomeNotice(msg);
+      if (target === 'login') setLoginErr(msg);
+      if (target === 'signup') setSignupErr(msg);
+      setOauthBusy(false);
+      return;
+    }
+    setOauthBusy(false);
   };
   const [hub, setHub] = useState('');
   const [hubQ, setHubQ] = useState('');
@@ -531,7 +598,7 @@ export function OnboardingAuth({
     }
     const cleanHandle = hv.handle;
     const normalizedPhone = normalizePhoneE164(phoneNumber.trim(), dialCode);
-    const cleanOptionalEmail = optionalEmail.trim().toLowerCase();
+    const cleanOptionalEmail = (isOAuthMode ? (oauthSeed?.email || optionalEmail) : optionalEmail).trim().toLowerCase();
     if (!normalizedPhone) {
       setSignupErr('Please enter a valid phone number in step 1 to create your account.');
       setStage('signup_1');
@@ -542,13 +609,18 @@ export function OnboardingAuth({
       setStage('signup_1');
       return;
     }
-    if (pw.length < 8) {
+    if (!isOAuthMode && pw.length < 8) {
       setSignupErr('Password must be at least 8 characters.');
       setStage('signup_2');
       return;
     }
     if (starterCreators.length > 0 && creators.length === 0) {
       setSignupErr('Follow at least 1 person to continue.');
+      return;
+    }
+    if (!gender) {
+      setSignupErr('Please select your gender to continue.');
+      setStage('signup_1');
       return;
     }
     setSignupBusy(true);
@@ -570,20 +642,70 @@ export function OnboardingAuth({
         setStage('signup_3');
         return;
       }
-      if (!gender) {
-        setSignupErr('Please select your gender to continue.');
-        setSignupBusy(false);
-        setStage('signup_1');
-        return;
-      }
       const month = String(dobMonthIdx + 1).padStart(2, '0');
       const day = String(safeDay).padStart(2, '0');
+      const dobIso = `${dobYear}-${month}-${day}`;
+
+      if (isOAuthMode) {
+        const { data: authData } = await supabase.auth.getUser();
+        const uid = authData?.user?.id;
+        if (!uid) {
+          setSignupErr('Your sign-in session expired. Please sign in with Google again.');
+          setSignupBusy(false);
+          return;
+        }
+        let uploadedAvatar = '';
+        if (avatarFileRef.current) {
+          uploadedAvatar = (await uploadKruzMedia(uid, avatarFileRef.current, 'avatars')) || '';
+        }
+        const finalAvatar = uploadedAvatar || (avatarCleared ? '' : (avatarUrl || oauthSeed?.avatarUrl || ''));
+        const done = await completeOAuthOnboardingWeb({
+          displayName: cleanName,
+          handle: cleanHandle,
+          phoneE164: normalizedPhone,
+          countryCode,
+          dobIso,
+          gender,
+          campus: hub,
+          homeHub: hub,
+          interests,
+          avatarUrl: avatarCleared ? null : (finalAvatar || null),
+          clearAvatar: avatarCleared && !uploadedAvatar,
+        });
+        if (!done.ok) {
+          setSignupErr(done.error || 'Could not finish account setup.');
+          if (done.field === 'phone' || done.field === 'dob' || done.field === 'gender' || done.field === 'display_name') {
+            setStage('signup_1');
+          } else if (done.field === 'handle') {
+            if (done.reason) setHandleStatus(done.reason as any);
+            setStage('signup_3');
+          }
+          setSignupBusy(false);
+          return;
+        }
+        await supabase.auth.updateUser({
+          data: { onboarding_completed: true, handle: cleanHandle, display_name: cleanName },
+        }).catch(() => {});
+        setContactsSyncEnabledWeb(contactsSyncOn);
+        if (contactsSyncOn && pendingContacts.length > 0) {
+          await syncUserContactsWeb(pendingContacts).catch(() => {});
+        }
+        for (const sq of squads) {
+          await supabase.from('community_members').upsert({ community_slug: sq, user_id: uid }).then(() => {}, () => {});
+        }
+        for (const h of creators) {
+          await supabase.rpc('toggle_follow', { p_target_handle: h }).then(() => {}, () => {});
+        }
+        onComplete(cleanName, cleanHandle, hub, finalAvatar, true);
+        return;
+      }
+
       const meta = {
         handle: cleanHandle,
         display_name: cleanName,
         campus: hub,
         home_hub: hub,
-        dob: `${dobYear}-${month}-${day}`,
+        dob: dobIso,
         gender,
         interests,
       };
@@ -600,8 +722,15 @@ export function OnboardingAuth({
         setSignupBusy(false);
         return;
       }
-      const uid = (res.user as { id?: string } | undefined)?.id;
-      const hasSession = Boolean(res.access_token && uid);
+      let uid = (res.user as { id?: string } | undefined)?.id;
+      let hasSession = Boolean(res.access_token && uid);
+      if (!hasSession) {
+        const retryLogin = await supabase.auth.signInWithPassword({ email: cleanOptionalEmail, password: pw });
+        if (!retryLogin.error && retryLogin.data.session?.user?.id) {
+          uid = retryLogin.data.session.user.id;
+          hasSession = true;
+        }
+      }
       if (uid && hasSession) {
         let uploadedAvatar = '';
         if (avatarFileRef.current) {
@@ -613,11 +742,12 @@ export function OnboardingAuth({
           display_name: cleanName,
           campus: hub,
           home_hub: hub,
-          dob: `${dobYear}-${month}-${day}`,
+          dob: dobIso,
           gender,
           interests,
           avatar_shape: 'circle',
           avatar_url: uploadedAvatar || null,
+          onboarding_completed: true,
         });
         await registerUserPhoneWeb(normalizedPhone, countryCode).catch(() => {});
         setContactsSyncEnabledWeb(contactsSyncOn);
@@ -632,7 +762,7 @@ export function OnboardingAuth({
         }
         onComplete(cleanName, cleanHandle, hub, uploadedAvatar || avatarUrl, true);
       } else {
-        setLoginErr('Check your email to confirm your account, then log in.');
+        setLoginErr('Account created. Log in with your phone number or email to finish setup.');
         setStage('login');
       }
     } catch (err) {
@@ -705,7 +835,32 @@ export function OnboardingAuth({
           </svg>
         </div>
 
-        <div className="auth-welcome-actions" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: '0 24px 28px', zIndex: 3, display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', opacity: ctaAlpha }}>
+        <div className="auth-welcome-actions" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: '0 24px 28px', zIndex: 3, display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center', opacity: ctaAlpha }}>
+          {welcomeNotice && (
+            <div style={{ fontSize: 12.5, fontWeight: 600, color: '#FFFFFF', background: 'rgba(24,24,28,0.92)', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 999, padding: '7px 14px', textAlign: 'center', maxWidth: 360 }}>
+              {welcomeNotice}
+            </div>
+          )}
+          <div style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <button
+              type="button"
+              disabled={oauthBusy}
+              onClick={() => { void handleOAuthClick('google', 'welcome'); }}
+              style={{ height: 48, borderRadius: 999, background: 'rgba(24,24,28,0.92)', border: '1px solid rgba(255,255,255,0.18)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, fontWeight: 700, fontSize: 14, color: '#FFFFFF', cursor: oauthBusy ? 'wait' : 'pointer' }}
+            >
+              <GoogleLogoMark />
+              Google
+            </button>
+            <button
+              type="button"
+              onClick={() => { void handleOAuthClick('apple', 'welcome'); }}
+              style={{ height: 48, borderRadius: 999, background: 'rgba(24,24,28,0.78)', border: '1px solid rgba(255,255,255,0.14)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, fontWeight: 600, fontSize: 14, color: 'rgba(255,255,255,0.88)', cursor: 'pointer' }}
+            >
+              <AppleLogoMark />
+              <span>Apple</span>
+              <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 999, background: 'rgba(255,255,255,0.14)', color: 'rgba(255,255,255,0.82)' }}>Soon</span>
+            </button>
+          </div>
           <button
             type="button"
             className="auth-welcome-primary-btn"
@@ -867,19 +1022,21 @@ export function OnboardingAuth({
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <button
                 type="button"
-                onClick={() => setLoginErr('Continue with Google is currently unavailable. Please sign in with your phone number or email.')}
-                style={{ height: 48, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', opacity: 0.52, cursor: 'not-allowed' }}
+                disabled={oauthBusy}
+                onClick={() => { void handleOAuthClick('google', 'login'); }}
+                style={{ height: 48, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', cursor: oauthBusy ? 'wait' : 'pointer' }}
               >
                 <GoogleLogoMark />
                 Google
               </button>
               <button
                 type="button"
-                onClick={() => setLoginErr('Sign in with Apple is coming soon.')}
-                style={{ height: 48, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', cursor: 'pointer' }}
+                onClick={() => { void handleOAuthClick('apple', 'login'); }}
+                style={{ height: 48, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', cursor: 'pointer' }}
               >
                 <AppleLogoMark />
-                Apple
+                <span>Apple</span>
+                <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 999, background: 'var(--bg-card)', color: 'var(--ink-muted)' }}>Soon</span>
               </button>
             </div>
           </div>
@@ -893,9 +1050,23 @@ export function OnboardingAuth({
     );
   }
 
-  // --- SIGN-UP ONBOARDING (7 STEPS) ---
+  // --- SIGN-UP ONBOARDING (7 STEPS; 6 FOR OAUTH, SKIPPING ONLY PASSWORD) ---
   const step = Number(stage.replace('signup_', '')) || 1;
-  const goBack = () => setStage(step <= 1 ? 'welcome' : (`signup_${step - 1}` as AuthStage));
+  const oauthSteps = [1, 3, 4, 5, 6, 7];
+  const progressTotal = isOAuthMode ? 6 : 7;
+  const progressIdx = isOAuthMode ? Math.max(1, oauthSteps.indexOf(step) + 1) : step;
+  const goBack = () => {
+    if (step <= 1) {
+      if (isOAuthMode && onCancelOAuth) onCancelOAuth();
+      else setStage('welcome');
+      return;
+    }
+    if (isOAuthMode && step === 3) {
+      setStage('signup_1');
+      return;
+    }
+    setStage(`signup_${step - 1}` as AuthStage);
+  };
   const skip = () => (step < 7 ? setStage(`signup_${step + 1}` as AuthStage) : finishSignup());
   const isLeapYear = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
   const daysInMonth = (mIdx: number, y: number) =>
@@ -922,8 +1093,8 @@ export function OnboardingAuth({
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: 40, marginBottom: 8, flexShrink: 0 }}>
         <button className="top-circle-btn" onClick={goBack} aria-label="Back"><ArrowLeft size={16} weight="bold" /></button>
         <div style={{ flex: 1, display: 'flex', gap: 5 }}>
-          {[1, 2, 3, 4, 5, 6, 7].map((i) => (
-            <div key={i} style={{ flex: 1, height: 3, borderRadius: 99, background: i <= step ? '#FF4F04' : 'var(--border-hairline)' }} />
+          {Array.from({ length: progressTotal }, (_, idx) => idx + 1).map((i) => (
+            <div key={i} style={{ flex: 1, height: 3, borderRadius: 99, background: i <= progressIdx ? '#FF4F04' : 'var(--border-hairline)' }} />
           ))}
         </div>
         {step >= 4 && step <= 6 ? (
@@ -938,7 +1109,44 @@ export function OnboardingAuth({
         <>
           <div style={{ flex: 1, overflowY: 'auto', minHeight: 0, paddingBottom: 4 }}>
             <h1 style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.8px', margin: '0 0 2px', color: 'var(--ink-primary)' }}>Create your account</h1>
-            <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', margin: '0 0 14px' }}>Tell us a few basics to get started.</p>
+            <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', margin: '0 0 14px' }}>
+              {isOAuthMode ? `Finish setting up your Kruz account. Your ${oauthProviderLabel} email is verified, so you can skip creating a password.` : 'Tell us a few basics to get started.'}
+            </p>
+
+            {isOAuthMode ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 12, background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.28)', color: '#10B981', fontSize: 12.5, fontWeight: 600, marginBottom: 12 }}>
+                <Check size={14} weight="bold" />
+                <span>Signed in with {oauthProviderLabel}. Just complete your details below.</span>
+              </div>
+            ) : (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
+                  <button
+                    type="button"
+                    disabled={oauthBusy}
+                    onClick={() => { void handleOAuthClick('google', 'signup'); }}
+                    style={{ height: 44, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, fontWeight: 600, fontSize: 13.5, color: 'var(--ink-primary)', cursor: oauthBusy ? 'wait' : 'pointer' }}
+                  >
+                    <GoogleLogoMark />
+                    Google
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { void handleOAuthClick('apple', 'signup'); }}
+                    style={{ height: 44, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontWeight: 600, fontSize: 13.5, color: 'var(--ink-primary)', cursor: 'pointer' }}
+                  >
+                    <AppleLogoMark />
+                    <span>Apple</span>
+                    <span style={{ fontSize: 9.5, fontWeight: 700, padding: '2px 5px', borderRadius: 999, background: 'var(--bg-card)', color: 'var(--ink-muted)' }}>Soon</span>
+                  </button>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, color: 'var(--ink-muted)', fontSize: 11.5, fontWeight: 500 }}>
+                  <div style={{ flex: 1, height: 1, background: 'var(--border-hairline)' }} />
+                  or sign up with email
+                  <div style={{ flex: 1, height: 1, background: 'var(--border-hairline)' }} />
+                </div>
+              </>
+            )}
 
             <div style={{ ...fieldStyle('fullName'), height: 48 }}>
               <input
@@ -1018,18 +1226,22 @@ export function OnboardingAuth({
               )}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, marginBottom: 6 }}>
                 <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>Email address</span>
-                <span style={{ fontSize: 11.5, fontWeight: 600, color: EMAIL_RE.test(optionalEmail.trim()) ? '#10B981' : '#FF4F04' }}>Required</span>
+                <span style={{ fontSize: 11.5, fontWeight: 600, color: (isOAuthMode || EMAIL_RE.test(optionalEmail.trim())) ? '#10B981' : '#FF4F04' }}>
+                  {isOAuthMode ? `Verified via ${oauthProviderLabel}` : 'Required'}
+                </span>
               </div>
-              <div style={{ ...fieldStyle('optEmail'), height: 48, marginBottom: 12 }}>
+              <div style={{ ...fieldStyle('optEmail'), height: 48, marginBottom: 12, opacity: isOAuthMode ? 0.85 : 1 }}>
                 <input
                   value={optionalEmail}
-                  onChange={(e) => { setOptionalEmail(e.target.value); setSignupErr(null); }}
+                  readOnly={isOAuthMode}
+                  onChange={(e) => { if (!isOAuthMode) { setOptionalEmail(e.target.value); setSignupErr(null); } }}
                   onFocus={() => setFocusedField('optEmail')}
                   onBlur={() => setFocusedField(null)}
                   placeholder="Email address"
                   inputMode="email"
                   style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
                 />
+                {isOAuthMode && <Check size={15} weight="bold" color="#10B981" style={{ flexShrink: 0 }} />}
               </div>
             </div>
 
@@ -1153,10 +1365,10 @@ export function OnboardingAuth({
           </p>
           {primaryBtn('Next', () => {
             setSignupErr(null);
-            if (fullName.trim()) {
+            if (fullName.trim() && !handle.trim()) {
               setHandle(fullName.trim().toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 14) || 'kruz_user');
             }
-            setStage('signup_2');
+            setStage(isOAuthMode ? 'signup_3' : 'signup_2');
           }, Boolean(fullName.trim()) && Boolean(normalizePhoneE164(phoneNumber.trim(), dialCode)) && EMAIL_RE.test(optionalEmail.trim()) && Boolean(gender))}
           <div style={{ textAlign: 'center', paddingTop: 10, fontSize: 13.5, color: 'var(--ink-muted)' }}>
             Already have an account?{' '}
@@ -1268,7 +1480,7 @@ export function OnboardingAuth({
                   {avatarUrl && (
                     <button
                       type="button"
-                      onClick={() => setAvatarUrl('')}
+                      onClick={() => { avatarFileRef.current = null; setAvatarUrl(''); setAvatarCleared(true); }}
                       style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
                     >
                       Remove

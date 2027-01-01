@@ -1,6 +1,58 @@
 import SwiftUI
 import UIKit
 import PhotosUI
+#if canImport(AuthenticationServices)
+import AuthenticationServices
+#endif
+
+public struct KruzOAuthOnboardingSeed: Equatable {
+    public let provider: String
+    public let email: String
+    public let fullName: String
+    public let avatarUrl: String?
+    public let handle: String
+
+    public init(provider: String, email: String, fullName: String, avatarUrl: String? = nil, handle: String = "") {
+        self.provider = provider
+        self.email = email
+        self.fullName = fullName
+        self.avatarUrl = avatarUrl
+        self.handle = handle
+    }
+}
+
+#if canImport(AuthenticationServices) && canImport(UIKit)
+final class KruzWebAuthSessionCoordinator: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var activeSession: ASWebAuthenticationSession?
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for scene in scenes {
+            if let keyWin = scene.windows.first(where: { $0.isKeyWindow }) {
+                return keyWin
+            }
+        }
+        return scenes.first?.windows.first ?? ASPresentationAnchor()
+    }
+
+    func start(url: URL, callbackScheme: String = "kruz", onCallback: @escaping (URL?) -> Void) {
+        activeSession?.cancel()
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { [weak self] callbackURL, _ in
+            self?.activeSession = nil
+            DispatchQueue.main.async {
+                onCallback(callbackURL)
+            }
+        }
+        session.presentationContextProvider = self
+        session.prefersEphemeralWebBrowserSession = false
+        activeSession = session
+        if !session.start() {
+            activeSession = nil
+            onCallback(nil)
+        }
+    }
+}
+#endif
 
 /// Exact #FF4F04 Kruz rounded-triangle mascot mark (iOS parity).
 struct KruzLogoMark: View {
@@ -145,6 +197,10 @@ struct KruzTaperedRingLoader: View {
 
 /// Welcome screen honoring https://pin.it/2Dv0awXh4 in Kruz #000000 + #FF4F04 identity.
 struct KruzWelcomeView: View {
+    var externalNotice: String? = nil
+    var oauthBusy: Bool = false
+    var onGoogleTap: (() -> Void)? = nil
+    var onAppleTap: (() -> Void)? = nil
     let onGetStarted: () -> Void
     let onLogin: () -> Void
 
@@ -262,17 +318,22 @@ struct KruzWelcomeView: View {
             }
 
             VStack(spacing: 11) {
-                if let noticeMessage {
-                    Text(noticeMessage)
+                if let msg = externalNotice ?? noticeMessage {
+                    Text(msg)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundColor(.white)
+                        .multilineTextAlignment(.center)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(Capsule().fill(Color(red: 0.14, green: 0.14, blue: 0.16)))
                 }
                 HStack(spacing: 10) {
                     Button {
-                        noticeMessage = "Continue with Google is currently unavailable. Please sign in with your phone number or email."
+                        if let onGoogleTap {
+                            onGoogleTap()
+                        } else {
+                            noticeMessage = "Google sign-in is being enabled right now. Please try again shortly."
+                        }
                     } label: {
                         HStack(spacing: 7) {
                             Image(systemName: "g.circle.fill").font(.system(size: 16))
@@ -283,20 +344,30 @@ struct KruzWelcomeView: View {
                         .frame(height: 48)
                         .background(Capsule().fill(Color(red: 0.12, green: 0.12, blue: 0.14)))
                         .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
-                        .opacity(0.55)
+                        .opacity(oauthBusy ? 0.65 : 1.0)
                     }
+                    .disabled(oauthBusy)
                     Button {
-                        noticeMessage = "Sign in with Apple is coming soon."
+                        if let onAppleTap {
+                            onAppleTap()
+                        } else {
+                            noticeMessage = "Sign in with Apple is coming soon."
+                        }
                     } label: {
-                        HStack(spacing: 7) {
+                        HStack(spacing: 6) {
                             Image(systemName: "apple.logo").font(.system(size: 16))
                             Text("Apple").font(.system(size: 14.5, weight: .bold))
+                            Text("Soon")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.white.opacity(0.16)))
                         }
-                        .foregroundColor(.white)
+                        .foregroundColor(.white.opacity(0.9))
                         .frame(maxWidth: .infinity)
                         .frame(height: 48)
                         .background(Capsule().fill(Color(red: 0.12, green: 0.12, blue: 0.14)))
-                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
                     }
                 }
                 Button(action: onGetStarted) {
@@ -354,7 +425,18 @@ struct KruzOnboardingAuthView: View {
     let palette: KruzPalette
     @State var stage: String
     let initialHub: String
+    var oauthSeed: KruzOAuthOnboardingSeed? = nil
+    var onOAuthCallbackURL: ((URL) -> Void)? = nil
+    var onCancelOAuth: (() -> Void)? = nil
     let onComplete: (_ name: String, _ handle: String, _ hub: String, _ avatarImage: UIImage?, _ isNewSignup: Bool) -> Void
+
+    @Environment(\.openURL) private var openURL
+    @State private var oauthBusy = false
+    @State private var oauthAvatarCleared = false
+    @State private var welcomeNotice: String? = nil
+    #if canImport(AuthenticationServices) && canImport(UIKit)
+    @State private var authCoordinator = KruzWebAuthSessionCoordinator()
+    #endif
 
     @State private var loginId = ""
     @State private var loginPw = ""
@@ -452,22 +534,35 @@ struct KruzOnboardingAuthView: View {
             switch stage {
             case "welcome":
                 KruzWelcomeView(
-                    onGetStarted: { withAnimation(.easeInOut(duration: 0.2)) { stage = "signup_1" } },
-                    onLogin: { withAnimation(.easeInOut(duration: 0.2)) { stage = "login" } }
+                    externalNotice: welcomeNotice,
+                    oauthBusy: oauthBusy,
+                    onGoogleTap: { startOAuth(provider: "google", target: "welcome") },
+                    onAppleTap: { startOAuth(provider: "apple", target: "welcome") },
+                    onGetStarted: { welcomeNotice = nil; withAnimation(.easeInOut(duration: 0.2)) { stage = "signup_1" } },
+                    onLogin: { welcomeNotice = nil; withAnimation(.easeInOut(duration: 0.2)) { stage = "login" } }
                 )
             case "login":
                 loginView
-default:
+            default:
                 let step = Int(stage.replacingOccurrences(of: "signup_", with: "")) ?? 1
                 signupScaffold(step: step)
             }
         }
-        .onAppear { selectedHub = initialHub.isEmpty ? "Lagos" : initialHub }
+        .onAppear {
+            selectedHub = initialHub.isEmpty ? "Lagos" : initialHub
+            applyOAuthSeedIfNeeded()
+        }
+        .onChange(of: oauthSeed) { _ in
+            applyOAuthSeedIfNeeded()
+        }
         .onChange(of: pickedPhotoItem) { newItem in
             Task {
                 if let data = try? await newItem?.loadTransferable(type: Data.self),
                    let img = UIImage(data: data) {
-                    await MainActor.run { pickedAvatarImage = img }
+                    await MainActor.run {
+                        pickedAvatarImage = img
+                        oauthAvatarCleared = false
+                    }
                 }
             }
         }
@@ -547,6 +642,49 @@ default:
                             .frame(maxWidth: .infinity).frame(height: 52).background(Capsule().fill(palette.inkPrimary))
                     }
                     .padding(.top, 8)
+
+                    HStack(spacing: 10) {
+                        Rectangle().fill(palette.borderHairline).frame(height: 1)
+                        Text("or continue with").font(.system(size: 12, weight: .medium)).foregroundColor(palette.inkMuted)
+                        Rectangle().fill(palette.borderHairline).frame(height: 1)
+                    }
+                    .padding(.top, 8)
+
+                    HStack(spacing: 10) {
+                        Button {
+                            startOAuth(provider: "google", target: "login")
+                        } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: "g.circle.fill").font(.system(size: 16))
+                                Text("Google").font(.system(size: 14, weight: .bold))
+                            }
+                            .foregroundColor(palette.inkPrimary)
+                            .frame(maxWidth: .infinity).frame(height: 48)
+                            .background(Capsule().fill(palette.bgSubtle))
+                            .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                            .opacity(oauthBusy ? 0.65 : 1.0)
+                        }
+                        .disabled(oauthBusy)
+
+                        Button {
+                            startOAuth(provider: "apple", target: "login")
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "apple.logo").font(.system(size: 16))
+                                Text("Apple").font(.system(size: 14, weight: .semibold))
+                                Text("Soon")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundColor(palette.inkMuted)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(palette.bgCard))
+                            }
+                            .foregroundColor(palette.inkPrimary)
+                            .frame(maxWidth: .infinity).frame(height: 48)
+                            .background(Capsule().fill(palette.bgSubtle))
+                            .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                        }
+                    }
                 }
             }
             Spacer()
@@ -562,18 +700,32 @@ default:
     }
 
     private func signupScaffold(step: Int) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let isOAuthMode = oauthSeed != nil
+        let oauthLabel = oauthSeed?.provider.lowercased() == "apple" ? "Apple" : "Google"
+        let oauthSteps = [1, 3, 4, 5, 6, 7]
+        let visualTotal = isOAuthMode ? 6 : 7
+        let visualStep = isOAuthMode ? max(1, (oauthSteps.firstIndex(of: step) ?? 0) + 1) : step
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Button { stage = step <= 1 ? "welcome" : "signup_\(step - 1)" } label: {
+                Button {
+                    if step <= 1 {
+                        if isOAuthMode, let onCancelOAuth { onCancelOAuth() }
+                        else { stage = "welcome" }
+                    } else if isOAuthMode && step == 3 {
+                        stage = "signup_1"
+                    } else {
+                        stage = "signup_\(step - 1)"
+                    }
+                } label: {
                     Image(systemName: "arrow.left").font(.system(size: 16, weight: .bold)).foregroundColor(palette.inkPrimary)
                         .frame(width: 36, height: 36).background(Circle().fill(palette.bgCard))
                 }
                 HStack(spacing: 5) {
-                    ForEach(1...6, id: \.self) { i in
-                        Capsule().fill(i <= step ? brandOrange : palette.borderHairline).frame(height: 3)
+                    ForEach(1...visualTotal, id: \.self) { i in
+                        Capsule().fill(i <= visualStep ? brandOrange : palette.borderHairline).frame(height: 3)
                     }
                 }
-                if step >= 4 && step <= 5 {
+                if step >= 4 && step <= 6 {
                     Button("Skip") {
                         stage = "signup_\(step + 1)"
                     }
@@ -586,6 +738,48 @@ default:
             case 1:
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Create your account").font(.system(size: 27, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                    if isOAuthMode {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill").foregroundColor(Color(hex: 0x10B981))
+                            Text("Signed in with \(oauthLabel). Complete your details below.")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(Color(hex: 0x10B981))
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x10B981).opacity(0.12)))
+                    } else {
+                        HStack(spacing: 10) {
+                            Button {
+                                startOAuth(provider: "google", target: "signup")
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: "g.circle.fill").font(.system(size: 15))
+                                    Text("Google").font(.system(size: 13.5, weight: .bold))
+                                }
+                                .foregroundColor(palette.inkPrimary)
+                                .frame(maxWidth: .infinity).frame(height: 44)
+                                .background(Capsule().fill(palette.bgSubtle))
+                                .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                            }
+                            .disabled(oauthBusy)
+                            Button {
+                                startOAuth(provider: "apple", target: "signup")
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "apple.logo").font(.system(size: 15))
+                                    Text("Apple").font(.system(size: 13.5, weight: .semibold))
+                                    Text("Soon").font(.system(size: 9, weight: .bold)).foregroundColor(palette.inkMuted)
+                                        .padding(.horizontal, 5).padding(.vertical, 2)
+                                        .background(Capsule().fill(palette.bgCard))
+                                }
+                                .foregroundColor(palette.inkPrimary)
+                                .frame(maxWidth: .infinity).frame(height: 44)
+                                .background(Capsule().fill(palette.bgSubtle))
+                                .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                            }
+                        }
+                    }
                     HStack {
                         TextField("Full name", text: Binding(
                             get: { fullName },
@@ -628,10 +822,19 @@ default:
                         Spacer()
                         let curEmail = optionalEmail.trimmingCharacters(in: .whitespacesAndNewlines)
                         let curEmailOk = !curEmail.isEmpty && curEmail.contains("@") && curEmail.contains(".")
-                        Text("Required").font(.system(size: 11.5, weight: .semibold)).foregroundColor(curEmailOk ? palette.emerald : brandOrange)
+                        Text(isOAuthMode ? "Verified via \(oauthLabel)" : "Required")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor((isOAuthMode || curEmailOk) ? palette.emerald : brandOrange)
                     }
-                    TextField("Email address", text: $optionalEmail)
-                        .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                    HStack {
+                        TextField("Email address", text: $optionalEmail)
+                            .disabled(isOAuthMode)
+                        if isOAuthMode {
+                            Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundColor(Color(hex: 0x10B981))
+                        }
+                    }
+                    .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                    .opacity(isOAuthMode ? 0.85 : 1.0)
                     Text("Your phone number and email are required to create your account. Your phone number is never shown publicly.")
                         .font(.system(size: 12))
                         .foregroundColor(palette.inkMuted)
@@ -726,7 +929,13 @@ default:
                     let cleanOptEmail = optionalEmail.trimmingCharacters(in: .whitespacesAndNewlines)
                     let phoneOk = KruzContactsManager.normalizePhoneE164(phoneNumber, defaultDialCode: selectedDialCode) != nil
                     let emailOk = !cleanOptEmail.isEmpty && cleanOptEmail.contains("@") && cleanOptEmail.contains(".")
-                    nextButton("Next", enabled: !fullName.trimmingCharacters(in: .whitespaces).isEmpty && phoneOk && emailOk && !selectedGender.isEmpty) { stage = "signup_2" }
+                    if let err = authError {
+                        Text(err).font(.system(size: 12.5, weight: .medium)).foregroundColor(brandOrange)
+                    }
+                    nextButton("Next", enabled: !fullName.trimmingCharacters(in: .whitespaces).isEmpty && phoneOk && emailOk && !selectedGender.isEmpty) {
+                        authError = nil
+                        stage = isOAuthMode ? "signup_3" : "signup_2"
+                    }
                 }
             case 2:
                 VStack(alignment: .leading, spacing: 14) {
@@ -750,6 +959,12 @@ default:
                             ZStack(alignment: .bottomTrailing) {
                                 if let img = pickedAvatarImage {
                                     Image(uiImage: img).resizable().scaledToFill().frame(width: 64, height: 64).clipShape(Circle())
+                                } else if !oauthAvatarCleared, let rawAv = oauthSeed?.avatarUrl, let url = URL(string: rawAv), !rawAv.isEmpty {
+                                    KruzCachedAsyncImage(url: url, maxPixelSize: 160, contentMode: .fill) {
+                                        Circle().fill(Color(red: 0.18, green: 0.20, blue: 0.23)).frame(width: 64, height: 64)
+                                            .overlay(Text(String((fullName.isEmpty ? "K" : fullName).prefix(2)).uppercased()).font(.system(size: 20, weight: .bold)).foregroundColor(.white))
+                                    }
+                                    .frame(width: 64, height: 64).clipShape(Circle())
                                 } else {
                                     Circle().fill(Color(red: 0.18, green: 0.20, blue: 0.23)).frame(width: 64, height: 64)
                                         .overlay(Text(String((fullName.isEmpty ? "K" : fullName).prefix(2)).uppercased()).font(.system(size: 20, weight: .bold)).foregroundColor(.white))
@@ -767,8 +982,8 @@ default:
                                         .font(.system(size: 11.5, weight: .bold)).foregroundColor(brandOrange)
                                         .padding(.horizontal, 11).padding(.vertical, 5).background(Capsule().fill(brandOrange.opacity(0.14)))
                                 }
-                                if pickedAvatarImage != nil {
-                                    Button("Remove") { pickedAvatarImage = nil; pickedPhotoItem = nil }
+                                if pickedAvatarImage != nil || (!oauthAvatarCleared && (oauthSeed?.avatarUrl?.isEmpty == false)) {
+                                    Button("Remove") { pickedAvatarImage = nil; pickedPhotoItem = nil; oauthAvatarCleared = true }
                                         .font(.system(size: 12, weight: .semibold)).foregroundColor(palette.inkMuted)
                                 }
                             }
@@ -1170,12 +1385,14 @@ default:
                     }
                     nextButton(authBusy ? "Creating account..." : "Create account", enabled: canFinish) {
                         guard !authBusy else { return }
-                        let cleanOptEmail = optionalEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        let cleanOptEmail = (isOAuthMode ? (oauthSeed?.email ?? optionalEmail) : optionalEmail).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                         guard let normalizedPhone = KruzContactsManager.normalizePhoneE164(phoneNumber, defaultDialCode: selectedDialCode),
                               !fullName.trimmingCharacters(in: .whitespaces).isEmpty,
                               (!cleanOptEmail.isEmpty && cleanOptEmail.contains("@") && cleanOptEmail.contains(".")),
-                              password.count >= 8 else {
-                            authError = "Enter your name, valid phone number, valid email address, and 8+ character password."
+                              (isOAuthMode || password.count >= 8) else {
+                            authError = isOAuthMode
+                                ? "Enter your name, valid phone number, and complete step 1."
+                                : "Enter your name, valid phone number, valid email address, and 8+ character password."
                             return
                         }
                         if !suggestedCreators.isEmpty && followedCreators.isEmpty {
@@ -1213,6 +1430,69 @@ default:
                                 }
                                 return
                             }
+                            let dobIso = String(format: "%04d-%02d-%02d", dobYear, dobMonthIdx + 1, min(dobDay, daysInMonth(monthIdx: dobMonthIdx, year: dobYear)))
+                            if isOAuthMode {
+                                var avatarUrl: String? = oauthAvatarCleared ? nil : oauthSeed?.avatarUrl
+                                #if canImport(UIKit)
+                                if let img = pickedAvatarImage, let jpeg = img.jpegData(compressionQuality: 0.85) {
+                                    avatarUrl = await KruzBackendClient.shared.uploadMedia(folder: "avatars", fileName: "avatar.jpg", data: jpeg, contentType: "image/jpeg")
+                                }
+                                #endif
+                                let rpcRes = await KruzBackendClient.shared.completeOAuthOnboarding(
+                                    displayName: String(fullName.prefix(50)),
+                                    handle: finalHandle,
+                                    phoneE164: normalizedPhone,
+                                    countryCode: selectedCountryCode,
+                                    dobIso: dobIso,
+                                    gender: selectedGender,
+                                    campus: selectedHub,
+                                    homeHub: selectedHub,
+                                    interests: Array(selectedInterests),
+                                    avatarUrl: avatarUrl,
+                                    clearAvatar: oauthAvatarCleared && pickedAvatarImage == nil
+                                )
+                                switch rpcRes {
+                                case .failure(let e):
+                                    await MainActor.run {
+                                        authBusy = false
+                                        authError = KruzErrorFormatter.friendly(error: e, fallback: "Could not finish account setup.")
+                                    }
+                                    return
+                                case .success(let obj):
+                                    if (obj["ok"] as? Bool) == false {
+                                        let field = (obj["field"] as? String) ?? ""
+                                        let reason = (obj["reason"] as? String) ?? ""
+                                        let msg = (obj["error"] as? String) ?? "Could not finish account setup."
+                                        await MainActor.run {
+                                            authBusy = false
+                                            authError = msg
+                                            if field == "phone" || field == "dob" || field == "gender" || field == "display_name" {
+                                                stage = "signup_1"
+                                            } else if field == "handle" {
+                                                if !reason.isEmpty { handleStatus = reason }
+                                                stage = "signup_3"
+                                            }
+                                        }
+                                        return
+                                    }
+                                }
+                                KruzContactsManager.setContactsSyncEnabled(contactsSyncOn)
+                                if contactsSyncOn && !pendingContacts.isEmpty {
+                                    _ = await KruzBackendClient.shared.syncUserContacts(pendingContacts)
+                                    KruzContactsManager.markSyncedNow()
+                                }
+                                for slug in joinedSquads {
+                                    _ = await KruzBackendClient.shared.joinCommunity(slug: slug)
+                                }
+                                for cr in followedCreators {
+                                    _ = await KruzBackendClient.shared.toggleFollow(handle: cr)
+                                }
+                                await MainActor.run {
+                                    authBusy = false
+                                    onComplete(String(fullName.prefix(50)), finalHandle, selectedHub, pickedAvatarImage, true)
+                                }
+                                return
+                            }
                             let meta: [String: Any] = [
                                 "handle": finalHandle,
                                 "display_name": String(fullName.prefix(50)),
@@ -1236,14 +1516,18 @@ default:
                                     authError = KruzErrorFormatter.friendly(error: e, fallback: "Could not create account.")
                                 }
                             case .success(let obj):
-                                if (obj["access_token"] as? String)?.isEmpty == false {
+                                var hasSession = (obj["access_token"] as? String)?.isEmpty == false
+                                if !hasSession {
+                                    let retry = await KruzBackendClient.shared.signIn(email: cleanOptEmail, password: password)
+                                    if case .success = retry { hasSession = true }
+                                }
+                                if hasSession {
                                     var avatarUrl: String? = nil
                                     #if canImport(UIKit)
                                     if let img = pickedAvatarImage, let jpeg = img.jpegData(compressionQuality: 0.85) {
                                         avatarUrl = await KruzBackendClient.shared.uploadMedia(folder: "avatars", fileName: "avatar.jpg", data: jpeg, contentType: "image/jpeg")
                                     }
                                     #endif
-                                    let dobIso = String(format: "%04d-%02d-%02d", dobYear, dobMonthIdx + 1, min(dobDay, daysInMonth(monthIdx: dobMonthIdx, year: dobYear)))
                                     _ = await KruzBackendClient.shared.upsertProfile(
                                         handle: finalHandle,
                                         displayName: String(fullName.prefix(50)),
@@ -1252,7 +1536,8 @@ default:
                                         interests: Array(selectedInterests),
                                         dobIso: dobIso,
                                         gender: selectedGender,
-                                        avatarUrl: avatarUrl
+                                        avatarUrl: avatarUrl,
+                                        onboardingCompleted: true
                                     )
                                     _ = await KruzBackendClient.shared.registerUserPhone(phoneE164: normalizedPhone, countryCode: selectedCountryCode)
                                     KruzContactsManager.setContactsSyncEnabled(contactsSyncOn)
@@ -1273,7 +1558,7 @@ default:
                                 } else {
                                     await MainActor.run {
                                         authBusy = false
-                                        authError = "Check your email to confirm your account, then log in."
+                                        authError = "Account created. Log in with your phone number or email to finish setup."
                                         stage = "login"
                                     }
                                 }
@@ -1285,6 +1570,63 @@ default:
         }
         .padding(.horizontal, 22)
         .padding(.bottom, 16)
+    }
+
+    private func applyOAuthSeedIfNeeded() {
+        guard let seed = oauthSeed else { return }
+        if !seed.email.isEmpty { optionalEmail = seed.email.lowercased() }
+        if fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !seed.fullName.isEmpty {
+            fullName = String(seed.fullName.prefix(50))
+        }
+        if handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let source = !seed.handle.isEmpty ? seed.handle : (!seed.fullName.isEmpty ? seed.fullName : (seed.email.components(separatedBy: "@").first ?? "kruz_user"))
+            let clean = source.lowercased().map { ($0.isLetter || $0.isNumber) ? String($0) : "_" }.joined()
+            let collapsed = clean.replacingOccurrences(of: "__", with: "_").trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+            handle = String(collapsed.prefix(14))
+        }
+    }
+
+    private func startOAuth(provider: String, target: String) {
+        let clean = provider.lowercased()
+        let showMessage: (String) -> Void = { msg in
+            if target == "welcome" { welcomeNotice = msg }
+            else { authError = msg }
+        }
+        if clean == "apple" && !KruzBackendClient.appleOAuthEnabled {
+            showMessage("Sign in with Apple is coming soon.")
+            return
+        }
+        guard !oauthBusy else { return }
+        oauthBusy = true
+        Task {
+            let enabled = await KruzBackendClient.shared.isOAuthProviderEnabled(clean)
+            await MainActor.run {
+                oauthBusy = false
+                if !enabled {
+                    showMessage(
+                        clean == "apple"
+                            ? "Sign in with Apple is coming soon."
+                            : "Google sign-in is being enabled right now. Please try again shortly or continue with your email and phone."
+                    )
+                    return
+                }
+                guard let url = KruzBackendClient.shared.oauthURL(provider: clean) else {
+                    showMessage("Could not start sign-in. Please try again.")
+                    return
+                }
+                #if canImport(AuthenticationServices) && canImport(UIKit)
+                authCoordinator.start(url: url, callbackScheme: "kruz") { callbackURL in
+                    if let cb = callbackURL {
+                        onOAuthCallbackURL?(cb)
+                    } else {
+                        openURL(url)
+                    }
+                }
+                #else
+                openURL(url)
+                #endif
+            }
+        }
     }
 
     private func scheduleHandleCheck(_ raw: String) {

@@ -41,7 +41,7 @@ export function friendlyError(
     return 'Incorrect email or password.';
   }
   if (lower.includes('email not confirmed')) {
-    return 'Please confirm your email address before signing in.';
+    return 'Unable to sign in right now. Please try again or reset your password.';
   }
   if (
     lower.includes('user already registered') ||

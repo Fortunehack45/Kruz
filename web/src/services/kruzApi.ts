@@ -1,4 +1,5 @@
-import { supabase, uploadKruzMedia } from './supabase';
+import { KRUZ_SUPABASE_PUBLISHABLE_KEY, KRUZ_SUPABASE_URL, supabase, uploadKruzMedia } from './supabase';
+import { friendlyError } from '../utils/friendlyError';
 import { validateKruzHandle } from '../utils/handleValidation';
 import { normalizeLinkPreview, type LinkPreviewData } from '../utils/linkPreview';
 import {
@@ -4157,4 +4158,124 @@ export async function setCommunityFlairSettings(
   });
   if (error) return { ok: false, error: error.message };
   return { ok: true };
+}
+
+export const KRUZ_APPLE_OAUTH_ENABLED = false;
+
+export interface OAuthOnboardingState {
+  ok: boolean;
+  onboarding_completed: boolean;
+  provider: string;
+  providers: string[];
+  is_oauth: boolean;
+  email: string;
+  display_name: string;
+  avatar_url: string;
+  handle: string;
+  campus: string;
+  home_hub: string;
+  has_phone: boolean;
+}
+
+export async function isOAuthProviderEnabledWeb(provider: 'google' | 'apple'): Promise<boolean> {
+  if (provider === 'apple' && !KRUZ_APPLE_OAUTH_ENABLED) return false;
+  try {
+    const res = await fetch(`${KRUZ_SUPABASE_URL}/auth/v1/settings`, {
+      headers: { apikey: KRUZ_SUPABASE_PUBLISHABLE_KEY },
+    });
+    if (!res.ok) return false;
+    const json = await res.json().catch(() => ({}));
+    return Boolean(json?.external?.[provider] === true);
+  } catch {
+    return false;
+  }
+}
+
+export async function startOAuthSignInWeb(
+  provider: 'google' | 'apple',
+): Promise<{ ok: boolean; error?: string }> {
+  if (provider === 'apple' && !KRUZ_APPLE_OAUTH_ENABLED) {
+    return { ok: false, error: 'Sign in with Apple is coming soon.' };
+  }
+  const enabled = await isOAuthProviderEnabledWeb(provider);
+  if (!enabled) {
+    return {
+      ok: false,
+      error:
+        provider === 'apple'
+          ? 'Sign in with Apple is coming soon.'
+          : 'Google sign-in is being enabled right now. Please try again shortly or continue with your email and phone.',
+    };
+  }
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider,
+    options: {
+      redirectTo: window.location.origin,
+      queryParams: provider === 'google' ? { prompt: 'select_account' } : undefined,
+    },
+  });
+  if (error) {
+    return { ok: false, error: friendlyError(error, 'Could not start sign-in. Please try again.') };
+  }
+  return { ok: true };
+}
+
+export async function fetchMyOnboardingStateWeb(): Promise<OAuthOnboardingState | null> {
+  const { data, error } = await supabase.rpc('get_my_onboarding_state');
+  if (error || !data || typeof data !== 'object') return null;
+  const d = data as Record<string, any>;
+  if (d.ok === false) return null;
+  return {
+    ok: true,
+    onboarding_completed: Boolean(d.onboarding_completed),
+    provider: String(d.provider || 'email').toLowerCase(),
+    providers: Array.isArray(d.providers) ? d.providers.map((x: unknown) => String(x).toLowerCase()) : [],
+    is_oauth: Boolean(d.is_oauth),
+    email: String(d.email || ''),
+    display_name: String(d.display_name || ''),
+    avatar_url: String(d.avatar_url || ''),
+    handle: String(d.handle || ''),
+    campus: String(d.campus || 'ALL'),
+    home_hub: String(d.home_hub || 'Lagos'),
+    has_phone: Boolean(d.has_phone),
+  };
+}
+
+export async function completeOAuthOnboardingWeb(payload: {
+  displayName: string;
+  handle: string;
+  phoneE164: string;
+  countryCode: string;
+  dobIso: string;
+  gender: string;
+  campus: string;
+  homeHub: string;
+  interests: string[];
+  avatarUrl?: string | null;
+  clearAvatar?: boolean;
+}): Promise<{ ok: boolean; field?: string; reason?: string; error?: string; profile?: Record<string, any> }> {
+  const { data, error } = await supabase.rpc('complete_oauth_onboarding', {
+    p_display_name: payload.displayName,
+    p_handle: payload.handle,
+    p_phone_e164: payload.phoneE164,
+    p_country_code: payload.countryCode || 'NG',
+    p_dob: payload.dobIso,
+    p_gender: payload.gender,
+    p_campus: payload.campus || 'ALL',
+    p_home_hub: payload.homeHub || payload.campus || 'Lagos',
+    p_interests: payload.interests,
+    p_avatar_url: payload.avatarUrl ?? null,
+    p_clear_avatar: Boolean(payload.clearAvatar),
+  });
+  if (error) return { ok: false, error: friendlyError(error, 'Could not finish account setup.') };
+  const d = (data && typeof data === 'object' ? data : {}) as Record<string, any>;
+  if (d.ok === false) {
+    return {
+      ok: false,
+      field: d.field ? String(d.field) : undefined,
+      reason: d.reason ? String(d.reason) : undefined,
+      error: String(d.error || 'Could not finish account setup.'),
+    };
+  }
+  return { ok: true, profile: d.profile as Record<string, any> | undefined };
 }

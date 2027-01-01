@@ -512,7 +512,7 @@ export async function fetchGroupForOg(codeOrId) {
 
 const ALLOWED_GENDERS = new Set(['female', 'male', 'non_binary', 'prefer_not_to_say']);
 
-export async function upsertProfile({ id, handle, displayName, campus, homeHub, bio, dob, gender, interests, avatarUrl, userBearerToken }) {
+export async function upsertProfile({ id, handle, displayName, campus, homeHub, bio, dob, gender, interests, avatarUrl, onboardingCompleted, userBearerToken }) {
   if (!isSupabaseConfigured()) {
     return { ok: false, configured: false, error: 'Supabase not configured on server' };
   }
@@ -539,6 +539,7 @@ export async function upsertProfile({ id, handle, displayName, campus, homeHub, 
   }
   if (Array.isArray(interests)) payload.interests = interests.slice(0, 20).map((s) => String(s));
   if (typeof avatarUrl === 'string' && /^https?:\/\//i.test(avatarUrl)) payload.avatar_url = avatarUrl;
+  if (onboardingCompleted === true) payload.onboarding_completed = true;
 
   const res = await fetch(`${getSupabaseUrl()}/rest/v1/profiles`, {
     method: 'POST',

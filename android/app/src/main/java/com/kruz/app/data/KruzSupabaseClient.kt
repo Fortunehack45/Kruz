@@ -316,21 +316,27 @@ object KruzSupabaseClient {
     ): Result<JSONObject> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val body = JSONObject().put("email", email.trim()).put("password", password)
+                val body = JSONObject().put("email", email.trim().lowercase()).put("password", password)
                 if (metadata != null && metadata.length() > 0) {
                     body.put("data", metadata)
                 }
                 val redirect = URLEncoder.encode("https://app.kruzsocial.xyz", "UTF-8")
+                val fbBody = JSONObject()
+                    .put("email", email.trim().lowercase())
+                    .put("password", password)
+                    .put("redirectTo", "https://app.kruzsocial.xyz")
+                if (metadata != null && metadata.length() > 0) fbBody.put("data", metadata)
                 val res = try {
-                    request("POST", "$SUPABASE_URL/auth/v1/signup?redirect_to=$redirect", body.toString(), null)
+                    // Prefer backend signup (auto-confirms email and returns live session immediately)
+                    val srv = requestRailwayRaw("POST", "/v1/auth/signup", fbBody.toString(), null)
+                    if (srv.first in 200..299 || srv.first in 400..499) {
+                        srv
+                    } else {
+                        request("POST", "$SUPABASE_URL/auth/v1/signup?redirect_to=$redirect", body.toString(), null)
+                    }
                 } catch (netErr: Exception) {
                     if (isNetworkError(netErr)) {
-                        val fbBody = JSONObject()
-                            .put("email", email.trim())
-                            .put("password", password)
-                            .put("redirectTo", "https://app.kruzsocial.xyz")
-                        if (metadata != null && metadata.length() > 0) fbBody.put("data", metadata)
-                        requestRailwayRaw("POST", "/v1/auth/signup", fbBody.toString(), null)
+                        request("POST", "$SUPABASE_URL/auth/v1/signup?redirect_to=$redirect", body.toString(), null)
                     } else {
                         throw netErr
                     }
@@ -344,16 +350,36 @@ object KruzSupabaseClient {
             }.recoverCatching { throw IllegalStateException(toFriendlyErrorMessage(it, "Could not create account. Check your connection.")) }
         }
 
-    suspend fun isGoogleOAuthEnabled(): Boolean = withContext(Dispatchers.IO) {
+    const val APPLE_OAUTH_ENABLED: Boolean = false
+
+    data class OAuthOnboardingState(
+        val onboardingCompleted: Boolean,
+        val provider: String,
+        val isOAuth: Boolean,
+        val email: String,
+        val displayName: String,
+        val avatarUrl: String?,
+        val handle: String,
+        val campus: String,
+        val homeHub: String,
+        val hasPhone: Boolean,
+    )
+
+    suspend fun isOAuthProviderEnabled(provider: String): Boolean = withContext(Dispatchers.IO) {
+        val clean = provider.trim().lowercase()
+        if (clean == "apple" && !APPLE_OAUTH_ENABLED) return@withContext false
         runCatching {
             val res = request("GET", "$SUPABASE_URL/auth/v1/settings", null, null)
             if (res.first !in 200..299) return@runCatching false
             val external = JSONObject(res.second).optJSONObject("external")
-            external?.optBoolean("google", false) == true
+            external?.optBoolean(clean, false) == true
         }.getOrDefault(false)
     }
 
-    fun startGoogleOAuthUrl(context: Context): String {
+    suspend fun isGoogleOAuthEnabled(): Boolean = isOAuthProviderEnabled("google")
+
+    fun startOAuthUrl(context: Context, provider: String = "google"): String {
+        val clean = provider.trim().lowercase()
         val randomBytes = ByteArray(48)
         java.security.SecureRandom().nextBytes(randomBytes)
         val verifier = android.util.Base64.encodeToString(
@@ -370,7 +396,71 @@ object KruzSupabaseClient {
             android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP,
         )
         val redirect = URLEncoder.encode("kruz://auth/callback", "UTF-8")
-        return "$SUPABASE_URL/auth/v1/authorize?provider=google&redirect_to=$redirect&code_challenge=$challenge&code_challenge_method=S256"
+        val promptParam = if (clean == "google") "&prompt=select_account" else ""
+        return "$SUPABASE_URL/auth/v1/authorize?provider=${URLEncoder.encode(clean, "UTF-8")}&redirect_to=$redirect&code_challenge=$challenge&code_challenge_method=S256$promptParam"
+    }
+
+    fun startGoogleOAuthUrl(context: Context): String = startOAuthUrl(context, "google")
+
+    suspend fun fetchMyOnboardingState(): Result<OAuthOnboardingState> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = accessToken ?: throw IllegalStateException("Please sign in first.")
+            val res = request("POST", "$SUPABASE_URL/rest/v1/rpc/get_my_onboarding_state", "{}", token)
+            if (res.first !in 200..299) {
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not load account setup status."))
+            }
+            val json = JSONObject(res.second)
+            if (!json.optBoolean("ok", false)) {
+                throw IllegalStateException(json.optString("error").ifBlank { "Could not load account setup status." })
+            }
+            OAuthOnboardingState(
+                onboardingCompleted = json.optBoolean("onboarding_completed", true),
+                provider = json.optString("provider", "email").lowercase(),
+                isOAuth = json.optBoolean("is_oauth", false),
+                email = json.optString("email", ""),
+                displayName = json.optString("display_name", ""),
+                avatarUrl = optClean(json, "avatar_url"),
+                handle = json.optString("handle", ""),
+                campus = json.optString("campus", "ALL"),
+                homeHub = json.optString("home_hub", "Lagos"),
+                hasPhone = json.optBoolean("has_phone", false),
+            )
+        }
+    }
+
+    suspend fun completeOAuthOnboarding(
+        displayName: String,
+        handle: String,
+        phoneE164: String,
+        countryCode: String = "NG",
+        dobIso: String,
+        gender: String,
+        campus: String,
+        homeHub: String,
+        interests: List<String>,
+        avatarUrl: String? = null,
+        clearAvatar: Boolean = false,
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = accessToken ?: throw IllegalStateException("Please sign in first.")
+            val body = JSONObject()
+                .put("p_display_name", displayName.trim().take(50))
+                .put("p_handle", handle.trim().lowercase())
+                .put("p_phone_e164", phoneE164)
+                .put("p_country_code", countryCode.ifBlank { "NG" })
+                .put("p_dob", dobIso)
+                .put("p_gender", gender.lowercase())
+                .put("p_campus", campus.ifBlank { "ALL" })
+                .put("p_home_hub", homeHub.ifBlank { campus.ifBlank { "Lagos" } })
+                .put("p_interests", JSONArray(interests))
+                .put("p_avatar_url", avatarUrl?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+                .put("p_clear_avatar", clearAvatar)
+            val res = request("POST", "$SUPABASE_URL/rest/v1/rpc/complete_oauth_onboarding", body.toString(), token)
+            if (res.first !in 200..299) {
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not finish account setup."))
+            }
+            JSONObject(res.second)
+        }
     }
 
     suspend fun exchangeOAuthCode(context: Context, code: String): Result<JSONObject> =
@@ -809,6 +899,7 @@ object KruzSupabaseClient {
         dobIso: String? = null,
         gender: String? = null,
         avatarUrl: String? = null,
+        onboardingCompleted: Boolean = false,
     ): Boolean = withContext(Dispatchers.IO) {
         val uid = currentUserId ?: return@withContext false
         runCatching {
@@ -828,6 +919,7 @@ object KruzSupabaseClient {
             if (!dobIso.isNullOrBlank()) payload.put("dob", dobIso)
             if (!gender.isNullOrBlank()) payload.put("gender", gender.lowercase())
             if (!avatarUrl.isNullOrBlank()) payload.put("avatar_url", avatarUrl)
+            if (onboardingCompleted) payload.put("onboarding_completed", true)
 
             val headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
             val res = request("POST", "$SUPABASE_URL/rest/v1/profiles", payload.toString(), accessToken, headers)

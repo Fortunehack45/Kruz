@@ -1134,6 +1134,7 @@ fun KruzAppRoot(
             },
         )
     }
+    var oauthOnboardingSeed by remember { mutableStateOf<OAuthOnboardingSeed?>(null) }
     var showSplashOverlay by remember { mutableStateOf(false) }
     var showColdLaunchSplash by remember { mutableStateOf(!isRobolectric && previewData == null && initialPreviewRoute == null) }
     var showCreateSpace by remember { mutableStateOf(false) }
@@ -1445,6 +1446,18 @@ fun KruzAppRoot(
                 return@LaunchedEffect
             }
             KruzSupabaseClient.registerLoginSession(ctx, isNewLogin = false)
+            KruzSupabaseClient.fetchMyOnboardingState().onSuccess { st ->
+                if (!st.onboardingCompleted) {
+                    oauthOnboardingSeed = OAuthOnboardingSeed(
+                        provider = st.provider.ifBlank { "google" },
+                        email = st.email,
+                        fullName = st.displayName,
+                        avatarUrl = st.avatarUrl,
+                        handle = st.handle,
+                    )
+                    authStage = "signup_1"
+                }
+            }
         }
         if (!isRobolectric && authStage == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val enabled = checkOsNotifEnabled(ctx)
@@ -1905,10 +1918,24 @@ fun KruzAppRoot(
                 else -> false
             }
             if (ok) {
-                resetAccountState()
-                accountSwitchNonce += 1
-                authStage = null
-                toastMsg = "Signed in with Google"
+                val st = KruzSupabaseClient.fetchMyOnboardingState().getOrNull()
+                if (st != null && !st.onboardingCompleted) {
+                    oauthOnboardingSeed = OAuthOnboardingSeed(
+                        provider = st.provider.ifBlank { "google" },
+                        email = st.email,
+                        fullName = st.displayName,
+                        avatarUrl = st.avatarUrl,
+                        handle = st.handle,
+                    )
+                    authStage = "signup_1"
+                    toastMsg = "Signed in with Google. Finish setting up your account."
+                } else {
+                    oauthOnboardingSeed = null
+                    resetAccountState()
+                    accountSwitchNonce += 1
+                    authStage = null
+                    toastMsg = "Signed in with Google"
+                }
             } else {
                 toastMsg = "Could not complete Google sign-in"
             }
@@ -4371,8 +4398,15 @@ fun KruzAppRoot(
                 OnboardingAuthScreen(
                     initialStage = curAuthStage,
                     initialCampus = campus,
-                    onCancelToApp = if (KruzSupabaseClient.isSignedIn) ({ authStage = null }) else null,
+                    oauthSeed = oauthOnboardingSeed,
+                    onCancelOAuth = {
+                        KruzSupabaseClient.signOut(ctx)
+                        oauthOnboardingSeed = null
+                        authStage = "welcome"
+                    },
+                    onCancelToApp = if (KruzSupabaseClient.isSignedIn && oauthOnboardingSeed == null) ({ authStage = null }) else null,
                     onComplete = { name, chosenHandle, chosenCampus, chosenAvatar, chosenUri, chosenAvatarUrl, isNew ->
+                        oauthOnboardingSeed = null
                         resetAccountState()
                         userName = name.take(50)
                         if (chosenHandle.isNotBlank()) {

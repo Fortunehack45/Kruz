@@ -38,7 +38,7 @@ public enum KruzErrorFormatter {
             return "Incorrect email or password."
         }
         if lower.contains("email not confirmed") {
-            return "Please confirm your email address before signing in."
+            return "Unable to sign in right now. Please try again or reset your password."
         }
         if lower.contains("user already registered") ||
             lower.contains("email already") ||

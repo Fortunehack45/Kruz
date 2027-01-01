@@ -9,7 +9,7 @@
         android:shortcutDisabledMessage="@string/shortcut_disabled_msg">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.kruz.app"
+            android:targetPackage="xyz.kruzsocial.app"
             android:targetClass="com.kruz.app.MainActivity"
             android:data="kruz://shortcut/search" />
     </shortcut>
@@ -23,7 +23,7 @@
         android:shortcutDisabledMessage="@string/shortcut_disabled_msg">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.kruz.app"
+            android:targetPackage="xyz.kruzsocial.app"
             android:targetClass="com.kruz.app.MainActivity"
             android:data="kruz://shortcut/post" />
     </shortcut>

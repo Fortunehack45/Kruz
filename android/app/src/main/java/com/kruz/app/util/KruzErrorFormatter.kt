@@ -35,7 +35,7 @@ object KruzErrorFormatter {
                 "Incorrect email or password."
 
             lower.contains("email not confirmed") ->
-                "Please confirm your email address before signing in."
+                "Unable to sign in right now. Please try again or reset your password."
 
             lower.contains("user already registered") ||
                 lower.contains("email already") ||
