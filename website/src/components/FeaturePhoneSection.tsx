@@ -27,10 +27,14 @@ export function FeaturePhoneSection({ onOpenDownload }: FeaturePhoneSectionProps
           }`}
         >
           <h2 className="font-yubo-display text-[#FF5A36] text-[56px] sm:text-[74px] lg:text-[86px] leading-[0.88] tracking-[-0.03em]">
-            <span className="block">Post.</span>
-            <span className="block">Space.</span>
-            <span className="block">Earn.</span>
+            <span className="block">Campus.</span>
+            <span className="block">Spark.</span>
+            <span className="block">Play.</span>
           </h2>
+          <p className="mt-6 text-white/75 text-[16px] sm:text-[18px] font-medium leading-[1.42] max-w-[440px]">
+            From 2 AM audio Spaces and Mask Mode gist to Secret Crush matches,
+            AR camera lenses, and real-time Chess inside group chats.
+          </p>
 
           <div className="mt-9 sm:mt-11 flex flex-wrap items-center gap-4">
             <button

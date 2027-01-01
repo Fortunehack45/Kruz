@@ -1514,7 +1514,8 @@ public enum KruzSupabaseDataService {
             storyReply: storyReply,
             edited: optStr(m, "edited_at") != nil,
             unsent: optStr(m, "unsent_at") != nil,
-            status: optStr(m, "status") ?? "seen"
+            status: optStr(m, "status") ?? "seen",
+            createdAtIso: optStr(m, "created_at") ?? ""
         )
     }
 

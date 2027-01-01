@@ -37,9 +37,9 @@ export function DarkStorySection({ onOpenDownload }: DarkStorySectionProps) {
             style={{ transitionDelay: '100ms' }}
           >
             <p className="text-[#0C0C0E] text-[17px] sm:text-[19px] font-medium leading-[1.42] max-w-[460px]">
-              No lag, no bloat, and no waiting around. Share posts, watch Reels,
-              join live audio rooms, and message friends smoothly on any phone,
-              even on tight data or older hardware.
+              Made for campus data plans and everyday phones. Post fast, snap
+              filtered Stories straight from the camera, hop into live Spaces,
+              and challenge your roommates to Chess, Connect 4, or Checkers — zero lag.
             </p>
 
             <button
@@ -53,7 +53,7 @@ export function DarkStorySection({ onOpenDownload }: DarkStorySectionProps) {
         </div>
       </section>
 
-      {/* Band 4: True Native Black SQUADS. SPACES. MARKET. Split */}
+      {/* Band 4: True Native Black SQUADS. SPACES. SPARK. Split */}
       <section
         id="community"
         ref={communityReveal.ref}
@@ -75,7 +75,7 @@ export function DarkStorySection({ onOpenDownload }: DarkStorySectionProps) {
             </div>
           </div>
 
-          {/* Right: SQUADS. SPACES. MARKET. */}
+          {/* Right: SQUADS. SPACES. SPARK. */}
           <div
             className={`lg:col-span-6 flex flex-col items-start yubo-reveal ${
               communityReveal.isVisible ? 'is-visible' : ''
@@ -85,13 +85,13 @@ export function DarkStorySection({ onOpenDownload }: DarkStorySectionProps) {
             <h3 className="font-yubo-display text-[#FF5A36] text-[44px] sm:text-[58px] lg:text-[66px] leading-[0.9] tracking-[-0.025em]">
               <span className="block">Squads.</span>
               <span className="block">Spaces.</span>
-              <span className="block">Market.</span>
+              <span className="block">Spark.</span>
             </h3>
 
             <p className="mt-6 sm:mt-7 text-white/90 text-[16px] sm:text-[18px] font-normal leading-[1.48] max-w-[460px]">
-              Join campus communities, post anonymously with Mask Mode when you want
-              privacy, host live audio rooms, and back your favorite creators
-              directly from your wallet.
+              Keep up with your school in campus Squads, vent safely with Mask Mode,
+              show up live on your profile during Spaces, shoot low-key Secret Crushes
+              on Campus Spark (18+), and support student creators directly via Post Market.
             </p>
 
             <button

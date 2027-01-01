@@ -12,6 +12,7 @@ import {
 import type { CommunityItem, PostMediaItem, SquadComment, SquadPost } from '../types';
 import { recordPostAnalyticsEvent } from '../services/kruzApi';
 import { fmtCompactCount } from '../utils/formatCount';
+import { isWithinEditWindow } from '../utils/editWindow';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, KzCoinMark, VerifiedSeal, ViewsGlyph, VoteDownGlyph, VoteUpGlyph } from './Icons';
 import { KruzMoreMenu, type KruzMenuAction } from './KruzMoreMenu';
@@ -118,7 +119,7 @@ export const SquadPostCard = memo(function SquadPostCard({
             },
           ]
         : []),
-      ...(isOwn && onEditPost
+      ...(isOwn && onEditPost && isWithinEditWindow(post.createdAt)
         ? [
             {
               label: 'Edit post',

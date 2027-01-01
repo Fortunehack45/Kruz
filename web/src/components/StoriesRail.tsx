@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowsClockwise,
+  BookmarkSimple,
   Camera,
   Check,
   Export,
@@ -10,9 +11,17 @@ import {
   MusicNotes,
   PaperPlaneRight,
   Plus,
+  Sparkle,
+  Sticker,
   Users,
   X,
 } from '@phosphor-icons/react';
+import { KruzCameraModal } from './KruzCameraModal';
+import {
+  createOrAddStoryHighlight,
+  fetchStoryStickerSummary,
+  submitStoryStickerResponse,
+} from '../services/kruzApi';
 
 const MAX_STORY_VIDEO_SECONDS = 120;
 const MAX_STORY_VIDEO_BYTES = 100 * 1024 * 1024;
@@ -290,11 +299,17 @@ export function StoryViewerModal({
   const [showPostPrompt, setShowPostPrompt] = useState(false);
   const [liveViewers, setLiveViewers] = useState<StoryViewerRow[]>([]);
   const [viewersLoading, setViewersLoading] = useState(false);
+  const [stickerTotals, setStickerTotals] = useState<Record<string, Record<string, any>>>({});
+  const [stickerDrafts, setStickerDrafts] = useState<Record<string, string>>({});
+  const [sliderDrafts, setSliderDrafts] = useState<Record<string, number>>({});
+  const [answeredStickers, setAnsweredStickers] = useState<Record<string, any>>({});
+  const [savingHighlight, setSavingHighlight] = useState(false);
   const viewerVideoRef = useRef<HTMLVideoElement | null>(null);
   const videoAdvancedRef = useRef(false);
 
   const activeGroup = groups[groupIdx];
   const slide = activeGroup?.slides[Math.min(slideIdx, Math.max(0, (activeGroup?.slides.length || 1) - 1))];
+  const isUuidSlide = Boolean(slide?.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slide.id));
   const isVideoSlide = !!(
     slide &&
     slide.mediaUrl &&
@@ -310,6 +325,13 @@ export function StoryViewerModal({
     setLiveViewers(slide?.viewerItems || []);
     setShowPostPrompt(false);
     setProgress(0);
+    if (isUuidSlide && slide?.stickers?.length) {
+      slide.stickers.forEach((st) => {
+        void fetchStoryStickerSummary(slide.id, st.id).then((sum) => {
+          if (sum) setStickerTotals((prev) => ({ ...prev, [`${slide.id}:${st.id}`]: sum }));
+        });
+      });
+    }
   }, [groupIdx, slideIdx]);
 
   useEffect(() => {
@@ -606,7 +628,116 @@ export function StoryViewerModal({
       <div
         style={{ position: 'relative', zIndex: 6, marginTop: 'auto', padding: '0 14px calc(14px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', gap: 10, opacity: paused ? 0 : 1 }}
         onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
       >
+        {Array.isArray(slide.stickers) && slide.stickers.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
+            {slide.stickers.map((st) => {
+              const skey = `${slide.id}:${st.id}`;
+              const sum = stickerTotals[skey] || {};
+              const myAns = answeredStickers[skey];
+              const totalVotes = Number(sum.total || 0);
+              const counts = (sum.counts || {}) as Record<string, number>;
+              if (st.type === 'poll' && Array.isArray(st.options) && st.options.length >= 2) {
+                return (
+                  <div key={st.id} style={{ width: '100%', maxWidth: 320, borderRadius: 16, background: 'rgba(18,20,26,0.9)', border: '1px solid rgba(255,255,255,0.16)', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8, backdropFilter: 'blur(12px)' }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 800, color: '#fff', textAlign: 'center' }}>{st.prompt}</div>
+                    {st.options.slice(0, 4).map((opt, oi) => {
+                      const optKey = String(oi);
+                      const count = Number(counts[optKey] || 0) + (myAns === optKey ? 1 : 0);
+                      const denom = totalVotes + (myAns !== undefined ? 1 : 0);
+                      const pct = denom > 0 ? Math.round((count / denom) * 100) : 0;
+                      const picked = myAns === optKey;
+                      return (
+                        <button
+                          key={optKey}
+                          type="button"
+                          onClick={() => {
+                            setAnsweredStickers((prev) => ({ ...prev, [skey]: optKey }));
+                            if (isUuidSlide) {
+                              void submitStoryStickerResponse(slide.id, st.id, { choice: optKey, label: opt }).then(() => {
+                                void fetchStoryStickerSummary(slide.id, st.id).then((res) => {
+                                  if (res) setStickerTotals((prev) => ({ ...prev, [skey]: res }));
+                                });
+                              });
+                            }
+                          }}
+                          style={{ position: 'relative', overflow: 'hidden', borderRadius: 10, padding: '8px 12px', background: 'rgba(255,255,255,0.1)', border: picked ? '1.5px solid #FF4F04' : '1px solid rgba(255,255,255,0.12)', color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          {myAns !== undefined && (
+                            <span style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${pct}%`, background: picked ? 'rgba(255,79,4,0.45)' : 'rgba(255,255,255,0.16)', pointerEvents: 'none' }} />
+                          )}
+                          <span style={{ position: 'relative', zIndex: 1 }}>{opt}</span>
+                          {myAns !== undefined && <span style={{ position: 'relative', zIndex: 1, fontSize: 11.5 }}>{pct}%</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              }
+              if (st.type === 'slider') {
+                const emoji = st.emoji || '🔥';
+                const val = sliderDrafts[skey] ?? 50;
+                return (
+                  <div key={st.id} style={{ width: '100%', maxWidth: 320, borderRadius: 16, background: 'rgba(18,20,26,0.9)', border: '1px solid rgba(255,255,255,0.16)', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8, backdropFilter: 'blur(12px)' }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 800, color: '#fff', textAlign: 'center' }}>{st.prompt} {emoji}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={val}
+                        onChange={(e) => setSliderDrafts((prev) => ({ ...prev, [skey]: Number(e.target.value) }))}
+                        onMouseUp={() => {
+                          setAnsweredStickers((prev) => ({ ...prev, [skey]: val }));
+                          if (isUuidSlide) void submitStoryStickerResponse(slide.id, st.id, { value: val, emoji });
+                        }}
+                        onTouchEnd={() => {
+                          setAnsweredStickers((prev) => ({ ...prev, [skey]: val }));
+                          if (isUuidSlide) void submitStoryStickerResponse(slide.id, st.id, { value: val, emoji });
+                        }}
+                        style={{ flex: 1, accentColor: '#FF4F04' }}
+                      />
+                      <span style={{ fontSize: 12, fontWeight: 800, color: '#FF4F04', minWidth: 34, textAlign: 'right' }}>{val}%</span>
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <div key={st.id} style={{ width: '100%', maxWidth: 320, borderRadius: 16, background: 'rgba(18,20,26,0.9)', border: '1px solid rgba(255,255,255,0.16)', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8, backdropFilter: 'blur(12px)' }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 800, color: '#fff', textAlign: 'center' }}>{st.prompt}</div>
+                  {myAns ? (
+                    <div style={{ fontSize: 12.5, color: '#FF8A50', fontWeight: 700, textAlign: 'center' }}>Response sent!</div>
+                  ) : (
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        value={stickerDrafts[skey] || ''}
+                        onFocus={() => setReplyFocused(true)}
+                        onBlur={() => setReplyFocused(false)}
+                        onChange={(e) => setStickerDrafts((prev) => ({ ...prev, [skey]: e.target.value }))}
+                        placeholder="Type your answer..."
+                        style={{ flex: 1, height: 36, borderRadius: 999, border: '1px solid rgba(255,255,255,0.16)', background: 'rgba(255,255,255,0.08)', color: '#fff', padding: '0 12px', fontSize: 12.5, outline: 'none' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const txt = (stickerDrafts[skey] || '').trim();
+                          if (!txt) return;
+                          setAnsweredStickers((prev) => ({ ...prev, [skey]: txt }));
+                          if (isUuidSlide) void submitStoryStickerResponse(slide.id, st.id, { text: txt });
+                          onToast('Reply sent');
+                        }}
+                        style={{ height: 36, padding: '0 14px', borderRadius: 999, background: '#FF4F04', color: '#fff', fontSize: 12.5, fontWeight: 800, border: 'none', cursor: 'pointer' }}
+                      >
+                        Send
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
         {replyFocused && !activeGroup.isSelf && (
           <div style={{ display: 'flex', justifyContent: 'space-evenly' }}>
             {['🔥', '😂', '👏', '❤️'].map((emoji) => (
@@ -622,13 +753,38 @@ export function StoryViewerModal({
           </div>
         )}
         {activeGroup.isSelf ? (
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             <button type="button" onClick={() => setShowViewers(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 14px', borderRadius: 99, background: 'var(--sheet-bg, var(--bg-subtle))', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)', fontSize: 13, fontWeight: 700 }}>
               <Users size={15} /> Seen by {Math.max(slide.viewsCount || 0, liveViewers.length, slide.viewers?.length || 0)}
             </button>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" onClick={() => { onDeleteSlide(activeGroup.id, slide.id); onToast('Story slide deleted'); }} style={{ padding: '9px 14px', borderRadius: 99, background: 'var(--sheet-bg, var(--bg-subtle))', border: '1px solid var(--border-hairline)', color: 'var(--crimson, #EF4444)', fontSize: 13, fontWeight: 700 }}>Delete</button>
-              <button type="button" onClick={onOpenComposer} style={{ padding: '9px 14px', borderRadius: 99, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)', fontSize: 13, fontWeight: 700 }}>+ Add</button>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                disabled={savingHighlight}
+                onClick={() => {
+                  setSavingHighlight(true);
+                  void createOrAddStoryHighlight({
+                    title: 'Highlights',
+                    storyId: isUuidSlide ? slide.id : null,
+                    slideType: slide.type,
+                    mediaUrl: slide.mediaUrl ?? null,
+                    caption: slide.caption,
+                    textOverlay: slide.textOverlay ?? null,
+                    bgHexStart: slide.bgStart ?? null,
+                    bgHexEnd: slide.bgEnd ?? null,
+                    stickersJson: slide.stickers ?? [],
+                    filterId: slide.filterId ?? null,
+                  }).then((res) => {
+                    setSavingHighlight(false);
+                    onToast(res?.ok !== false ? 'Saved to Highlights' : 'Could not save highlight');
+                  });
+                }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '9px 12px', borderRadius: 99, background: 'var(--sheet-bg, var(--bg-subtle))', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)', fontSize: 12.5, fontWeight: 700 }}
+              >
+                <BookmarkSimple size={14} weight="fill" color="#FF4F04" /> Highlight
+              </button>
+              <button type="button" onClick={() => { onDeleteSlide(activeGroup.id, slide.id); onToast('Story slide deleted'); }} style={{ padding: '9px 12px', borderRadius: 99, background: 'var(--sheet-bg, var(--bg-subtle))', border: '1px solid var(--border-hairline)', color: 'var(--crimson, #EF4444)', fontSize: 12.5, fontWeight: 700 }}>Delete</button>
+              <button type="button" onClick={onOpenComposer} style={{ padding: '9px 12px', borderRadius: 99, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)', fontSize: 12.5, fontWeight: 700 }}>+ Add</button>
             </div>
           </div>
         ) : (
@@ -793,6 +949,15 @@ export function StoryComposerModal({
     };
   }, [locationQuery, showLocationSheet]);
   const [showMusicSheet, setShowMusicSheet] = useState(false);
+  const [showArLens, setShowArLens] = useState(false);
+  const [filterId, setFilterId] = useState<string>('none');
+  const [stickers, setStickers] = useState<Array<{ id: string; type: 'poll' | 'question' | 'slider'; prompt: string; options?: string[]; emoji?: string }>>([]);
+  const [showStickerSheet, setShowStickerSheet] = useState(false);
+  const [stickerTab, setStickerTab] = useState<'poll' | 'question' | 'slider'>('poll');
+  const [stkPrompt, setStkPrompt] = useState('');
+  const [stkOptA, setStkOptA] = useState('');
+  const [stkOptB, setStkOptB] = useState('');
+  const [stkEmoji, setStkEmoji] = useState('🔥');
   const [closeFriends, setCloseFriends] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const videoPreviewRef = useRef<HTMLVideoElement>(null);
@@ -1113,6 +1278,12 @@ export function StoryComposerModal({
         </div>
         )}
         <div style={{ display: 'flex', gap: 7 }}>
+          <button type="button" onClick={() => setShowArLens(true)} aria-label="AR Lenses" title="AR Lenses & Filters" style={{ width: 36, height: 36, borderRadius: '50%', background: filterId !== 'none' ? '#FF4F04' : 'rgba(0,0,0,0.55)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Sparkle size={16} weight="fill" />
+          </button>
+          <button type="button" onClick={() => setShowStickerSheet(true)} aria-label="Interactive Sticker" title="Poll / Q&A / Slider" style={{ width: 36, height: 36, borderRadius: '50%', background: stickers.length ? '#FF4F04' : 'rgba(0,0,0,0.55)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Sticker size={16} weight="fill" />
+          </button>
           <button type="button" onClick={() => setEditingOverlay((v) => !v)} style={{ width: 36, height: 36, borderRadius: '50%', background: editingOverlay || textOverlay ? '#FF4F04' : 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 13.5, fontWeight: 800 }}>
             Aa
           </button>
@@ -1508,6 +1679,8 @@ export function StoryComposerModal({
                   locationOffsetY: locOffset.y,
                   textOverlay: textOverlay.trim() || undefined,
                   textStyle,
+                  stickers: stickers.length ? stickers : undefined,
+                  filterId: filterId !== 'none' ? filterId : undefined,
                   timeAgo: 'now',
                   viewers: [],
                 },
@@ -1521,6 +1694,18 @@ export function StoryComposerModal({
             );
           })()}
         </div>
+        {stickers.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {stickers.map((st) => (
+              <span key={st.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 999, background: 'rgba(255,79,4,0.2)', border: '1px solid rgba(255,79,4,0.45)', fontSize: 11.5, fontWeight: 700, color: '#fff' }}>
+                {st.type === 'poll' ? 'Poll' : st.type === 'slider' ? st.emoji || '🔥' : 'Q&A'}: {st.prompt}
+                <button type="button" onClick={() => setStickers((prev) => prev.filter((x) => x.id !== st.id))} style={{ color: '#fff', display: 'inline-flex' }} aria-label="Remove sticker">
+                  <X size={11} weight="bold" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {showLocationSheet && (
@@ -1593,6 +1778,81 @@ export function StoryComposerModal({
             ))}
           </div>
         </div>
+      )}
+
+      {showStickerSheet && (
+        <div className="sheet-backdrop" onClick={() => setShowStickerSheet(false)} style={{ zIndex: 99 }}>
+          <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 20px 26px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <strong style={{ fontSize: 17 }}>Interactive sticker</strong>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {(['poll', 'question', 'slider'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setStickerTab(t)}
+                  style={{ flex: 1, height: 34, borderRadius: 999, border: 'none', fontSize: 12.5, fontWeight: 800, background: stickerTab === t ? '#FF4F04' : 'var(--bg-subtle)', color: stickerTab === t ? '#fff' : 'var(--ink-primary)', cursor: 'pointer', textTransform: 'capitalize' }}
+                >
+                  {t === 'question' ? 'Q&A' : t}
+                </button>
+              ))}
+            </div>
+            <input
+              value={stkPrompt}
+              onChange={(e) => setStkPrompt(e.target.value)}
+              maxLength={80}
+              placeholder={stickerTab === 'poll' ? 'Ask a campus poll...' : stickerTab === 'slider' ? 'Rate the vibe...' : 'Ask me anything...'}
+              style={{ height: 42, borderRadius: 12, border: '1px solid var(--border-hairline)', background: 'var(--bg-subtle)', color: 'var(--ink-primary)', padding: '0 12px', fontSize: 13.5, outline: 'none' }}
+            />
+            {stickerTab === 'poll' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <input value={stkOptA} onChange={(e) => setStkOptA(e.target.value)} maxLength={32} placeholder="Option A (e.g. Yes)" style={{ height: 40, borderRadius: 12, border: '1px solid var(--border-hairline)', background: 'var(--bg-subtle)', color: 'var(--ink-primary)', padding: '0 12px', fontSize: 13, outline: 'none' }} />
+                <input value={stkOptB} onChange={(e) => setStkOptB(e.target.value)} maxLength={32} placeholder="Option B (e.g. No)" style={{ height: 40, borderRadius: 12, border: '1px solid var(--border-hairline)', background: 'var(--bg-subtle)', color: 'var(--ink-primary)', padding: '0 12px', fontSize: 13, outline: 'none' }} />
+              </div>
+            )}
+            {stickerTab === 'slider' && (
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+                {['🔥', '❤️', '😂', '🎓'].map((em) => (
+                  <button key={em} type="button" onClick={() => setStkEmoji(em)} style={{ fontSize: 22, padding: '6px 14px', borderRadius: 12, background: stkEmoji === em ? 'rgba(255,79,4,0.2)' : 'var(--bg-subtle)', border: stkEmoji === em ? '1.5px solid #FF4F04' : '1px solid transparent', cursor: 'pointer' }}>
+                    {em}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const prompt = stkPrompt.trim() || (stickerTab === 'poll' ? 'Quick poll' : stickerTab === 'slider' ? 'Vibe check' : 'Ask me anything');
+                const nextSticker =
+                  stickerTab === 'poll'
+                    ? { id: `stk-${Date.now()}`, type: 'poll' as const, prompt, options: [stkOptA.trim() || 'Yes', stkOptB.trim() || 'No'] }
+                    : stickerTab === 'slider'
+                      ? { id: `stk-${Date.now()}`, type: 'slider' as const, prompt, emoji: stkEmoji }
+                      : { id: `stk-${Date.now()}`, type: 'question' as const, prompt };
+                setStickers((prev) => [...prev.filter((x) => x.type !== stickerTab), nextSticker]);
+                setStkPrompt('');
+                setStkOptA('');
+                setStkOptB('');
+                setShowStickerSheet(false);
+              }}
+              style={{ height: 44, borderRadius: 999, background: '#FF4F04', color: '#fff', fontSize: 14, fontWeight: 800, border: 'none', cursor: 'pointer' }}
+            >
+              Add sticker
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showArLens && (
+        <KruzCameraModal
+          onClose={() => setShowArLens(false)}
+          onCapture={({ previewUrl, type, filterId: capturedFilter }) => {
+            setShowArLens(false);
+            setMediaUrl(previewUrl);
+            setMediaIsVideo(type === 'video');
+            setMode(type === 'video' ? 'video' : 'photo');
+            setFilterId(capturedFilter || 'none');
+          }}
+        />
       )}
     </div>
   );

@@ -733,6 +733,80 @@ export async function getAuthUserByIdAdmin(userId) {
   return res.json().catch(() => null);
 }
 
+export async function findProfileEmailByIdentifierAdmin(identifier) {
+  const clean = String(identifier || '').trim();
+  if (!clean) return { email: null, handle: '' };
+  if (clean.includes('@') && !clean.startsWith('@')) {
+    return { email: clean.toLowerCase(), handle: '' };
+  }
+  if (!hasServiceRoleKey()) return { email: null, handle: '' };
+  const handle = clean.replace(/^@+/, '').toLowerCase();
+  if (!handle) return { email: null, handle: '' };
+  const res = await fetch(
+    `${getSupabaseUrl()}/rest/v1/profiles?select=id,handle&handle=eq.${encodeURIComponent(handle)}&limit=1`,
+    { headers: serviceHeaders(), signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) },
+  );
+  if (!res.ok) return { email: null, handle };
+  const rows = await res.json().catch(() => []);
+  const row = Array.isArray(rows) ? rows[0] : null;
+  if (!row?.id) return { email: null, handle };
+  const authUser = await getAuthUserByIdAdmin(row.id);
+  const email = authUser?.email ? String(authUser.email).trim().toLowerCase() : null;
+  // Never try to send recovery emails to synthetic phone-only placeholder emails
+  if (!email || email.endsWith('@phone.kruz.local') || email.endsWith('@kruz.invalid')) {
+    return { email: null, handle: String(row.handle || handle) };
+  }
+  return { email, handle: String(row.handle || handle) };
+}
+
+export async function generateRecoveryLinkAdmin(email, redirectTo = 'https://app.kruzsocial.xyz?reset_password=1') {
+  if (!hasServiceRoleKey()) {
+    return { ok: false, status: 503, error: 'Service key unavailable.' };
+  }
+  const res = await fetch(`${getSupabaseUrl()}/auth/v1/admin/generate_link`, {
+    method: 'POST',
+    headers: serviceHeaders(),
+    body: JSON.stringify({
+      type: 'recovery',
+      email: String(email || '').trim().toLowerCase(),
+      options: { redirect_to: redirectTo },
+    }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      error: data.msg || data.error_description || data.message || data.error || 'Could not generate reset link.',
+    };
+  }
+  const actionLink = data.action_link || data.properties?.action_link || null;
+  return { ok: Boolean(actionLink), status: 200, actionLink, data };
+}
+
+export async function triggerSupabaseRecover(email, redirectTo = 'https://app.kruzsocial.xyz?reset_password=1') {
+  const encodedRedirect = encodeURIComponent(redirectTo);
+  const res = await fetch(`${getSupabaseUrl()}/auth/v1/recover?redirect_to=${encodedRedirect}`, {
+    method: 'POST',
+    headers: {
+      apikey: getSupabaseAnonKey(),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ email: String(email || '').trim().toLowerCase() }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      error: data.msg || data.error_description || data.message || data.error || 'Could not send reset email.',
+    };
+  }
+  return { ok: true, status: 200 };
+}
+
 export async function uploadStorageObjectAdmin({ bucket = 'kruz-media', objectPath, buffer, contentType = 'image/jpeg' }) {
   if (!hasServiceRoleKey()) {
     return { ok: false, status: 503, error: 'Storage uploads require SUPABASE_SERVICE_ROLE_KEY on server.' };

@@ -19,6 +19,7 @@ import {
 } from '@phosphor-icons/react';
 import type { AvatarShape, VibePeer } from '../types';
 import { Avatar } from './Avatar';
+import { CampusSparkPanel } from './CampusSparkPanel';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { KruzRtcSession, type KruzRtcState } from '../services/kruzRtcEngine';
 import { mapVibePeerPayload, parseJoinVibeQueueResult, type ParsedVibeJoinResult } from '../services/kruzApi';
@@ -58,6 +59,7 @@ interface VibeMatchViewProps {
   currentUserAffiliatedOrgAvatarUrl?: string;
   onAddFriend: (peer: VibePeer) => void;
   onToast: (msg: string) => void;
+  onOpenChat?: (conversationId: string) => void;
 }
 
 function resolveBadgeVariant(isGov?: boolean, isOrg?: boolean, shape?: AvatarShape): 'gov' | 'org' | 'premium' {
@@ -69,7 +71,7 @@ function resolveBadgeVariant(isGov?: boolean, isOrg?: boolean, shape?: AvatarSha
 /**
  * VibeMatch with TikTok LIVE style two-sides split stage (mobile & desktop),
  * real Supabase queue/session pairing, WebRTC audio/video, verified & affiliate
- * badges on both sides, and docked desktop match chat rail.
+ * badges on both sides, docked desktop match chat rail, and low-key opt-in Campus Spark tab.
  */
 export function VibeMatchView({
   campus,
@@ -85,7 +87,9 @@ export function VibeMatchView({
   currentUserAffiliatedOrgAvatarUrl,
   onAddFriend,
   onToast,
+  onOpenChat,
 }: VibeMatchViewProps) {
+  const [matchMode, setMatchMode] = useState<'vibe' | 'spark'>('vibe');
   const [phase, setPhase] = useState<'lobby' | 'matching' | 'connected'>('lobby');
   const [voiceOnly, setVoiceOnly] = useState(false);
   const [privacyVeil, setPrivacyVeil] = useState(false);
@@ -502,7 +506,61 @@ export function VibeMatchView({
 
   if (phase === 'lobby') {
     return (
-      <div className="vibe-desktop-stage" style={{ position: 'relative', flex: 1, height: '100%', background: '#0B0C0F', color: '#F7F8FA', overflow: 'hidden' }}>
+      <div className="vibe-desktop-stage" style={{ position: 'relative', flex: 1, height: '100%', background: '#0B0C0F', color: '#F7F8FA', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        <div
+          style={{
+            position: 'absolute',
+            top: 'calc(12px + var(--safe-top))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 20,
+            display: 'inline-flex',
+            background: 'rgba(18,20,26,0.78)',
+            backdropFilter: 'blur(12px)',
+            border: '1px solid rgba(255,255,255,0.12)',
+            borderRadius: 999,
+            padding: 3,
+            gap: 2,
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setMatchMode('vibe')}
+            style={{
+              height: 30,
+              padding: '0 14px',
+              borderRadius: 999,
+              fontSize: 12.5,
+              fontWeight: 800,
+              background: matchMode === 'vibe' ? '#FF4F04' : 'transparent',
+              color: '#FFFFFF',
+              border: 'none',
+              cursor: 'pointer',
+            }}
+          >
+            Live Vibe
+          </button>
+          <button
+            type="button"
+            onClick={() => setMatchMode('spark')}
+            style={{
+              height: 30,
+              padding: '0 14px',
+              borderRadius: 999,
+              fontSize: 12.5,
+              fontWeight: 800,
+              background: matchMode === 'spark' ? '#FF4F04' : 'transparent',
+              color: '#FFFFFF',
+              border: 'none',
+              cursor: 'pointer',
+            }}
+          >
+            Spark
+          </button>
+        </div>
+        {matchMode === 'spark' ? (
+          <CampusSparkPanel campus={campus} onToast={onToast} onOpenChat={onOpenChat} />
+        ) : (
         <div className="vibe-lobby-frame">
           {!voiceOnly ? (
             <>
@@ -692,6 +750,7 @@ export function VibeMatchView({
             </div>
           </div>
         </div>
+        )}
 
         {showFilterSheet && (
           <div className="sheet-backdrop" onClick={() => setShowFilterSheet(false)}>

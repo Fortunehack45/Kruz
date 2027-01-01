@@ -5,6 +5,7 @@ import {
   ChartLineUp,
   Coins,
   Crown,
+  GameController,
   GearSix,
   MapPin,
   Moon,
@@ -34,6 +35,7 @@ interface SideDrawerProps {
   onOpenDraftsScheduled?: () => void;
   onOpenSquads: () => void;
   onOpenSpaces: () => void;
+  onOpenGames?: () => void;
   onOpenPremium: () => void;
   onOpenCreatorStudio: () => void;
   onOpenMonetization?: () => void;
@@ -61,6 +63,7 @@ export function SideDrawer({
   onOpenDraftsScheduled,
   onOpenSquads,
   onOpenSpaces,
+  onOpenGames,
   onOpenPremium,
   onOpenCreatorStudio,
   onOpenMonetization,
@@ -157,6 +160,13 @@ export function SideDrawer({
           <button className="drawer-item" onClick={() => { onClose(); onOpenSpaces(); }}>
             <span className="drawer-item-left"><Broadcast size={22} weight="regular" /> Live Spaces</span>
           </button>
+
+          {onOpenGames && (
+            <button className="drawer-item" onClick={() => { onClose(); onOpenGames(); }}>
+              <span className="drawer-item-left"><GameController size={22} weight="regular" /> Campus Games</span>
+              <span className="v11-tier-badge">Play</span>
+            </button>
+          )}
 
           <button className="drawer-item" onClick={() => { onClose(); onCycleCampus(); }}>
             <span className="drawer-item-left"><MapPin size={22} weight="regular" /> Campus</span>

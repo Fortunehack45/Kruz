@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { isWithinEditWindow } from '../utils/editWindow';
 import { rankReelsV18FusedBatch } from '../engine/rustCore';
 import {
   computeTopicAffinityInputs,
@@ -911,7 +912,7 @@ export function ReelsView({
                   <ShareFatFillGlyph size={26} color={Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? '#FF4F04' : '#FFFFFF'} />
                   {fmt(reel.shares + (Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? 1 : 0))}
                 </button>
-                {isSelfReel && onEditReel && (
+                {isSelfReel && onEditReel && isWithinEditWindow(reel.createdAt) && (
                   <button
                     type="button"
                     className="tk-rail-btn"

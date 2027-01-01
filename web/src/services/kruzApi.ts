@@ -554,6 +554,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               },
               body: String(c.body || ''),
               timeAgo: relativeTime(c.created_at),
+              createdAt: c.created_at || undefined,
               imageUrl: c.media_url ? String(c.media_url) : undefined,
               mediaItems: c.media_url ? [{ url: String(c.media_url), type: 'image' }] : undefined,
               linkPreview: normalizeLinkPreview(c.link_preview_json),
@@ -585,6 +586,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         id: r.id,
         author,
         timeAgo: relativeTime(r.created_at),
+        createdAt: r.created_at || undefined,
         category: 'for-you',
         topic: r.topic || undefined,
         tags: [],
@@ -645,6 +647,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               affiliatedOrgAvatarUrl: isAnonC ? undefined : ca?.affiliatedOrgAvatarUrl,
               campus: r.campus || 'ALL',
               timeAgo: relativeTime(c.created_at),
+              createdAt: c.created_at || undefined,
               body: String(c.body || ''),
               linkPreview: normalizeLinkPreview(c.link_preview_json),
               score: Number(c.likes_count || 0),
@@ -675,6 +678,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         authorIsGov: !isAnonPost && (aTier === 'gov' || aTier === 'gov_school'),
         campus: r.campus || 'ALL',
         timeAgo: relativeTime(r.created_at),
+        createdAt: r.created_at || undefined,
         flair: r.flair || (isAnonPost ? 'Anonymous' : ''),
         flairId: r.flair_id || null,
         flairColor: r.flair_color || null,
@@ -841,6 +845,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       locationOffsetX: Number(s.location_offset_x || 0),
       locationOffsetY: Number(s.location_offset_y || 0),
       musicTag: s.music_tag || undefined,
+      stickers: Array.isArray(s.stickers_json) ? s.stickers_json : undefined,
+      filterId: s.filter_id || undefined,
       timeAgo: relativeTime(s.created_at),
       durationMs: 5500,
       liked: likedStoryIds.has(sid),
@@ -4321,4 +4327,374 @@ export async function completeOAuthOnboardingWeb(payload: {
     };
   }
   return { ok: true, profile: d.profile as Record<string, any> | undefined };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// v101: Live in a Space presence on Profile
+// ─────────────────────────────────────────────────────────────────────────────
+export interface ActiveSpacePresence {
+  spaceId: string;
+  title: string;
+  topic: string;
+  campus: string;
+  listenersCount: number;
+  role: string;
+  hostId: string;
+  startedAt?: string;
+}
+
+export async function fetchUserActiveSpace(userId: string): Promise<ActiveSpacePresence | null> {
+  if (!userId) return null;
+  const { data, error } = await supabase.rpc('get_user_active_space', { p_user_id: userId });
+  if (error || !data || typeof data !== 'object') return null;
+  const d = data as Record<string, any>;
+  if (!d.space_id) return null;
+  return {
+    spaceId: String(d.space_id),
+    title: String(d.title || 'Live Space'),
+    topic: String(d.topic || ''),
+    campus: String(d.campus || 'ALL'),
+    listenersCount: Number(d.listeners_count || 0),
+    role: String(d.role || 'speaker'),
+    hostId: String(d.host_id || ''),
+    startedAt: d.started_at ? String(d.started_at) : undefined,
+  };
+}
+
+export async function updateLiveSpaceVisibility(show: boolean): Promise<boolean> {
+  const { data: uData } = await supabase.auth.getUser();
+  const uid = uData?.user?.id;
+  if (!uid) return false;
+  const { error } = await supabase.from('profiles').update({ show_live_space_on_profile: show }).eq('id', uid);
+  return !error;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// v102: Campus Spark (Low-Key Opt-In 18+ Dating) & Secret Crush
+// ─────────────────────────────────────────────────────────────────────────────
+export type SparkIntent = 'vibing' | 'study_date' | 'dating' | 'friends';
+export type SparkAction = 'pass' | 'like' | 'super_spark' | 'secret_crush';
+
+export interface SparkCard {
+  userId: string;
+  handle: string;
+  displayName: string;
+  avatarUrl?: string;
+  avatarShape?: 'circle' | 'square';
+  accountTier?: string;
+  affiliatedOrg?: string;
+  campus: string;
+  department: string;
+  academicLevel: string;
+  bio: string;
+  age?: number | null;
+  intent: SparkIntent;
+  gender: string;
+  prompts: { question: string; answer: string }[];
+  photos: string[];
+  interests: string[];
+  isOnline: boolean;
+  sameCampus: boolean;
+  sharedInterests: number;
+}
+
+export interface SparkMatchItem {
+  matchId: string;
+  matchSource: 'spark' | 'secret_crush';
+  conversationId?: string;
+  matchedAt: string;
+  peer: {
+    userId: string;
+    handle: string;
+    displayName: string;
+    avatarUrl?: string;
+    campus: string;
+    accountTier?: string;
+    isOnline: boolean;
+  };
+}
+
+export async function upsertDatingProfile(payload: {
+  enabled: boolean;
+  intent: SparkIntent;
+  gender: 'woman' | 'man' | 'nonbinary' | 'prefer_not_to_say';
+  interestedIn: 'everyone' | 'women' | 'men' | 'nonbinary';
+  campusOnly: boolean;
+  hideFollowing: boolean;
+  ageMin?: number;
+  ageMax?: number;
+  prompts?: { question: string; answer: string }[];
+  photos?: string[];
+  bioSpark?: string;
+}): Promise<{ ok: boolean; error?: string; profile?: Record<string, any> }> {
+  const { data, error } = await supabase.rpc('upsert_dating_profile', {
+    p_enabled: payload.enabled,
+    p_intent: payload.intent,
+    p_gender: payload.gender,
+    p_interested_in: payload.interestedIn,
+    p_campus_only: payload.campusOnly,
+    p_hide_following: payload.hideFollowing,
+    p_age_min: payload.ageMin ?? 18,
+    p_age_max: payload.ageMax ?? 28,
+    p_prompts_json: payload.prompts ?? [],
+    p_photos_json: payload.photos ?? [],
+    p_bio_spark: payload.bioSpark ?? '',
+  });
+  if (error) return { ok: false, error: friendlyError(error, 'Could not save Spark profile.') };
+  const d = (data || {}) as Record<string, any>;
+  return { ok: d.ok !== false, error: d.error ? String(d.error) : undefined, profile: d.profile };
+}
+
+export async function fetchSparkDeck(limit = 20): Promise<{ enabled: boolean; cards: SparkCard[]; myProfile?: Record<string, any> }> {
+  const { data, error } = await supabase.rpc('get_spark_deck', { p_limit: limit });
+  if (error || !data) return { enabled: false, cards: [] };
+  const d = data as Record<string, any>;
+  const rawCards = Array.isArray(d.cards) ? d.cards : [];
+  return {
+    enabled: Boolean(d.enabled),
+    myProfile: d.my_profile,
+    cards: rawCards.map((c: any) => ({
+      userId: String(c.user_id),
+      handle: String(c.handle || ''),
+      displayName: String(c.display_name || c.handle || 'Student'),
+      avatarUrl: c.avatar_url ? String(c.avatar_url) : undefined,
+      avatarShape: c.avatar_shape === 'square' && String(c.account_tier || '').startsWith('org_') ? 'square' : 'circle',
+      accountTier: c.account_tier ? String(c.account_tier) : 'free',
+      affiliatedOrg: c.affiliated_org ? String(c.affiliated_org) : undefined,
+      campus: String(c.campus || 'ALL'),
+      department: String(c.department || ''),
+      academicLevel: String(c.academic_level || ''),
+      bio: String(c.bio || ''),
+      age: typeof c.age === 'number' ? c.age : null,
+      intent: (c.intent || 'vibing') as SparkIntent,
+      gender: String(c.gender || 'prefer_not_to_say'),
+      prompts: Array.isArray(c.prompts) ? c.prompts : [],
+      photos: Array.isArray(c.photos) ? c.photos : [],
+      interests: Array.isArray(c.interests) ? c.interests : [],
+      isOnline: Boolean(c.is_online),
+      sameCampus: Boolean(c.same_campus),
+      sharedInterests: Number(c.shared_interests || 0),
+    })),
+  };
+}
+
+export async function submitSparkAction(targetId: string, action: SparkAction): Promise<{
+  ok: boolean;
+  matched?: boolean;
+  matchSource?: 'spark' | 'secret_crush';
+  conversationId?: string;
+  peer?: { userId: string; handle: string; displayName: string; avatarUrl?: string; campus: string };
+  error?: string;
+}> {
+  const { data, error } = await supabase.rpc('submit_spark_action', { p_target_id: targetId, p_action: action });
+  if (error) return { ok: false, error: friendlyError(error, 'Action failed.') };
+  const d = (data || {}) as Record<string, any>;
+  if (d.ok === false) return { ok: false, error: String(d.error || 'Action failed.') };
+  return {
+    ok: true,
+    matched: Boolean(d.matched),
+    matchSource: d.match_source === 'secret_crush' ? 'secret_crush' : 'spark',
+    conversationId: d.conversation_id ? String(d.conversation_id) : undefined,
+    peer: d.peer
+      ? {
+          userId: String(d.peer.user_id),
+          handle: String(d.peer.handle || ''),
+          displayName: String(d.peer.display_name || ''),
+          avatarUrl: d.peer.avatar_url ? String(d.peer.avatar_url) : undefined,
+          campus: String(d.peer.campus || 'ALL'),
+        }
+      : undefined,
+  };
+}
+
+export async function getSecretCrushStatus(targetId: string): Promise<{ canCrush: boolean; hasCrushed: boolean; isMatched: boolean }> {
+  if (!targetId) return { canCrush: false, hasCrushed: false, isMatched: false };
+  const { data, error } = await supabase.rpc('get_secret_crush_status', { p_target_id: targetId });
+  if (error || !data) return { canCrush: false, hasCrushed: false, isMatched: false };
+  const d = data as Record<string, any>;
+  return { canCrush: Boolean(d.can_crush), hasCrushed: Boolean(d.has_crushed), isMatched: Boolean(d.is_matched) };
+}
+
+export async function fetchSparkMatches(): Promise<SparkMatchItem[]> {
+  const { data, error } = await supabase.rpc('list_spark_matches');
+  if (error || !Array.isArray(data)) return [];
+  return data.map((m: any) => ({
+    matchId: String(m.match_id),
+    matchSource: m.match_source === 'secret_crush' ? 'secret_crush' : 'spark',
+    conversationId: m.conversation_id ? String(m.conversation_id) : undefined,
+    matchedAt: String(m.matched_at || ''),
+    peer: {
+      userId: String(m.peer?.user_id || ''),
+      handle: String(m.peer?.handle || ''),
+      displayName: String(m.peer?.display_name || ''),
+      avatarUrl: m.peer?.avatar_url ? String(m.peer.avatar_url) : undefined,
+      campus: String(m.peer?.campus || 'ALL'),
+      accountTier: m.peer?.account_tier ? String(m.peer.account_tier) : 'free',
+      isOnline: Boolean(m.peer?.is_online),
+    },
+  }));
+}
+
+export async function unmatchSpark(matchId: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('unmatch_spark', { p_match_id: matchId });
+  return !error && Boolean((data as any)?.ok);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// v103: Real-time Multiplayer Games (Chess, Tic-Tac-Toe, Connect 4, Checkers)
+// ─────────────────────────────────────────────────────────────────────────────
+export async function createGameSession(payload: {
+  gameType: 'chess' | 'tictactoe' | 'connect4' | 'checkers';
+  guestId?: string | null;
+  conversationId?: string | null;
+  timeControlSec?: number;
+  initialBoard: Record<string, any>;
+}): Promise<{ ok: boolean; session?: Record<string, any>; error?: string }> {
+  const { data, error } = await supabase.rpc('create_game_session', {
+    p_game_type: payload.gameType,
+    p_guest_id: payload.guestId ?? null,
+    p_conversation_id: payload.conversationId ?? null,
+    p_time_control_sec: payload.timeControlSec ?? 300,
+    p_initial_board: payload.initialBoard,
+  });
+  if (error) return { ok: false, error: friendlyError(error, 'Could not start game.') };
+  const d = (data || {}) as Record<string, any>;
+  return { ok: d.ok !== false, session: d.session, error: d.error ? String(d.error) : undefined };
+}
+
+export async function acceptGameSession(sessionId: string): Promise<{ ok: boolean; session?: Record<string, any>; error?: string }> {
+  const { data, error } = await supabase.rpc('accept_game_session', { p_session_id: sessionId });
+  if (error) return { ok: false, error: friendlyError(error, 'Could not join game.') };
+  const d = (data || {}) as Record<string, any>;
+  return { ok: d.ok !== false, session: d.session, error: d.error ? String(d.error) : undefined };
+}
+
+export async function submitGameMove(payload: {
+  sessionId: string;
+  moveJson: Record<string, any>;
+  nextBoard: Record<string, any>;
+  nextTurnUserId?: string | null;
+  winnerId?: string | null;
+  resultReason?: string | null;
+  isDraw?: boolean;
+}): Promise<{ ok: boolean; session?: Record<string, any>; error?: string }> {
+  const { data, error } = await supabase.rpc('submit_game_move', {
+    p_session_id: payload.sessionId,
+    p_move_json: payload.moveJson,
+    p_next_board: payload.nextBoard,
+    p_next_turn_user_id: payload.nextTurnUserId ?? null,
+    p_winner_id: payload.winnerId ?? null,
+    p_result_reason: payload.resultReason ?? null,
+    p_is_draw: Boolean(payload.isDraw),
+  });
+  if (error) return { ok: false, error: friendlyError(error, 'Could not submit move.') };
+  const d = (data || {}) as Record<string, any>;
+  return { ok: d.ok !== false, session: d.session, error: d.error ? String(d.error) : undefined };
+}
+
+export async function resignGameSession(sessionId: string): Promise<{ ok: boolean; session?: Record<string, any> }> {
+  const { data, error } = await supabase.rpc('resign_game_session', { p_session_id: sessionId });
+  if (error) return { ok: false };
+  const d = (data || {}) as Record<string, any>;
+  return { ok: d.ok !== false, session: d.session };
+}
+
+export async function offerOrRespondDraw(sessionId: string, action: 'offer' | 'accept' | 'decline'): Promise<{ ok: boolean; session?: Record<string, any> }> {
+  const { data, error } = await supabase.rpc('offer_or_respond_draw', { p_session_id: sessionId, p_action: action });
+  if (error) return { ok: false };
+  const d = (data || {}) as Record<string, any>;
+  return { ok: d.ok !== false, session: d.session };
+}
+
+export async function fetchMyGames(): Promise<Record<string, any>[]> {
+  const { data, error } = await supabase.rpc('list_my_games', { p_limit: 30 });
+  if (error || !Array.isArray(data)) return [];
+  return data;
+}
+
+export async function fetchOpenCampusGames(gameType?: string, campus?: string): Promise<Record<string, any>[]> {
+  const { data, error } = await supabase.rpc('list_open_campus_games', {
+    p_game_type: gameType || null,
+    p_campus: campus && campus !== 'ALL' ? campus : null,
+  });
+  if (error || !Array.isArray(data)) return [];
+  return data;
+}
+
+export async function fetchGameLeaderboard(gameType: string, campus?: string): Promise<Record<string, any>[]> {
+  const { data, error } = await supabase.rpc('list_game_leaderboard', {
+    p_game_type: gameType,
+    p_campus: campus && campus !== 'ALL' ? campus : null,
+    p_limit: 25,
+  });
+  if (error || !Array.isArray(data)) return [];
+  return data;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// v104: Stories+ Interactive Stickers, Highlights & Close Friends
+// ─────────────────────────────────────────────────────────────────────────────
+export async function submitStoryStickerResponse(storyId: string, stickerId: string, responseJson: Record<string, any>) {
+  const { data, error } = await supabase.rpc('submit_story_sticker_response', {
+    p_story_id: storyId,
+    p_sticker_id: stickerId,
+    p_response_json: responseJson,
+  });
+  if (error) return null;
+  return data as Record<string, any>;
+}
+
+export async function fetchStoryStickerSummary(storyId: string, stickerId: string) {
+  const { data, error } = await supabase.rpc('get_story_sticker_summary', {
+    p_story_id: storyId,
+    p_sticker_id: stickerId,
+  });
+  if (error) return null;
+  return data as Record<string, any>;
+}
+
+export async function fetchProfileHighlights(userId: string): Promise<Record<string, any>[]> {
+  if (!userId) return [];
+  const { data, error } = await supabase.rpc('list_profile_highlights', { p_user_id: userId });
+  if (error || !Array.isArray(data)) return [];
+  return data;
+}
+
+export async function createOrAddStoryHighlight(payload: {
+  title: string;
+  storyId?: string | null;
+  highlightId?: string | null;
+  coverUrl?: string | null;
+  slideType?: string;
+  mediaUrl?: string | null;
+  caption?: string | null;
+  textOverlay?: string | null;
+  bgHexStart?: string | null;
+  bgHexEnd?: string | null;
+  stickersJson?: Record<string, any>[];
+  filterId?: string | null;
+}) {
+  const { data, error } = await supabase.rpc('create_or_add_story_highlight', {
+    p_title: payload.title,
+    p_story_id: payload.storyId ?? null,
+    p_highlight_id: payload.highlightId ?? null,
+    p_cover_url: payload.coverUrl ?? null,
+    p_slide_type: payload.slideType ?? 'photo',
+    p_media_url: payload.mediaUrl ?? null,
+    p_caption: payload.caption ?? null,
+    p_text_overlay: payload.textOverlay ?? null,
+    p_bg_hex_start: payload.bgHexStart ?? null,
+    p_bg_hex_end: payload.bgHexEnd ?? null,
+    p_stickers_json: payload.stickersJson ?? [],
+    p_filter_id: payload.filterId ?? null,
+  });
+  if (error) return { ok: false };
+  return data as Record<string, any>;
+}
+
+export async function toggleCloseFriend(friendId: string): Promise<{ ok: boolean; isCloseFriend?: boolean }> {
+  const { data, error } = await supabase.rpc('toggle_close_friend', { p_friend_id: friendId });
+  if (error) return { ok: false };
+  const d = (data || {}) as Record<string, any>;
+  return { ok: d.ok !== false, isCloseFriend: Boolean(d.is_close_friend) };
 }

@@ -43,6 +43,8 @@ import {
   MapPin,
   ShieldCheck,
   Sparkle,
+  Broadcast,
+  Heart,
   SpeakerSimpleHigh,
   X,
 } from '@phosphor-icons/react';
@@ -53,16 +55,21 @@ import {
   checkHandleAvailableWeb,
   fetchAchievementsSummary,
   fetchProfileByHandle,
+  fetchProfileHighlights,
+  fetchUserActiveSpace,
   formatProfileDayMonthYear,
   getProfileRelationship,
+  getSecretCrushStatus,
   listProfileConnections,
   listProfileOrgAffiliates,
   listProfileReplies,
   listProfileRepostedComments,
   recordProfileVisit,
   setPostNotificationMode,
+  submitSparkAction,
   toggleFollow,
   uploadKruzMedia,
+  type ActiveSpacePresence,
 } from '../services/kruzApi';
 import type { AvatarShape, CommunityItem, PostMarketAsset, PostMediaItem, ProfileAchievementsSummary, ProfileReplyThread, PulsePost, ReelItem, RepostedCommentItem, SquadPost, UserProfile } from '../types';
 import { Avatar } from './Avatar';
@@ -141,6 +148,7 @@ interface ProfilePageProps {
   onOpenUrl?: (url: string) => void;
   onNavScroll?: (hidden: boolean) => void;
   onToast: (msg: string) => void;
+  onJoinLiveSpace?: (space: ActiveSpacePresence) => void;
   ownerModeration?: import('../types').AccountModerationStatus | null;
   onOpenAppeal?: () => void;
 }
@@ -203,6 +211,7 @@ export function ProfilePage({
   onOpenUrl,
   onNavScroll,
   onToast,
+  onJoinLiveSpace,
   ownerModeration,
   onOpenAppeal,
 }: ProfilePageProps) {
@@ -558,6 +567,33 @@ export function ProfilePage({
 
   const isOrgAccount = Boolean(profile.subscriptionTier?.startsWith('org_'));
   const effectiveShape: AvatarShape = isOrgAccount && profile.avatarShape === 'square' ? 'square' : 'circle';
+
+  const [liveSpace, setLiveSpace] = useState<ActiveSpacePresence | null>(null);
+  const [crushStatus, setCrushStatus] = useState<{ canCrush: boolean; hasCrushed: boolean; isMatched: boolean }>({ canCrush: false, hasCrushed: false, isMatched: false });
+  const [profileHighlights, setProfileHighlights] = useState<Record<string, any>[]>([]);
+
+  useEffect(() => {
+    const uid = profile.id;
+    if (!uid) {
+      setLiveSpace(null);
+      setCrushStatus({ canCrush: false, hasCrushed: false, isMatched: false });
+      setProfileHighlights([]);
+      return;
+    }
+    let alive = true;
+    void fetchUserActiveSpace(uid).then((sp) => {
+      if (alive) setLiveSpace(sp);
+    });
+    void fetchProfileHighlights(uid).then((rows) => {
+      if (alive) setProfileHighlights(rows);
+    });
+    if (!isSelf) {
+      void getSecretCrushStatus(uid).then((st) => {
+        if (alive) setCrushStatus(st);
+      });
+    }
+    return () => { alive = false; };
+  }, [profile.id, isSelf]);
 
   const saveEdit = async () => {
     let nextAvatarUrl = editAvatar || undefined;
@@ -1373,20 +1409,52 @@ export function ProfilePage({
             top: -40,
             zIndex: 2,
             borderRadius: effectiveShape === 'square' ? '24%' : '50%',
-            border: '4px solid var(--bg-canvas)',
-            background: 'var(--bg-canvas)',
+            padding: liveSpace ? 3 : 0,
+            border: liveSpace ? 'none' : '4px solid var(--bg-canvas)',
+            background: liveSpace ? 'linear-gradient(135deg, #FF4F04, #A855F7)' : 'var(--bg-canvas)',
+            boxShadow: liveSpace ? '0 0 0 3px var(--bg-canvas), 0 0 22px rgba(255,79,4,0.48)' : 'none',
             transform: `scale(${avatarScale})`,
             transformOrigin: 'left bottom',
             opacity: avatarAlpha,
+            cursor: liveSpace ? 'pointer' : 'default',
           }}
+          onClick={() => {
+            if (!liveSpace) return;
+            if (onJoinLiveSpace) onJoinLiveSpace(liveSpace);
+            else onToast(`Live in "${liveSpace.title}"`);
+          }}
+          title={liveSpace ? `Live in ${liveSpace.title}` : undefined}
         >
-          <Avatar
-            initials={profile.initials}
-            color={profile.accentColor}
-            src={profile.avatarUrl}
-            shape={effectiveShape}
-            size={80}
-          />
+          <div style={{ borderRadius: effectiveShape === 'square' ? '22%' : '50%', border: liveSpace ? '3px solid var(--bg-canvas)' : 'none', overflow: 'hidden' }}>
+            <Avatar
+              initials={profile.initials}
+              color={profile.accentColor}
+              src={profile.avatarUrl}
+              shape={effectiveShape}
+              size={80}
+            />
+          </div>
+          {liveSpace && (
+            <span
+              style={{
+                position: 'absolute',
+                left: '50%',
+                bottom: -8,
+                transform: 'translateX(-50%)',
+                padding: '2px 8px',
+                borderRadius: 999,
+                background: 'linear-gradient(90deg, #FF4F04, #D946EF)',
+                color: '#FFFFFF',
+                fontSize: 9.5,
+                fontWeight: 900,
+                letterSpacing: '0.06em',
+                border: '2px solid var(--bg-canvas)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              LIVE
+            </span>
+          )}
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6, paddingTop: 12 }}>
@@ -1411,6 +1479,36 @@ export function ProfilePage({
             </>
           ) : (
             <>
+              {crushStatus.canCrush && (
+                <button
+                  type="button"
+                  className="top-circle-btn"
+                  aria-label={crushStatus.isMatched ? 'Mutual Crush' : crushStatus.hasCrushed ? 'Secret Crush sent' : 'Send Secret Crush'}
+                  title={crushStatus.isMatched ? 'Mutual Crush' : crushStatus.hasCrushed ? 'Secret Crush sent' : 'Send Secret Crush'}
+                  onClick={async () => {
+                    if (!profile.id || crushStatus.hasCrushed) {
+                      onToast(crushStatus.isMatched ? 'You matched on Campus Spark!' : 'Secret Crush sent — stays silent unless mutual.');
+                      return;
+                    }
+                    const res = await submitSparkAction(profile.id, 'secret_crush');
+                    if (res.ok) {
+                      setCrushStatus({ canCrush: true, hasCrushed: true, isMatched: Boolean(res.matched) });
+                      onToast(res.matched ? `Mutual Crush with ${profile.name}! Open DMs to say hi.` : 'Secret Crush sent — stays hidden unless mutual.');
+                    } else {
+                      onToast(res.error || 'Could not send Secret Crush.');
+                    }
+                  }}
+                  style={{
+                    width: 34,
+                    height: 34,
+                    flexShrink: 0,
+                    background: crushStatus.hasCrushed ? 'rgba(255,79,4,0.16)' : 'var(--bg-card)',
+                    color: crushStatus.hasCrushed ? '#FF4F04' : 'var(--ink-primary)',
+                  }}
+                >
+                  <Heart size={16} weight={crushStatus.hasCrushed ? 'fill' : 'regular'} />
+                </button>
+              )}
               <button
                 type="button"
                 className="top-circle-btn"
@@ -1623,6 +1721,74 @@ export function ProfilePage({
             summary={achievementsSummary}
             onClick={() => onOpenAchievements(profile.handle)}
           />
+        )}
+
+        {liveSpace && (
+          <button
+            type="button"
+            onClick={() => {
+              if (onJoinLiveSpace) onJoinLiveSpace(liveSpace);
+              else onToast(`Joining "${liveSpace.title}"...`);
+            }}
+            style={{
+              marginTop: 12,
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              padding: '10px 14px',
+              borderRadius: 16,
+              background: 'linear-gradient(90deg, rgba(255,79,4,0.16), rgba(168,85,247,0.14))',
+              border: '1px solid rgba(255,79,4,0.34)',
+              color: 'var(--ink-primary)',
+              textAlign: 'left',
+              cursor: 'pointer',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+              <span style={{ width: 32, height: 32, borderRadius: '50%', background: 'linear-gradient(135deg,#FF4F04,#A855F7)', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Broadcast size={16} weight="fill" />
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  Live in Space · {liveSpace.title}
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                  {liveSpace.role === 'host' ? 'Hosting' : liveSpace.role === 'speaker' ? 'Speaking' : 'Listening'} · {liveSpace.listenersCount} listening
+                </div>
+              </div>
+            </div>
+            <span style={{ padding: '5px 12px', borderRadius: 999, background: '#FF4F04', color: '#fff', fontSize: 11.5, fontWeight: 800, flexShrink: 0 }}>
+              Join
+            </span>
+          </button>
+        )}
+
+        {profileHighlights.length > 0 && (
+          <div style={{ display: 'flex', gap: 12, overflowX: 'auto', marginTop: 14, paddingBottom: 4 }}>
+            {profileHighlights.map((hl) => (
+              <button
+                key={String(hl.id)}
+                type="button"
+                onClick={() => onToast(`${String(hl.title || 'Highlight')} · ${Array.isArray(hl.items) ? hl.items.length : 0} stories`)}
+                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, flexShrink: 0, background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+              >
+                <span style={{ width: 56, height: 56, borderRadius: '50%', padding: 2.5, background: 'linear-gradient(135deg,#FF4F04,#A855F7)', display: 'inline-flex' }}>
+                  <span style={{ width: '100%', height: '100%', borderRadius: '50%', overflow: 'hidden', background: 'var(--bg-card)', border: '2px solid var(--bg-canvas)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, fontWeight: 800, color: 'var(--ink-primary)' }}>
+                    {hl.cover_url ? (
+                      <img src={String(hl.cover_url)} alt={String(hl.title || '')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : (
+                      String(hl.title || 'H').slice(0, 1).toUpperCase()
+                    )}
+                  </span>
+                </span>
+                <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-secondary)', maxWidth: 64, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {String(hl.title || 'Highlight')}
+                </span>
+              </button>
+            ))}
+          </div>
         )}
 
         {!isSelf && ((creatorMon?.tips_enabled && onOpenTip) || (creatorMon?.subscription_plan?.enabled && onOpenSubscribe)) && (

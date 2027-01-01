@@ -1086,6 +1086,7 @@ public struct ChatMessageItem: Identifiable, Hashable {
     public var edited: Bool = false
     public var unsent: Bool = false
     public var status: String = "seen"
+    public var createdAtIso: String = ""
 }
 
 public struct ChatThreadItem: Identifiable, Hashable {

@@ -994,12 +994,35 @@ export function OnboardingAuth({
               <button
                 type="button"
                 onClick={async () => {
-                  const email = loginId.trim();
-                  if (!email.includes('@')) {
+                  const id = loginId.trim();
+                  if (!id) {
+                    setLoginErr('Enter your account email or @username to receive a reset link.');
+                    return;
+                  }
+                  setLoginErr('');
+                  try {
+                    const res = await fetch('https://kruz-production.up.railway.app/v1/auth/forgot-password', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ identifier: id }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (res.ok && data?.ok !== false) {
+                      setForgotSent(true);
+                      return;
+                    }
+                    if (res.status === 503 || res.status === 429) {
+                      setLoginErr(data?.error || 'Password reset email is temporarily unavailable.');
+                      return;
+                    }
+                  } catch {
+                    // Network fallback to direct Supabase recovery below for email logins
+                  }
+                  if (!id.includes('@') || id.startsWith('@')) {
                     setLoginErr('Enter your account email to receive a reset link.');
                     return;
                   }
-                  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+                  const { error } = await supabase.auth.resetPasswordForEmail(id, {
                     redirectTo: 'https://app.kruzsocial.xyz?reset_password=1',
                   });
                   if (error) setLoginErr(friendlyError(error, 'Could not send reset link.'));
@@ -1007,7 +1030,7 @@ export function OnboardingAuth({
                 }}
                 style={{ color: forgotSent ? '#10B981' : '#FF4F04', fontSize: 13, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}
               >
-                {forgotSent ? 'Reset link sent' : 'Forgot password?'}
+                {forgotSent ? 'Reset link sent — check inbox & spam' : 'Forgot password?'}
               </button>
             </div>
 

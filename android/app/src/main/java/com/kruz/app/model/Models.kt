@@ -284,6 +284,7 @@ data class PulsePostItem(
     val skips: Int = 0,
     val editedAt: String? = null,
     val editCount: Int = 0,
+    val createdAtIso: String = "",
 ) {
     val effectiveMedia: List<PostMediaItem>
         get() = if (mediaItems.isNotEmpty()) mediaItems else imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
@@ -365,6 +366,7 @@ data class SquadThreadItem(
     val skips: Int = 0,
     val editedAt: String? = null,
     val editCount: Int = 0,
+    val createdAtIso: String = "",
 ) {
     val effectiveMedia: List<PostMediaItem>
         get() = if (mediaItems.isNotEmpty()) mediaItems else imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
@@ -657,6 +659,7 @@ data class ChatMessageItem(
     val edited: Boolean = false,
     val unsent: Boolean = false,
     val status: String = "seen", // "sent" | "delivered" | "seen"
+    val createdAtIso: String = "",
 )
 
 data class DiscordChannelItem(

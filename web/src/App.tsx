@@ -223,6 +223,8 @@ const PostMarketSheet = lazy(() => import('./components/PostMarketSheet').then((
 const CreatorSubscribeModal = lazy(() => import('./components/MonetizationModals').then((m) => ({ default: m.CreatorSubscribeModal })));
 const SendMoneyModal = lazy(() => import('./components/MonetizationModals').then((m) => ({ default: m.SendMoneyModal })));
 const SetWalletPinModal = lazy(() => import('./components/MonetizationModals').then((m) => ({ default: m.SetWalletPinModal })));
+const GamesHubModal = lazy(() => import('./components/GamesHubModal').then((m) => ({ default: m.GamesHubModal })));
+const GameBoardModal = lazy(() => import('./components/GameBoardModal').then((m) => ({ default: m.GameBoardModal })));
 const TipCreatorModal = lazy(() => import('./components/MonetizationModals').then((m) => ({ default: m.TipCreatorModal })));
 const DraftsScheduledModal = lazy(() => import('./components/DraftsScheduledModal').then((m) => ({ default: m.DraftsScheduledModal })));
 const PostAnalyticsModal = lazy(() => import('./components/PostAnalyticsModal').then((m) => ({ default: m.PostAnalyticsModal })));
@@ -435,6 +437,8 @@ export function App() {
   const [replaySpaceExpanded, setReplaySpaceExpanded] = useState(true);
   const [liveNotifBanner, setLiveNotifBanner] = useState<NotificationItem | null>(null);
   const [showStoryComposer, setShowStoryComposer] = useState<boolean>(initialView === 'story-composer');
+  const [showGamesHub, setShowGamesHub] = useState<boolean>(false);
+  const [activeGlobalGameId, setActiveGlobalGameId] = useState<string | null>(null);
   const [showSearch, setShowSearch] = useState<boolean>(initialView === 'search');
   const [searchInitialTab, setSearchInitialTab] = useState<'top' | 'posts' | 'reels' | 'squads' | 'people'>('top');
   const [searchInitialQuery, setSearchInitialQuery] = useState<string>('');
@@ -3362,6 +3366,34 @@ export function App() {
               initialEditOpen={profileInitialEdit}
               initialVerifiedSheetOpen={profileInitialVerifiedSheet}
               pinnedPostId={pinnedPostId}
+              onJoinLiveSpace={(sp) => {
+                const existing = spaces.find((x) => x.id === sp.spaceId);
+                setProfileViewUser(null);
+                if (existing) {
+                  handleJoinSpace(existing);
+                } else {
+                  const target = profileViewUser.id === user.id ? user : profileViewUser;
+                  handleJoinSpace({
+                    id: sp.spaceId,
+                    title: sp.title,
+                    topic: sp.topic,
+                    campus: sp.campus,
+                    hostId: target.id,
+                    hostName: target.name,
+                    hostHandle: target.handle,
+                    hostInitials: target.initials,
+                    hostAvatarUrl: target.avatarUrl,
+                    hostIsSquare: target.avatarShape === 'square',
+                    hostVerified: target.verified,
+                    hostIsGov: target.isGov,
+                    hostColor: target.accentColor || '#FF4F04',
+                    listeners: sp.listenersCount,
+                    isLive: true,
+                    status: 'live',
+                    speakers: [],
+                  });
+                }
+              }}
               onTogglePinPost={(id) => {
                 const nextPin = pinnedPostId === id ? null : id;
                 setPinnedPostId(nextPin);
@@ -5382,6 +5414,7 @@ export function App() {
             onOpenDraftsScheduled={() => setShowDraftsModal(postDrafts.length > 0 ? 'drafts' : 'scheduled')}
             onOpenSquads={() => { setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('squads'); }}
             onOpenSpaces={() => { setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); setExpandSpacesNonce((n) => n + 1); }}
+            onOpenGames={() => setShowGamesHub(true)}
             onOpenPremium={() => setSheet('premium')}
             onOpenCreatorStudio={() => setSheet('creator-studio')}
             onOpenMonetization={() => setSheet('creator-studio')}
@@ -6839,6 +6872,8 @@ export function App() {
                       bg_hex_start: slide.bgStart || '#141720',
                       bg_hex_end: slide.bgEnd || '#0A0B0E',
                       shared_post: slide.sharedPost || null,
+                      stickers_json: slide.stickers ?? [],
+                      filter_id: slide.filterId ?? null,
                       is_close_friends: closeFriends,
                       expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
                     })
@@ -6868,6 +6903,27 @@ export function App() {
               showToast(closeFriends ? 'Shared to Close Friends' : 'Story published');
             }}
             onClose={() => { setShowStoryComposer(false); setStorySharedPostForComposer(null); }}
+          />
+        )}
+
+        {showGamesHub && (
+          <GamesHubModal
+            campus={campus}
+            onClose={() => setShowGamesHub(false)}
+            onToast={showToast}
+            onOpenGame={(sid) => {
+              setShowGamesHub(false);
+              setActiveGlobalGameId(sid);
+            }}
+          />
+        )}
+
+        {activeGlobalGameId && (
+          <GameBoardModal
+            sessionId={activeGlobalGameId}
+            currentUserId={authUserId || user.id}
+            onClose={() => setActiveGlobalGameId(null)}
+            onToast={showToast}
           />
         )}
 

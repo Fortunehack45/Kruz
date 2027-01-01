@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { isWithinEditWindow } from '../utils/editWindow';
 import { useVirtualList } from '../hooks/useVirtualList';
 import { rankSquadsV16Batch } from '../engine/rustCore';
 import {
@@ -715,7 +716,7 @@ export function SquadsView({
           },
         ]
       : []),
-    ...(currentUserHandle && post.author.toLowerCase() === currentUserHandle.toLowerCase() && onEditPost
+    ...(currentUserHandle && post.author.toLowerCase() === currentUserHandle.toLowerCase() && onEditPost && isWithinEditWindow(post.createdAt)
       ? [
           {
             label: 'Edit post',

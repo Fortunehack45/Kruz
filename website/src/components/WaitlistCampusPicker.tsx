@@ -25,13 +25,15 @@ function CampusLogoBadge({
   logoUrl?: string;
   size?: number;
 }) {
-  const [failed, setFailed] = useState(false);
+  const [stage, setStage] = useState<'direct' | 'proxy' | 'failed'>('direct');
 
   useEffect(() => {
-    setFailed(false);
+    setStage('direct');
   }, [logoUrl, code]);
 
-  const hasLogo = Boolean(logoUrl && logoUrl.trim().length > 0 && !failed);
+  const proxyUrl = code && code !== 'ALL' ? `https://kruz-production.up.railway.app/v1/campus-logo/${encodeURIComponent(code.toUpperCase())}` : '';
+  const activeSrc = stage === 'direct' ? (logoUrl || '').trim() : stage === 'proxy' ? proxyUrl : '';
+  const hasLogo = Boolean(activeSrc && stage !== 'failed');
   const mono = campusMonogram(code, name);
   const radius = Math.round(size * 0.28);
 
@@ -55,11 +57,11 @@ function CampusLogoBadge({
     >
       {hasLogo ? (
         <img
-          src={logoUrl}
+          src={activeSrc}
           alt=""
           loading="lazy"
           referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
+          onError={() => setStage((s) => (s === 'direct' && proxyUrl ? 'proxy' : 'failed'))}
           style={{ width: '100%', height: '100%', objectFit: 'contain', padding: size >= 32 ? 3 : 2 }}
         />
       ) : (

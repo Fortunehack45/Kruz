@@ -63,19 +63,27 @@ fun KruzCampusLogoBadge(
     val p = LocalKruzPalette.current
     val mono = remember(code, name) { campusMonogram(code, name) }
     val shape = RoundedCornerShape(size * 0.28f)
+    val resolvedUrl = remember(code, logoUrl) {
+        if (logoUrl.isBlank()) ""
+        else if (logoUrl.contains("wikimedia.org", ignoreCase = true) && code.isNotBlank() && code != "ALL") {
+            "https://kruz-production.up.railway.app/v1/campus-logo/${code.uppercase()}"
+        } else {
+            logoUrl
+        }
+    }
     Box(
         modifier = Modifier
             .size(size)
             .clip(shape)
-            .background(if (logoUrl.isNotBlank()) Color.White else Color(colorHex))
+            .background(if (resolvedUrl.isNotBlank()) Color.White else Color(colorHex))
             .then(
-                if (logoUrl.isNotBlank()) {
+                if (resolvedUrl.isNotBlank()) {
                     Modifier.border(1.dp, p.borderHairline.copy(alpha = 0.7f), shape)
                 } else Modifier,
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (logoUrl.isNotBlank()) {
+        if (resolvedUrl.isNotBlank()) {
             // Monogram stays softly underneath in case logo is loading or offline
             Text(
                 text = mono,
@@ -85,10 +93,11 @@ fun KruzCampusLogoBadge(
             )
             KruzMediaImage(
                 resId = null,
-                url = logoUrl,
+                url = resolvedUrl,
                 contentDescription = name,
                 contentScale = ContentScale.Fit,
                 maxDecodeDim = 128,
+                showPlaceholderBackground = false,
                 modifier = Modifier.fillMaxSize().padding(3.dp),
             )
         } else {

@@ -756,9 +756,19 @@ public final class KruzBackendClient {
         }
     }
 
-    public func sendPasswordResetEmail(_ email: String) async -> Bool {
-        let clean = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard clean.contains("@"),
+    public func sendPasswordResetEmail(_ identifier: String) async -> Bool {
+        let clean = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return false }
+        if let beReq = buildRequest(
+            method: "POST",
+            urlString: "\(railwayBaseURL)/v1/auth/forgot-password",
+            body: ["identifier": clean],
+            bearer: nil
+        ), let (_, beHttp) = try? await performWithRefresh(beReq, isAuthEndpoint: true) {
+            if (200...299).contains(beHttp.statusCode) { return true }
+            if beHttp.statusCode == 503 || beHttp.statusCode == 429 { return false }
+        }
+        guard clean.contains("@"), !clean.hasPrefix("@"),
               let req = buildRequest(
                   method: "POST",
                   urlString: "\(supabaseURL)/auth/v1/recover?redirect_to=https%3A%2F%2Fapp.kruzsocial.xyz%3Freset_password%3D1",
@@ -2625,5 +2635,145 @@ public final class KruzBackendClient {
             "p_shares_to_sell": sharesToSell ?? NSNull(),
             "p_idempotency_key": idempotencyKey,
         ])
+    }
+}
+
+// MARK: - v101-v104 Expansion RPCs (Live Space Presence, Campus Spark, Games, Stories+)
+
+public extension KruzBackendClient {
+    // v101: Live in a Space presence on Profile
+    func fetchUserActiveSpace(userId: String) async -> [String: Any]? {
+        guard !userId.isEmpty else { return nil }
+        return await callRPC("get_user_active_space", body: ["p_user_id": userId])
+    }
+
+    // v102: Campus Spark (low-key opt-in 18+ dating) & Secret Crush
+    func upsertDatingProfile(
+        enabled: Bool,
+        intent: String,
+        gender: String,
+        interestedIn: String,
+        campusOnly: Bool,
+        hideFollowing: Bool,
+        bioSpark: String
+    ) async -> [String: Any]? {
+        return await callRPC("upsert_dating_profile", body: [
+            "p_enabled": enabled,
+            "p_intent": intent,
+            "p_gender": gender,
+            "p_interested_in": interestedIn,
+            "p_campus_only": campusOnly,
+            "p_hide_following": hideFollowing,
+            "p_bio_spark": bioSpark,
+        ])
+    }
+
+    func fetchSparkDeck(limit: Int = 20) async -> [String: Any]? {
+        return await callRPC("get_spark_deck", body: ["p_limit": limit])
+    }
+
+    func submitSparkAction(targetId: String, action: String) async -> [String: Any]? {
+        return await callRPC("submit_spark_action", body: [
+            "p_target_id": targetId,
+            "p_action": action,
+        ])
+    }
+
+    func getSecretCrushStatus(targetId: String) async -> [String: Any]? {
+        return await callRPC("get_secret_crush_status", body: ["p_target_id": targetId])
+    }
+
+    func listSparkMatches() async -> [[String: Any]] {
+        return await callRPCArray("list_spark_matches", body: [:])
+    }
+
+    // v103: Real-time Multiplayer Games
+    func createGameSession(
+        gameType: String,
+        guestId: String? = nil,
+        conversationId: String? = nil,
+        timeControlSec: Int = 300,
+        initialBoard: [String: Any]
+    ) async -> [String: Any]? {
+        var body: [String: Any] = [
+            "p_game_type": gameType,
+            "p_time_control_sec": timeControlSec,
+            "p_initial_board": initialBoard,
+        ]
+        if let guestId, !guestId.isEmpty { body["p_guest_id"] = guestId }
+        if let conversationId, !conversationId.isEmpty { body["p_conversation_id"] = conversationId }
+        return await callRPC("create_game_session", body: body)
+    }
+
+    func acceptGameSession(sessionId: String) async -> [String: Any]? {
+        return await callRPC("accept_game_session", body: ["p_session_id": sessionId])
+    }
+
+    func submitGameMove(
+        sessionId: String,
+        moveJson: [String: Any],
+        nextBoard: [String: Any],
+        nextTurnUserId: String?,
+        winnerId: String?,
+        resultReason: String?,
+        isDraw: Bool
+    ) async -> [String: Any]? {
+        var body: [String: Any] = [
+            "p_session_id": sessionId,
+            "p_move_json": moveJson,
+            "p_next_board": nextBoard,
+            "p_is_draw": isDraw,
+        ]
+        if let nextTurnUserId { body["p_next_turn_user_id"] = nextTurnUserId }
+        if let winnerId { body["p_winner_id"] = winnerId }
+        if let resultReason { body["p_result_reason"] = resultReason }
+        return await callRPC("submit_game_move", body: body)
+    }
+
+    func resignGameSession(sessionId: String) async -> [String: Any]? {
+        return await callRPC("resign_game_session", body: ["p_session_id": sessionId])
+    }
+
+    func listMyGames(limit: Int = 30) async -> [[String: Any]] {
+        return await callRPCArray("list_my_games", body: ["p_limit": limit])
+    }
+
+    func listOpenCampusGames(gameType: String? = nil, campus: String? = nil) async -> [[String: Any]] {
+        var body: [String: Any] = [:]
+        if let gameType, !gameType.isEmpty { body["p_game_type"] = gameType }
+        if let campus, !campus.isEmpty, campus != "ALL" { body["p_campus"] = campus }
+        return await callRPCArray("list_open_campus_games", body: body)
+    }
+
+    func listGameLeaderboard(gameType: String, campus: String? = nil) async -> [[String: Any]] {
+        var body: [String: Any] = ["p_game_type": gameType, "p_limit": 25]
+        if let campus, !campus.isEmpty, campus != "ALL" { body["p_campus"] = campus }
+        return await callRPCArray("list_game_leaderboard", body: body)
+    }
+
+    // v104: Stories+ Interactive Stickers, Highlights & Close Friends
+    func submitStoryStickerResponse(storyId: String, stickerId: String, responseJson: [String: Any]) async -> [String: Any]? {
+        return await callRPC("submit_story_sticker_response", body: [
+            "p_story_id": storyId,
+            "p_sticker_id": stickerId,
+            "p_response_json": responseJson,
+        ])
+    }
+
+    func listProfileHighlights(userId: String) async -> [[String: Any]] {
+        return await callRPCArray("list_profile_highlights", body: ["p_user_id": userId])
+    }
+
+    func createOrAddStoryHighlight(title: String, storyId: String?, coverUrl: String?, mediaUrl: String?, filterId: String?) async -> [String: Any]? {
+        var body: [String: Any] = ["p_title": title]
+        if let storyId { body["p_story_id"] = storyId }
+        if let coverUrl { body["p_cover_url"] = coverUrl }
+        if let mediaUrl { body["p_media_url"] = mediaUrl }
+        if let filterId { body["p_filter_id"] = filterId }
+        return await callRPC("create_or_add_story_highlight", body: body)
+    }
+
+    func toggleCloseFriend(friendId: String) async -> [String: Any]? {
+        return await callRPC("toggle_close_friend", body: ["p_friend_id": friendId])
     }
 }

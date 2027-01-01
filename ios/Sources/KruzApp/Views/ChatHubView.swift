@@ -1019,11 +1019,13 @@ struct ChatHubView: View {
                                                 }
                                                 Button { readersMsgId = m.id } label: { Label("Seen by", systemImage: "eye") }
                                                 if isMine {
-                                                    Button {
-                                                        replyTarget = nil
-                                                        editingMsgId = m.id
-                                                        draft = m.text
-                                                    } label: { Label("Edit message", systemImage: "pencil") }
+                                                    if !m.isVoiceNote && (m.createdAtIso.isEmpty || KruzEditWindow.isEditable(createdAt: m.createdAtIso)) {
+                                                        Button {
+                                                            replyTarget = nil
+                                                            editingMsgId = m.id
+                                                            draft = m.text
+                                                        } label: { Label("Edit message", systemImage: "pencil") }
+                                                    }
                                                     Button(role: .destructive) {
                                                         if let mi = thread.wrappedValue.messages.firstIndex(where: { $0.id == m.id }) {
                                                             thread.wrappedValue.messages[mi].unsent = true

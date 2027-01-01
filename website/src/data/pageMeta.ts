@@ -10,24 +10,24 @@ export interface PageMetaEntry {
 }
 
 export const DEFAULT_PAGE_META: PageMetaEntry = {
-  title: 'Kruz — Connect, share, and go live with your squad.',
+  title: 'Kruz — Your campus. Your people.',
   description:
-    'Kruz brings together posts, campus Squads, Reels, live audio Spaces, private messaging, and direct creator support in one fast app.',
+    'Built for university students & Gen Z across 523+ campuses. Posts, Squads, AR Stories, live Spaces, low-key Campus Spark, and multiplayer games in chat.',
   path: '/',
   image: '/assets/og/home.png',
-  alt: 'Kruz — Connect, share, and go live with your squad.',
+  alt: 'Kruz — Your campus. Your people.',
   type: 'website',
 };
 
 export const PAGE_META_MAP: Record<string, PageMetaEntry> = {
   home: DEFAULT_PAGE_META,
   'about-us': {
-    title: 'About Kruz — Built for real communities.',
+    title: 'About Kruz — Built for University Students & Gen Z.',
     description:
-      'Learn how Kruz combines posts, campus Squads, Reels, live Spaces, private messaging, and Naira payouts in one native app.',
+      'One fast social home for 523+ campuses: Squads, AR camera Stories, live audio Spaces, opt-in Campus Spark, multiplayer games, and creator payouts.',
     path: '/about-us',
     image: '/assets/og/about-us.png',
-    alt: 'About Kruz — Built for real communities.',
+    alt: 'About Kruz — Built for University Students & Gen Z.',
   },
   careers: {
     title: 'Careers at Kruz — Open Roles & Applications',

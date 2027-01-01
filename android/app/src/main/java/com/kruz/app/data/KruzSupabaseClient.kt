@@ -716,9 +716,23 @@ object KruzSupabaseClient {
         }.getOrDefault(true)
     }
 
-    suspend fun resetPassword(email: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun resetPassword(identifier: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val body = JSONObject().put("email", email.trim())
+            val clean = identifier.trim()
+            val payload = JSONObject().put("identifier", clean).toString()
+            val beRes = runCatching {
+                request("POST", "$RAILWAY_API_URL/v1/auth/forgot-password", payload, null)
+            }.getOrNull()
+            if (beRes != null && beRes.first in 200..299) {
+                return@runCatching
+            }
+            if (beRes != null && (beRes.first == 503 || beRes.first == 429)) {
+                throw IllegalStateException(parseErrorMessage(beRes.second, "Password reset email is temporarily unavailable."))
+            }
+            if (!clean.contains("@") || clean.startsWith("@")) {
+                throw IllegalStateException("Enter your account email to receive a reset link.")
+            }
+            val body = JSONObject().put("email", clean)
             val redirect = URLEncoder.encode("https://app.kruzsocial.xyz?reset_password=1", "UTF-8")
             val res = request("POST", "$SUPABASE_URL/auth/v1/recover?redirect_to=$redirect", body.toString(), null)
             if (res.first !in 200..299) {
@@ -3764,5 +3778,162 @@ object KruzSupabaseClient {
             }
         }
         throw lastError ?: java.io.IOException("Network request failed")
+    }
+
+    // ─── v101: Live in a Space presence on Profile ──────────────────────────
+    suspend fun getUserActiveSpace(userId: String): JSONObject? = withContext(Dispatchers.IO) {
+        if (userId.isBlank()) return@withContext null
+        runCatching {
+            val res = rpc("get_user_active_space", JSONObject().put("p_user_id", userId))
+            val txt = res.getOrNull()?.trim().orEmpty()
+            if (txt.isBlank() || txt == "null") null else JSONObject(txt)
+        }.getOrNull()
+    }
+
+    // ─── v102: Campus Spark (low-key opt-in 18+ dating) & Secret Crush ──────
+    suspend fun upsertDatingProfile(
+        enabled: Boolean,
+        intent: String,
+        gender: String,
+        interestedIn: String,
+        campusOnly: Boolean,
+        hideFollowing: Boolean,
+        bioSpark: String,
+    ): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject()
+                .put("p_enabled", enabled)
+                .put("p_intent", intent)
+                .put("p_gender", gender)
+                .put("p_interested_in", interestedIn)
+                .put("p_campus_only", campusOnly)
+                .put("p_hide_following", hideFollowing)
+                .put("p_bio_spark", bioSpark)
+            JSONObject(rpc("upsert_dating_profile", body).getOrNull().orEmpty().ifBlank { "{}" })
+        }.getOrNull()
+    }
+
+    suspend fun getSparkDeck(limit: Int = 20): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            val res = rpc("get_spark_deck", JSONObject().put("p_limit", limit))
+            JSONObject(res.getOrNull().orEmpty().ifBlank { "{}" })
+        }.getOrNull()
+    }
+
+    suspend fun submitSparkAction(targetId: String, action: String): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject().put("p_target_id", targetId).put("p_action", action)
+            JSONObject(rpc("submit_spark_action", body).getOrNull().orEmpty().ifBlank { "{}" })
+        }.getOrNull()
+    }
+
+    suspend fun getSecretCrushStatus(targetId: String): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            JSONObject(rpc("get_secret_crush_status", JSONObject().put("p_target_id", targetId)).getOrNull().orEmpty().ifBlank { "{}" })
+        }.getOrNull()
+    }
+
+    suspend fun listSparkMatches(): JSONArray = withContext(Dispatchers.IO) {
+        runCatching {
+            JSONArray(rpc("list_spark_matches", JSONObject()).getOrNull().orEmpty().ifBlank { "[]" })
+        }.getOrDefault(JSONArray())
+    }
+
+    // ─── v103: Real-time Multiplayer Games ──────────────────────────────────
+    suspend fun createGameSession(
+        gameType: String,
+        guestId: String? = null,
+        conversationId: String? = null,
+        timeControlSec: Int = 300,
+        initialBoard: JSONObject = JSONObject(),
+    ): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject()
+                .put("p_game_type", gameType)
+                .put("p_time_control_sec", timeControlSec)
+                .put("p_initial_board", initialBoard)
+            if (!guestId.isNullOrBlank()) body.put("p_guest_id", guestId)
+            if (!conversationId.isNullOrBlank()) body.put("p_conversation_id", conversationId)
+            JSONObject(rpc("create_game_session", body).getOrNull().orEmpty().ifBlank { "{}" })
+        }.getOrNull()
+    }
+
+    suspend fun acceptGameSession(sessionId: String): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            JSONObject(rpc("accept_game_session", JSONObject().put("p_session_id", sessionId)).getOrNull().orEmpty().ifBlank { "{}" })
+        }.getOrNull()
+    }
+
+    suspend fun submitGameMove(
+        sessionId: String,
+        moveJson: JSONObject,
+        nextBoard: JSONObject,
+        nextTurnUserId: String?,
+        winnerId: String?,
+        resultReason: String?,
+        isDraw: Boolean,
+    ): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject()
+                .put("p_session_id", sessionId)
+                .put("p_move_json", moveJson)
+                .put("p_next_board", nextBoard)
+                .put("p_is_draw", isDraw)
+            if (!nextTurnUserId.isNullOrBlank()) body.put("p_next_turn_user_id", nextTurnUserId)
+            if (!winnerId.isNullOrBlank()) body.put("p_winner_id", winnerId)
+            if (!resultReason.isNullOrBlank()) body.put("p_result_reason", resultReason)
+            JSONObject(rpc("submit_game_move", body).getOrNull().orEmpty().ifBlank { "{}" })
+        }.getOrNull()
+    }
+
+    suspend fun resignGameSession(sessionId: String): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            JSONObject(rpc("resign_game_session", JSONObject().put("p_session_id", sessionId)).getOrNull().orEmpty().ifBlank { "{}" })
+        }.getOrNull()
+    }
+
+    suspend fun listMyGames(limit: Int = 30): JSONArray = withContext(Dispatchers.IO) {
+        runCatching { JSONArray(rpc("list_my_games", JSONObject().put("p_limit", limit)).getOrNull().orEmpty().ifBlank { "[]" }) }
+            .getOrDefault(JSONArray())
+    }
+
+    suspend fun listOpenCampusGames(gameType: String? = null, campus: String? = null): JSONArray = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject()
+            if (!gameType.isNullOrBlank()) body.put("p_game_type", gameType)
+            if (!campus.isNullOrBlank() && campus != "ALL") body.put("p_campus", campus)
+            JSONArray(rpc("list_open_campus_games", body).getOrNull().orEmpty().ifBlank { "[]" })
+        }.getOrDefault(JSONArray())
+    }
+
+    suspend fun listGameLeaderboard(gameType: String, campus: String? = null): JSONArray = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject().put("p_game_type", gameType).put("p_limit", 25)
+            if (!campus.isNullOrBlank() && campus != "ALL") body.put("p_campus", campus)
+            JSONArray(rpc("list_game_leaderboard", body).getOrNull().orEmpty().ifBlank { "[]" })
+        }.getOrDefault(JSONArray())
+    }
+
+    // ─── v104: Stories+ Interactive Stickers, Highlights & Close Friends ────
+    suspend fun submitStoryStickerResponse(storyId: String, stickerId: String, responseJson: JSONObject): JSONObject? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val body = JSONObject()
+                    .put("p_story_id", storyId)
+                    .put("p_sticker_id", stickerId)
+                    .put("p_response_json", responseJson)
+                JSONObject(rpc("submit_story_sticker_response", body).getOrNull().orEmpty().ifBlank { "{}" })
+            }.getOrNull()
+        }
+
+    suspend fun listProfileHighlights(userId: String): JSONArray = withContext(Dispatchers.IO) {
+        runCatching { JSONArray(rpc("list_profile_highlights", JSONObject().put("p_user_id", userId)).getOrNull().orEmpty().ifBlank { "[]" }) }
+            .getOrDefault(JSONArray())
+    }
+
+    suspend fun toggleCloseFriend(friendId: String): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            JSONObject(rpc("toggle_close_friend", JSONObject().put("p_friend_id", friendId)).getOrNull().orEmpty().ifBlank { "{}" })
+        }.getOrNull()
     }
 }

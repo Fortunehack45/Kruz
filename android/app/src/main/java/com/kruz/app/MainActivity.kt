@@ -2814,6 +2814,7 @@ fun KruzAppRoot(
                             affiliatedOrg = aAffil,
                             affiliatedOrgAvatarUrl = aAffilAvatar,
                             timeAgo = fmtRelativeTime(rawCreated),
+                            createdAtIso = rawCreated.orEmpty(),
                             timestampFull = run {
                                 val rawTs = rawCreated.orEmpty()
                                 runCatching {
@@ -2906,6 +2907,7 @@ fun KruzAppRoot(
                             authorIsGov = !isAnonPost && aTier.isGov,
                             campus = KruzSupabaseClient.optClean(r, "campus") ?: campus,
                             timeAgo = fmtRelativeTime(rawCreated),
+                            createdAtIso = rawCreated.orEmpty(),
                             flair = KruzSupabaseClient.optClean(r, "flair") ?: if (isAnonPost) "Anonymous" else "",
                             flairId = KruzSupabaseClient.optClean(r, "flair_id"),
                             flairColor = KruzSupabaseClient.optClean(r, "flair_color"),
@@ -3235,6 +3237,7 @@ fun KruzAppRoot(
                     edited = !m.isNull("edited_at") && m.optString("edited_at").isNotBlank(),
                     unsent = unsent,
                     status = m.optString("status", "sent"),
+                    createdAtIso = m.optString("created_at", ""),
                 ),
             )
         }

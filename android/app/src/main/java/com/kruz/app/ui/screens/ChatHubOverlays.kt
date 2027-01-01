@@ -1286,7 +1286,7 @@ internal fun ChatMessageActionAndCallOverlays(
                                     Icon(KruzIcons.LinkSimple, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(16.dp))
                                 }
                             }
-                            if (menuIsMine && !menuMsg.isVoiceNote) {
+                            if (menuIsMine && !menuMsg.isVoiceNote && (menuMsg.createdAtIso.isBlank() || com.kruz.app.util.isWithinKruzEditWindow(menuMsg.createdAtIso))) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

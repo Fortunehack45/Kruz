@@ -4,6 +4,7 @@ import { recordPostAnalyticsEvent } from '../services/kruzApi';
 import { EmbeddedSpaceCard } from './CreateSpaceModal';
 import type { AudioSpace, PostMediaItem, PostReply, PulsePost, RepostedCommentItem, UserProfile } from '../types';
 import { fmtCompactCount } from '../utils/formatCount';
+import { isWithinEditWindow } from '../utils/editWindow';
 import { Avatar } from './Avatar';
 import {
   AffiliateBadge,
@@ -246,7 +247,7 @@ export const PulsePostCard = memo(function PulsePostCard({
                 },
               ]
             : []),
-          ...(onEditPost
+          ...(onEditPost && isWithinEditWindow(post.createdAt)
             ? [
                 {
                   label: 'Edit post',

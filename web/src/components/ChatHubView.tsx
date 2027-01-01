@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { isWithinEditWindow } from '../utils/editWindow';
 import { LinkPreviewCard } from './LinkPreviewCard';
+import { GamesHubModal } from './GamesHubModal';
+import { GameBoardModal } from './GameBoardModal';
+import { KruzCameraModal } from './KruzCameraModal';
+import { KRUZ_GAMES, parseGameInviteMarker } from '../games/types';
 import { extractFirstUrl, fetchLinkPreviewClient, shouldAutoFetchPreview, stripPreviewUrlFromText, type LinkPreviewData } from '../utils/linkPreview';
 import {
   ArrowBendUpLeft,
@@ -16,6 +21,8 @@ import {
   Copy,
   DotsThree,
   Flag,
+  Camera,
+  GameController,
   Globe,
   HandPalm,
   Hash,
@@ -534,6 +541,19 @@ export function ChatHubView({
   const [showScrollDown, setShowScrollDown] = useState(false);
   const [actionMsgId, setActionMsgId] = useState<string | null>(null);
   const [editingMsg, setEditingMsg] = useState<{ id: string; text: string } | null>(null);
+  useEffect(() => {
+    if (!editingMsg || !openThreadId) return;
+    const activeThread = threads.find((x) => x.id === openThreadId);
+    if (!activeThread) return;
+    const msg = activeThread.messages.find((m) => m.id === editingMsg.id);
+    if (msg && !isWithinEditWindow(msg.createdAtIso, nowTick)) {
+      setEditingMsg(null);
+      setDraft('');
+    }
+  }, [editingMsg, nowTick, openThreadId, threads]);
+  const [showGamesHub, setShowGamesHub] = useState(false);
+  const [activeGameSessionId, setActiveGameSessionId] = useState<string | null>(null);
+  const [showArCamera, setShowArCamera] = useState(false);
   const [showNewSheet, setShowNewSheet] = useState(false);
   const [showCreateGroup, setShowCreateGroup] = useState(false);
   const [editingGroup, setEditingGroup] = useState<ChatThread | null>(null);
@@ -1889,6 +1909,36 @@ export function ChatHubView({
                                     );
                                   })() : (() => {
                                     const rawMsgText = displayText || m.text;
+                                    const gameInvite = parseGameInviteMarker(rawMsgText);
+                                    if (gameInvite) {
+                                      const gm = KRUZ_GAMES.find((g) => g.id === gameInvite.gameType);
+                                      return (
+                                        <div
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setActiveGameSessionId(gameInvite.sessionId);
+                                          }}
+                                          style={{
+                                            minWidth: 200,
+                                            padding: '10px 12px',
+                                            borderRadius: 14,
+                                            background: isMine ? 'rgba(0,0,0,0.22)' : 'var(--bg-subtle)',
+                                            border: '1px solid rgba(255,79,4,0.42)',
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            gap: 6,
+                                            cursor: 'pointer',
+                                            textAlign: 'left',
+                                          }}
+                                        >
+                                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 800, color: '#FF7A45' }}>
+                                            <GameController size={14} weight="fill" /> KRUZ ARCADE
+                                          </div>
+                                          <div style={{ fontSize: 14.5, fontWeight: 800 }}>{gm?.label || gameInvite.gameType}</div>
+                                          <div style={{ fontSize: 12, opacity: 0.78 }}>{isMine ? 'Tap to open match' : 'Tap to accept & play'}</div>
+                                        </div>
+                                      );
+                                    }
                                     const msgBody = m.linkPreview ? stripPreviewUrlFromText(rawMsgText, m.linkPreview) : rawMsgText;
                                     return (
                                       <span style={{ display: 'flex', flexDirection: 'column', gap: msgBody ? 4 : 0 }}>
@@ -2043,8 +2093,10 @@ export function ChatHubView({
         {showAttach && (
           <div className="kchat-strip h-scroll">
             {[
+              { label: 'Camera', icon: <Camera size={14} color="var(--brand)" />, act: () => setShowArCamera(true) },
               { label: 'Photo', icon: <ImageIcon size={14} color="var(--brand)" />, act: () => photoInputRef.current?.click() },
               { label: 'Video', icon: <VideoCamera size={14} color="var(--brand)" />, act: () => videoInputRef.current?.click() },
+              { label: 'Game', icon: <GameController size={14} weight="fill" color="var(--brand)" />, act: () => setShowGamesHub(true) },
               { label: 'Voice', icon: <Microphone size={14} color="var(--brand)" />, act: () => { void startVoiceRecording(); } },
               ...(openThread?.type === 'dm' && onSendMoneyInChat ? [{ label: 'Send ₦', icon: <Coins size={14} weight="fill" color="var(--emerald)" />, act: () => onSendMoneyInChat(openThread) }] : []),
               { label: 'Location', icon: <MapPin size={14} color="var(--brand)" />, act: () => { setShowLocationModal(true); navigator.geolocation?.getCurrentPosition((pos) => setLocCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }), () => {}); } },
@@ -2386,7 +2438,7 @@ export function ChatHubView({
                     <Copy size={17} /> Copy text
                   </button>
                 )}
-                {isMine && !target.isVoiceNote && (
+                {isMine && !target.isVoiceNote && isWithinEditWindow(target.createdAtIso, nowTick) && (
                   <button
                     type="button"
                     className="kchat-action-row"
@@ -3226,6 +3278,36 @@ export function ChatHubView({
           authUserId={authUserId}
           onClose={() => setShowSquareManage(false)}
           onUpdated={() => onRefreshChats?.()}
+          onToast={onToast}
+        />
+      )}
+      {showGamesHub && (
+        <GamesHubModal
+          campus={campus}
+          conversationId={openThread?.id || null}
+          onOpenGame={(sid) => {
+            setShowGamesHub(false);
+            setActiveGameSessionId(sid);
+          }}
+          onClose={() => setShowGamesHub(false)}
+          onToast={(m) => onToast?.(m)}
+        />
+      )}
+      {activeGameSessionId && (
+        <GameBoardModal
+          sessionId={activeGameSessionId}
+          currentUserId={authUserId || ''}
+          onClose={() => setActiveGameSessionId(null)}
+          onToast={(m) => onToast?.(m)}
+        />
+      )}
+      {showArCamera && (
+        <KruzCameraModal
+          onCapture={({ file, previewUrl, type }) => {
+            setStagedMedia({ file, previewUrl, kind: type === 'video' ? 'video' : 'image' });
+            setShowArCamera(false);
+          }}
+          onClose={() => setShowArCamera(false)}
           onToast={onToast}
         />
       )}

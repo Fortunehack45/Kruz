@@ -279,7 +279,7 @@ fun PulseFeedScreen(
             val isPinned = pinnedPostId == post.id
             val curPerm = replyPermMap[post.id] ?: "Everyone"
             return buildList {
-                if (onEditPost != null) {
+                if (onEditPost != null && com.kruz.app.util.isWithinKruzEditWindow(post.createdAtIso.ifBlank { post.timestampFull })) {
                     add(
                         KruzMenuAction("Edit post", KruzIcons.PencilSimpleLine) {
                             onEditPost(post)

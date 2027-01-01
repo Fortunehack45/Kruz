@@ -155,6 +155,8 @@ export interface StorySlide {
   viewsCount?: number;
   viewers?: string[];
   viewerItems?: StoryViewerRow[];
+  stickers?: Array<{ id: string; type: 'poll' | 'question' | 'slider'; prompt: string; options?: string[]; emoji?: string }>;
+  filterId?: string;
 }
 
 export interface StoryGroup {
@@ -185,6 +187,7 @@ export interface PostReply {
   >;
   body: string;
   timeAgo: string;
+  createdAt?: string;
   likes: number;
   liked?: boolean;
   reposts?: number;
@@ -208,6 +211,7 @@ export interface PulsePost {
   deletedReason?: 'author' | 'moderator' | 'suspended' | 'system' | 'not_found';
   collabUsers?: Pick<UserProfile, 'name' | 'initials' | 'avatarUrl' | 'accentColor'>[];
   timeAgo: string;
+  createdAt?: string;
   timestampFull?: string;
   body: string;
   category: 'for-you' | 'campus' | 'following';
@@ -290,6 +294,7 @@ export interface SquadComment {
   affiliatedOrgAvatarUrl?: string;
   campus: string;
   timeAgo: string;
+  createdAt?: string;
   body: string;
   score: number;
   downvotes?: number;
@@ -323,6 +328,7 @@ export interface SquadPost {
   authorIsGov?: boolean;
   campus: string;
   timeAgo: string;
+  createdAt?: string;
   flair: string;
   flairId?: string | null;
   flairColor?: string | null;

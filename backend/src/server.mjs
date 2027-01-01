@@ -1,6 +1,10 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { sendPasswordResetEmail } from './mailer.mjs';
 import { attachRtcSignaling, getIceServers } from './rtcSignaling.mjs';
 import {
   computeAffinityV16,
@@ -24,6 +28,8 @@ import {
   fetchProfileForOg,
   fetchServiceTable,
   fetchSupabaseTable,
+  findProfileEmailByIdentifierAdmin,
+  generateRecoveryLinkAdmin,
   getAuthUserByIdAdmin,
   hasServiceRoleKey,
   hashPhoneE164,
@@ -35,6 +41,7 @@ import {
   resolveKruzPass,
   signInWithPassword,
   signUpWithPassword,
+  triggerSupabaseRecover,
   updateProfile,
   createStorageSignedUrlAdmin,
   deleteStorageObjectAdmin,
@@ -2768,6 +2775,116 @@ const server = http.createServer(async (req, res) => {
         return sendJson(req, res, login.status || 401, { ok: false, error: sanitizeUserError(login.error, 'Incorrect email or password.') });
       }
       return sendJson(req, res, 200, { ok: true, ...login.data });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/auth/forgot-password') {
+      const body = await readJsonBody(req);
+      const identifier = String(body.identifier || body.email || body.username || '').trim();
+      if (!identifier || identifier.length < 3 || identifier.length > 160) {
+        return sendJson(req, res, 400, { ok: false, error: 'Enter your account email or @username.' });
+      }
+      const ipKey = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'anon').split(',')[0].trim();
+      const rlKey = `fp:${ipKey}:${identifier.toLowerCase()}`;
+      if (!globalThis.__kruzForgotRl) globalThis.__kruzForgotRl = new Map();
+      const rlNow = Date.now();
+      const rlRec = globalThis.__kruzForgotRl.get(rlKey);
+      if (rlRec && rlNow - rlRec.start < 15 * 60_000) {
+        if (rlRec.count >= 5) {
+          return sendJson(req, res, 429, { ok: false, error: 'Too many reset requests. Please wait a few minutes and try again.' });
+        }
+        rlRec.count += 1;
+      } else {
+        globalThis.__kruzForgotRl.set(rlKey, { start: rlNow, count: 1 });
+        if (globalThis.__kruzForgotRl.size > 2000) globalThis.__kruzForgotRl.clear();
+      }
+
+      const redirectTo = 'https://app.kruzsocial.xyz?reset_password=1';
+      const { email, handle } = await findProfileEmailByIdentifierAdmin(identifier);
+      if (!email || !email.includes('@')) {
+        // Non-enumerating safe response
+        return sendJson(req, res, 200, { ok: true, message: 'If an account matches, a password reset link has been sent.' });
+      }
+
+      if (process.env.RESEND_API_KEY) {
+        const linkRes = await generateRecoveryLinkAdmin(email, redirectTo);
+        if (linkRes.ok && linkRes.actionLink) {
+          const mailRes = await sendPasswordResetEmail({ to: email, resetUrl: linkRes.actionLink, handle });
+          if (mailRes.ok) {
+            return sendJson(req, res, 200, { ok: true, message: 'Password reset link sent. Check your inbox and spam folder.' });
+          }
+          console.error('[forgot-password] Resend error:', mailRes.error);
+        }
+      }
+
+      const supaRes = await triggerSupabaseRecover(email, redirectTo);
+      if (!supaRes.ok) {
+        const errText = String(supaRes.error || '');
+        if (/535|badcredentials|username and password not accepted|smtp/i.test(errText)) {
+          console.error('[forgot-password] SMTP credentials rejected:', errText);
+          return sendJson(req, res, 503, {
+            ok: false,
+            error: 'Password reset email is temporarily unavailable while our mail server is updated. Please try signing in with Google or try again shortly.',
+          });
+        }
+        return sendJson(req, res, supaRes.status || 500, {
+          ok: false,
+          error: sanitizeUserError(supaRes.error, 'Could not send reset link right now.'),
+        });
+      }
+      return sendJson(req, res, 200, { ok: true, message: 'Password reset link sent. Check your inbox and spam folder.' });
+    }
+
+    const campusLogoMatch = req.method === 'GET' ? url.pathname.match(/^\/v1\/campus-logo\/([A-Za-z0-9_-]{2,24})$/) : null;
+    if (campusLogoMatch) {
+      const code = campusLogoMatch[1].toUpperCase();
+      if (!globalThis.__kruzCampusLogoMap) {
+        try {
+          const mapPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'campusLogoMap.json');
+          globalThis.__kruzCampusLogoMap = JSON.parse(fs.readFileSync(mapPath, 'utf8'));
+        } catch {
+          globalThis.__kruzCampusLogoMap = {};
+        }
+      }
+      const targetUrl = globalThis.__kruzCampusLogoMap[code];
+      if (!targetUrl) {
+        res.writeHead(404, { 'Content-Type': 'text/plain', 'Cache-Control': 'public, max-age=3600' });
+        return res.end('Not found');
+      }
+      if (!globalThis.__kruzCampusLogoCache) globalThis.__kruzCampusLogoCache = new Map();
+      const cached = globalThis.__kruzCampusLogoCache.get(code);
+      if (cached && Date.now() - cached.ts < 86_400_000) {
+        res.writeHead(200, {
+          'Content-Type': cached.contentType,
+          'Cache-Control': 'public, max-age=604800',
+          'Access-Control-Allow-Origin': '*',
+        });
+        return res.end(cached.buf);
+      }
+      try {
+        const imgRes = await fetch(targetUrl, {
+          headers: { 'User-Agent': 'KruzApp/1.0 (+https://kruzsocial.xyz)' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!imgRes.ok) {
+          res.writeHead(404, { 'Content-Type': 'text/plain' });
+          return res.end('Upstream unavailable');
+        }
+        const contentType = imgRes.headers.get('content-type') || 'image/png';
+        const buf = Buffer.from(await imgRes.arrayBuffer());
+        if (buf.length > 0 && buf.length <= 2 * 1024 * 1024) {
+          if (globalThis.__kruzCampusLogoCache.size > 150) globalThis.__kruzCampusLogoCache.clear();
+          globalThis.__kruzCampusLogoCache.set(code, { buf, contentType, ts: Date.now() });
+        }
+        res.writeHead(200, {
+          'Content-Type': contentType,
+          'Cache-Control': 'public, max-age=604800',
+          'Access-Control-Allow-Origin': '*',
+        });
+        return res.end(buf);
+      } catch {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        return res.end('Fetch failed');
+      }
     }
 
     if (req.method === 'POST' && (url.pathname === '/v1/auth/phone-signup' || url.pathname === '/api/auth/phone-signup')) {

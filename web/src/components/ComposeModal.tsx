@@ -3,6 +3,7 @@ import {
   At,
   Broadcast,
   CalendarBlank,
+  Camera,
   CameraRotate,
   CaretDown,
   ChartBar,
@@ -30,6 +31,7 @@ import { LinkPreviewCard } from './LinkPreviewCard';
 import { extractFirstUrl, fetchLinkPreviewClient, shouldAutoFetchPreview, type LinkPreviewData } from '../utils/linkPreview';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions } from './RichText';
 import { useDraggableSheet } from './useDraggableSheet';
+import { KruzCameraModal } from './KruzCameraModal';
 
 type ComposeMode = 'post' | 'reel' | 'squad';
 
@@ -165,6 +167,7 @@ export function ComposeModal({
   });
   const [activeThreadIdx, setActiveThreadIdx] = useState(0);
   const [showGallery, setShowGallery] = useState(false);
+  const [showArCamera, setShowArCamera] = useState(false);
   const [mediaTrayTab, setMediaTrayTab] = useState<'photos' | 'videos'>('photos');
   const [addPoll, setAddPoll] = useState(Boolean(initialDraft?.poll_json?.options?.length || editingScheduled?.poll_json?.options?.length));
   const [pollOpts, setPollOpts] = useState<string[]>(() => {
@@ -1868,6 +1871,20 @@ export function ComposeModal({
                 className="icon-btn"
                 onClick={() => {
                   if (mode === 'post' && addPoll && safeActiveIdx === 0) {
+                    onToast('Remove the poll to attach photos');
+                  } else {
+                    setShowArCamera(true);
+                  }
+                }}
+                aria-label="Take photo with camera"
+                title="Take photo / AR filters"
+              >
+                <Camera size={21} weight="regular" color="var(--ink-secondary)" />
+              </button>
+              <button
+                className="icon-btn"
+                onClick={() => {
+                  if (mode === 'post' && addPoll && safeActiveIdx === 0) {
                     onToast('Remove the poll to attach a video');
                   } else {
                     setMediaTrayTab('videos');
@@ -2062,6 +2079,32 @@ export function ComposeModal({
           }}
           onToast={onToast}
           onClose={() => setShowManageFlairs(false)}
+        />
+      )}
+      {showArCamera && (
+        <KruzCameraModal
+          onClose={() => setShowArCamera(false)}
+          onToast={onToast}
+          onCapture={({ previewUrl, type, filterId }) => {
+            setShowArCamera(false);
+            if (mode === 'post') {
+              setThreadItems((prev) =>
+                prev.map((it, idx) =>
+                  idx === safeActiveIdx && it.mediaItems.length < 4
+                    ? { ...it, mediaItems: [...it.mediaItems, { url: previewUrl, type }] }
+                    : it,
+                ),
+              );
+              onToast(filterId !== 'none' ? 'Captured with lens' : 'Captured from camera');
+            } else if (mode === 'squad') {
+              setSquadMedia((prev) => (prev.length < 4 ? [...prev, { url: previewUrl, type }] : prev));
+              onToast(filterId !== 'none' ? 'Captured with lens' : 'Captured from camera');
+            } else if (mode === 'reel') {
+              setReelVideoUrl(previewUrl);
+              setReelReady(true);
+              onToast('Reel media captured');
+            }
+          }}
         />
       )}
     </div>

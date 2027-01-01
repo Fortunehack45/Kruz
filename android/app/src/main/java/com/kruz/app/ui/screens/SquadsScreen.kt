@@ -242,7 +242,7 @@ fun SquadsScreen(
     fun squadMenuActions(post: SquadThreadItem): List<KruzMenuAction> = buildList {
         val isMine = currentUserHandle.isNotBlank() && post.author.equals(currentUserHandle, ignoreCase = true)
         if (isMine) {
-            if (onEditPost != null) {
+            if (onEditPost != null && com.kruz.app.util.isWithinKruzEditWindow(post.createdAtIso)) {
                 add(
                     KruzMenuAction("Edit post", KruzIcons.PencilSimpleLine) {
                         onEditPost(post)

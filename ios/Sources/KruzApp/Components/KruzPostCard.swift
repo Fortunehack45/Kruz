@@ -479,9 +479,11 @@ struct KruzPulsePostCard: View, Equatable {
             actions.append(KruzMenuAction(title: post.isPinned ? "Unpin from profile" : "Pin to profile", systemIcon: "pin") {
                 onTogglePin(post)
             })
-            actions.append(KruzMenuAction(title: "Edit post (15m window)", systemIcon: "pencil") {
-                onEditPost(post)
-            })
+            if KruzEditWindow.isEditable(createdAt: post.createdAtIso) {
+                actions.append(KruzMenuAction(title: "Edit post", systemIcon: "pencil") {
+                    onEditPost(post)
+                })
+            }
             actions.append(KruzMenuAction(title: "Delete post", systemIcon: "trash", destructive: true) {
                 onDeletePost(post)
             })

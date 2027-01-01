@@ -5,7 +5,7 @@ const MAX_FRAME_BYTES = 256 * 1024;
 const MAX_PEERS_PER_ROOM = 64;
 const MAX_WRITABLE_BYTES = 512 * 1024;
 const PONG_TIMEOUT_MS = 60_000;
-const ROOM_RE = /^(call|space|vibe):[A-Za-z0-9_-]{4,80}$/;
+const ROOM_RE = /^(call|space|vibe|game):[A-Za-z0-9_-]{4,80}$/;
 const ALLOWED_SIGNAL_KEYS = new Set([
   'type',
   'to',
@@ -16,6 +16,11 @@ const ALLOWED_SIGNAL_KEYS = new Set([
   'emoji',
   'reaction',
   'handRaised',
+  'move',
+  'gameState',
+  'rematch',
+  'clockSync',
+  'drawOffer',
 ]);
 
 /**

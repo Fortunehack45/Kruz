@@ -27,13 +27,14 @@ export function HeroSection({ onOpenDownload, onOpenWaitlist }: HeroSectionProps
       <div className="flex-1 flex flex-col justify-center items-start px-6 sm:px-12 lg:pl-16 xl:pl-20 lg:pr-10 pt-28 pb-12 lg:py-24 z-10">
         <div className="max-w-[630px] animate-yubo-fade-slide">
           <h1 className="font-yubo-display text-[#0C0C0E] text-[48px] sm:text-[68px] lg:text-[74px] xl:text-[88px] leading-[0.88] tracking-[-0.03em]">
-            <span className="block sm:whitespace-nowrap">Find your</span>
-            <span className="block">squad</span>
+            <span className="block sm:whitespace-nowrap">Your campus.</span>
+            <span className="block">Your people.</span>
           </h1>
 
           <p className="mt-7 sm:mt-8 text-[#0C0C0E] text-[17px] sm:text-[20px] font-medium leading-[1.32] max-w-[540px]">
-            Posts, campus Squads, Reels, live audio Spaces, and direct creator support.
-            One fast social app built for Android, iOS, and the web.
+            Built for university students &amp; Gen Z across 523+ campuses. Drop campus gist,
+            shoot Stories with AR lenses, go live in Spaces, catch a low-key Spark, and play
+            Chess or Checkers right in your DMs.
           </p>
 
           <div className="mt-8 sm:mt-9 flex flex-wrap items-center gap-3.5">

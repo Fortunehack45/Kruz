@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { isWithinEditWindow } from '../utils/editWindow';
 import { useVirtualList } from '../hooks/useVirtualList';
 import { applyAuthorDiversityFast, computeAffinityV16, rankForYouV16Batch } from '../engine/rustCore';
 import {
@@ -302,7 +303,7 @@ export function PulseFeedView({
       const isPinned = pinnedPostId === post.id;
       const curPerm = replyPermMap[post.id] || 'Everyone';
       return [
-        ...(onEditPost
+        ...(onEditPost && isWithinEditWindow(post.createdAt)
           ? [
               {
                 label: 'Edit post',
@@ -382,7 +383,7 @@ export function PulseFeedView({
         (currentUser.handle && normHandle(reply.author.handle) === normHandle(currentUser.handle)),
     );
     return [
-      ...(isSelf && onEditReply
+      ...(isSelf && onEditReply && isWithinEditWindow(reply.createdAt)
         ? [
             {
               label: 'Edit reply',
