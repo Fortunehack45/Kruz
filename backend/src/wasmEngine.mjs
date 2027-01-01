@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const wasmPath = path.resolve(__dirname, '..', 'wasm', 'kruz_core.wasm');
 
-const SCRATCH_SLOTS = 8192;
+const SCRATCH_SLOTS = 16384;
 
 let exportsObj = null;
 let scratchPtr = 0;
@@ -49,7 +49,7 @@ export function isWasmLoaded() {
 }
 
 export function getEngineVersion() {
-  return exportsObj ? exportsObj.kruz_engine_version() : 170;
+  return exportsObj ? exportsObj.kruz_engine_version() : 180;
 }
 
 export function computeAffinityV16({
@@ -70,6 +70,60 @@ export function computeAffinityV16({
     Number(authorEngagements ?? 0),
     Number(topicWeight ?? 0),
   );
+}
+
+export function quoteLinearBundle({ supply = 10, buyBudgetKz = 25, sellShares = 0, holdShares = 0, avgEntryKz = 0, feeFrac = 0.03 }) {
+  exportsObj.kruz_kz_linear_quote_bundle(supply, buyBudgetKz, sellShares, holdShares, avgEntryKz, feeFrac);
+  const v = getScratch();
+  return {
+    spot: v[0],
+    buyShares: v[1],
+    newSpotAfterBuy: v[2],
+    sellProceeds: v[3],
+    positionValue: v[4],
+    unrealizedPnl: v[5],
+    roiPct: v[6],
+    marketCap: v[7],
+  };
+}
+
+export function rankReelsFused(items) {
+  const arr = Array.isArray(items) ? items : [];
+  if (arr.length === 0) return [];
+  const scratch = getScratch();
+  const maxBatch = Math.floor(SCRATCH_SLOTS / 16);
+  const out = new Array(arr.length);
+  let offset = 0;
+  while (offset < arr.length) {
+    const chunk = Math.min(maxBatch, arr.length - offset);
+    for (let i = 0; i < chunk; i += 1) {
+      const it = arr[offset + i];
+      const b = i * 16;
+      scratch[b] = Number(it.watchRatio ?? 1);
+      scratch[b + 1] = Number(it.rewatches ?? 0);
+      scratch[b + 2] = Number(it.avgWatchSecs ?? it.dwellSecs ?? 10);
+      scratch[b + 3] = Number(it.likes ?? 0);
+      scratch[b + 4] = Number(it.comments ?? 0);
+      scratch[b + 5] = Number(it.shares ?? 0);
+      scratch[b + 6] = Number(it.saves ?? 0);
+      scratch[b + 7] = Number(it.skips ?? 0);
+      scratch[b + 8] = Number(it.ageHours ?? 1);
+      scratch[b + 9] = it.isFollowing ? 1 : 0;
+      scratch[b + 10] = it.campusMatch ? 1 : 0;
+      scratch[b + 11] = Number(it.interestOverlap ?? 0);
+      scratch[b + 12] = Number(it.authorDwellSecs ?? 0);
+      scratch[b + 13] = Number(it.authorSkips ?? 0);
+      scratch[b + 14] = Number(it.authorEngagements ?? 0);
+      scratch[b + 15] = Number(it.topicWeight ?? 0);
+    }
+    exportsObj.kruz_rank_reels_v18_fused_batch(chunk);
+    for (let i = 0; i < chunk; i += 1) {
+      const idx = offset + i;
+      out[idx] = { item: arr[idx], idx, score: Number(scratch[i].toFixed(6)) };
+    }
+    offset += chunk;
+  }
+  return out.sort((a, b) => b.score - a.score || a.idx - b.idx);
 }
 
 export function quoteBundle({ supply = 10, buyBudgetKz = 25, sellShares = 0, holdShares = 0, avgEntryKz = 0 }) {
@@ -119,8 +173,8 @@ export function rankForYou(items) {
     offset += chunk;
   }
 
-  // Author diversity decay via WASM zero-alloc index sorter (up to 512 items)
-  if (arr.length <= 512 && typeof exportsObj.kruz_apply_author_diversity_indices === 'function') {
+  // Author diversity decay via WASM zero-alloc index sorter (up to 1024 items)
+  if (arr.length <= 1024 && typeof exportsObj.kruz_apply_author_diversity_indices === 'function') {
     for (let i = 0; i < arr.length; i += 1) {
       const b = i * 2;
       scratch[b] = Number.isFinite(scores[i]) ? scores[i] : 0;

@@ -99,6 +99,8 @@ import {
   sendMessage,
   sendMessageDetailed,
   sendPasswordResetEmailWeb,
+  setGroupJoinNotifications,
+  setGroupSlowMode,
   setSquadVote,
   startScheduledSpace,
   submitAccountAppeal,
@@ -250,7 +252,7 @@ function ConnectedToast({
   isChatRoomOpen: boolean;
 }) {
   const { chromeHidden } = useChrome();
-  if (!toastMsg) return null;
+  if (!toastMsg || !toastMsg.trim()) return null;
   return (
     <div
       className="toast"
@@ -543,6 +545,44 @@ export function App() {
   const [editTarget, setEditTarget] = useState<EditContentTarget | null>(null);
   const [editHistoryTarget, setEditHistoryTarget] = useState<EditHistoryTarget | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const pauseBackgroundMedia = () => {
+      const pipEl = document.pictureInPictureElement;
+      const nodes = document.querySelectorAll<HTMLMediaElement>('video, audio');
+      nodes.forEach((el) => {
+        if (pipEl && (el === pipEl || pipEl.contains(el))) return;
+        if (el.closest('[data-kruz-call="true"]') || el.dataset.kruzCall === 'true') return;
+        if (!el.paused) {
+          try {
+            el.pause();
+          } catch {
+            // ignore playback pause errors on detached elements
+          }
+        }
+      });
+      window.dispatchEvent(new CustomEvent('kruz:pause-background-media'));
+    };
+    const onVisibility = () => {
+      if (document.hidden) pauseBackgroundMedia();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', pauseBackgroundMedia);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', pauseBackgroundMedia);
+    };
+  }, []);
 
   const isPremiumPlus = Boolean(user.subscriptionTier && user.subscriptionTier !== 'free');
   const openEditContent = (target: EditContentTarget) => {
@@ -1669,9 +1709,19 @@ export function App() {
   }, [authUserId]);
 
   const showToast = (msg: string) => {
-    const clean = sanitizeToastMessage(msg);
+    const trimmed = (msg || '').trim();
+    if (!trimmed) return;
+    const clean = sanitizeToastMessage(trimmed).trim();
+    if (!clean) return;
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
     setToastMsg(clean);
-    window.setTimeout(() => setToastMsg((cur) => (cur === clean ? null : cur)), 2400);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToastMsg(null);
+    }, 3000);
   };
 
   const shareFriends: ShareFriendContact[] = threads.slice(0, 20).map((t) => ({
@@ -3063,6 +3113,22 @@ export function App() {
           }
         }}
       >
+        <ConnectedToast
+          toastMsg={toastMsg}
+          onClear={() => {
+            if (toastTimerRef.current !== null) {
+              window.clearTimeout(toastTimerRef.current);
+              toastTimerRef.current = null;
+            }
+            setToastMsg(null);
+          }}
+          showBottomBar={!authStage && showBottomBar}
+          autoHideBottomBar={autoHideBottomBar}
+          hasActiveSpace={Boolean(activeSpace)}
+          isFullBleed={isFullBleed}
+          isThreadOpen={isThreadOpen}
+          isChatRoomOpen={isChatRoomOpen}
+        />
         {authStage ? (
           <Suspense fallback={null}>
             <OnboardingAuth
@@ -3142,17 +3208,6 @@ export function App() {
           </Suspense>
         ) : (
         <>
-        <ConnectedToast
-          toastMsg={toastMsg}
-          onClear={() => setToastMsg(null)}
-          showBottomBar={showBottomBar}
-          autoHideBottomBar={autoHideBottomBar}
-          hasActiveSpace={Boolean(activeSpace)}
-          isFullBleed={isFullBleed}
-          isThreadOpen={isThreadOpen}
-          isChatRoomOpen={isChatRoomOpen}
-        />
-
         {showTopBar && (
           <ConnectedTopBar
             activeTab={activeTab}
@@ -4655,6 +4710,45 @@ export function App() {
                   currentUserIsGov={user.subscriptionTier === 'gov_school' || Boolean(user.isGov)}
                   currentUserAffiliatedOrg={user.affiliatedOrg}
                   currentUserAffiliatedOrgAvatarUrl={user.affiliatedOrgAvatarUrl}
+                  onToggleJoinAlerts={(tid, enabled) => {
+                    const cur = threads.find((t) => t.id === tid);
+                    if (!cur) return;
+                    const prevVal = cur.notifyMemberJoins !== false;
+                    setThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, notifyMemberJoins: enabled } : t)));
+                    if (authUserId && isUuid(tid)) {
+                      void setGroupJoinNotifications(tid, enabled).then((res) => {
+                        if (!res.ok) {
+                          setThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, notifyMemberJoins: prevVal } : t)));
+                          showToast(res.error || 'Could not update member alert setting.');
+                        } else {
+                          showToast(enabled ? 'New member alerts enabled' : 'New member alerts turned off');
+                        }
+                      });
+                    } else {
+                      showToast(enabled ? 'New member alerts enabled' : 'New member alerts turned off');
+                    }
+                  }}
+                  onSetGroupSlowMode={(tid, seconds) => {
+                    const cur = threads.find((t) => t.id === tid);
+                    if (!cur) return;
+                    const prevVal = cur.slowModeSeconds || 0;
+                    const label = seconds <= 0
+                      ? 'Slow mode turned off'
+                      : `Slow mode set to ${seconds >= 60 && seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`}`;
+                    setThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, slowModeSeconds: seconds } : t)));
+                    if (authUserId && isUuid(tid)) {
+                      void setGroupSlowMode(tid, seconds).then((res) => {
+                        if (!res.ok) {
+                          setThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, slowModeSeconds: prevVal } : t)));
+                          showToast(res.error || 'Could not update slow mode.');
+                        } else {
+                          showToast(label);
+                        }
+                      });
+                    } else {
+                      showToast(label);
+                    }
+                  }}
                   onTogglePinThread={(tid) => {
                     const cur = threads.find((t) => t.id === tid);
                     if (!cur) return;
@@ -4958,7 +5052,8 @@ export function App() {
                           );
                           const rawErr = res.error || '';
                           const cleanMsg =
-                            rawErr.includes('square_slow_mode') ? rawErr.replace(/^.*square_slow_mode:\s*/i, '')
+                            rawErr.includes('group_slow_mode') ? rawErr.replace(/^.*group_slow_mode:\s*/i, '')
+                            : rawErr.includes('square_slow_mode') ? rawErr.replace(/^.*square_slow_mode:\s*/i, '')
                             : rawErr.includes('square_muted') ? 'You are currently timed out in The Square.'
                             : rawErr.includes('square_read_only') ? 'The Square is currently read-only.'
                             : rawErr.includes('square_banned') ? 'You have been removed from The Square.'

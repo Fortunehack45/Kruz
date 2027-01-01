@@ -106,6 +106,8 @@ internal fun ChatHubRoomInfoView(
     onMutedThreadIdsChange: (Set<String>) -> Unit,
     onPinnedThreadIdsChange: (Set<String>) -> Unit,
     onTogglePinThread: (String) -> Unit = {},
+    onToggleJoinAlerts: (String, Boolean) -> Unit = { _, _ -> },
+    onSetGroupSlowMode: (String, Int) -> Unit = { _, _ -> },
     pinnedChatsCount: Int = 0,
     maxPinnedChats: Int = 3,
     onBlockedThreadIdsChange: (Set<String>) -> Unit,
@@ -405,7 +407,12 @@ internal fun ChatHubRoomInfoView(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("Members & roles", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (openThread.isGlobalSquare) "Members" else "Members & roles",
+                                    color = p.inkPrimary,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
                                 Text(
                                     "${if (groupMembers.isNotEmpty()) groupMembers.size else openThread.memberCount}",
                                     color = p.inkMuted,
@@ -419,7 +426,8 @@ internal fun ChatHubRoomInfoView(
                                 Text("No members loaded yet.", color = p.inkMuted, fontSize = 12.5.sp)
                             } else {
                                 groupMembers.forEach { member ->
-                                    val canManage = openThread.isAdmin &&
+                                    val canManage = !openThread.isGlobalSquare &&
+                                        openThread.isAdmin &&
                                         member.role != "owner" &&
                                         member.userId.isNotBlank() &&
                                         member.userId != KruzSupabaseClient.currentUserId
@@ -454,7 +462,7 @@ internal fun ChatHubRoomInfoView(
                                             Text("@${member.handle}", color = p.inkMuted, fontSize = 12.sp)
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            if (member.role != "member" && member.role.isNotBlank()) {
+                                            if (!openThread.isGlobalSquare && member.role != "member" && member.role.isNotBlank()) {
                                                 Text(
                                                     member.role.replaceFirstChar { it.uppercase() },
                                                     color = p.brand,
@@ -656,6 +664,31 @@ internal fun ChatHubRoomInfoView(
                                     .padding(horizontal = 10.dp, vertical = 3.dp),
                             )
                         }
+                        if (openThread?.type == "group" && !openThread.isGlobalSquare) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f).padding(end = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(KruzIcons.UsersThree, contentDescription = null, tint = if (openThread.notifyMemberJoins) p.brand else p.inkPrimary, modifier = Modifier.size(18.dp))
+                                Column {
+                                    Text("New member alerts", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                                    Text("Notify when members join", color = p.inkMuted, fontSize = 11.sp)
+                                }
+                            }
+                            KruzSwitch(
+                                checked = openThread.notifyMemberJoins,
+                                onCheckedChange = { checked -> onToggleJoinAlerts(openThread.id, checked) },
+                            )
+                        }
+                        }
                         if (openThread?.isGlobalSquare != true) {
                         Row(
                             modifier = Modifier
@@ -702,6 +735,61 @@ internal fun ChatHubRoomInfoView(
                                     Text("Mark as unread", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
                                 }
                                 Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(13.dp))
+                            }
+                        }
+                    }
+                }
+
+                // Admin Slow Mode Card (non-Square groups only; Square lives in Manage Square)
+                if (openThread?.type == "group" && !openThread.isGlobalSquare && openThread.isAdmin) {
+                    item(key = "info-group-slowmode") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(p.bgSubtle)
+                                .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text("Slow mode", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("Cooldown per member between messages (admins exempt)", color = p.inkMuted, fontSize = 11.5.sp)
+                                }
+                                Text(
+                                    formatSlowModeLabel(openThread.slowModeSeconds),
+                                    color = if (openThread.slowModeSeconds > 0) p.brand else p.inkMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (openThread.slowModeSeconds > 0) p.brand.copy(alpha = 0.14f) else p.bgCard)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                listOf(0, 10, 15, 30, 60, 120, 300).forEach { sec ->
+                                    val sel = openThread.slowModeSeconds == sec
+                                    Text(
+                                        formatSlowModeLabel(sec),
+                                        color = if (sel) p.btnSolidInk else p.inkSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (sel) p.btnSolidBg else p.bgCard)
+                                            .clickable { onSetGroupSlowMode(openThread.id, sec) }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
                             }
                         }
                     }

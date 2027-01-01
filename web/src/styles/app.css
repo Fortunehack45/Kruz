@@ -4829,7 +4829,7 @@ img { display: block; }
     flex: 1 1 auto;
     height: 100%;
     min-height: 0;
-    max-height: none;
+    max-height: min(92dvh, 760px);
     padding: 22px 26px 20px !important;
     overflow: hidden;
   }

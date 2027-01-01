@@ -16,6 +16,8 @@ import java.util.concurrent.ConcurrentHashMap
 object KruzFastCache {
     private const val TTL_MS = 5 * 60_000L
     private const val SNAP_PREFIX = "kruz_snap_v2_"
+    private const val MOD_SNAP_PREFIX = "kruz_mod_v1_"
+    private const val FEED_SNAP_PREFIX = "kruz_feed_v1_"
 
     private data class TimedEntry<T>(val value: T, val tsMs: Long)
 
@@ -162,25 +164,56 @@ object KruzFastCache {
         achievementsSummaryByHandle[key] = TimedEntry(JSONObject(summary.toString()), System.currentTimeMillis())
     }
 
+    private fun safeKey(userId: String): String = userId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+
+    private fun writeAtomic(context: Context, name: String, payload: JSONObject) {
+        runCatching {
+            val target = File(context.cacheDir, name)
+            val tmp = File(context.cacheDir, "$name.tmp")
+            tmp.writeText(payload.toString())
+            if (!tmp.renameTo(target)) {
+                target.writeText(payload.toString())
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun readJson(context: Context, name: String): JSONObject? = runCatching {
+        val file = File(context.cacheDir, name)
+        if (!file.exists()) return@runCatching null
+        val raw = file.readText()
+        if (raw.isBlank()) return@runCatching null
+        JSONObject(raw)
+    }.getOrNull()
+
     fun saveSnapshot(context: Context, userId: String, payload: JSONObject) {
         if (userId.isBlank()) return
-        runCatching {
-            val safeId = userId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
-            val file = File(context.cacheDir, "${SNAP_PREFIX}${safeId}.json")
-            file.writeText(payload.toString())
-        }
+        writeAtomic(context, "${SNAP_PREFIX}${safeKey(userId)}.json", payload)
     }
 
     fun loadSnapshot(context: Context, userId: String): JSONObject? {
         if (userId.isBlank()) return null
-        return runCatching {
-            val safeId = userId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
-            val file = File(context.cacheDir, "${SNAP_PREFIX}${safeId}.json")
-            if (!file.exists()) return@runCatching null
-            val raw = file.readText()
-            if (raw.isBlank()) return@runCatching null
-            JSONObject(raw)
-        }.getOrNull()
+        return readJson(context, "${SNAP_PREFIX}${safeKey(userId)}.json")
+    }
+
+    fun saveModerationSnapshot(context: Context, userId: String, payload: JSONObject) {
+        if (userId.isBlank()) return
+        writeAtomic(context, "${MOD_SNAP_PREFIX}${safeKey(userId)}.json", payload)
+    }
+
+    fun loadModerationSnapshot(context: Context, userId: String): JSONObject? {
+        if (userId.isBlank()) return null
+        return readJson(context, "${MOD_SNAP_PREFIX}${safeKey(userId)}.json")
+    }
+
+    fun saveFeedSnapshot(context: Context, userId: String, payload: JSONObject) {
+        if (userId.isBlank()) return
+        writeAtomic(context, "${FEED_SNAP_PREFIX}${safeKey(userId)}.json", payload)
+    }
+
+    fun loadFeedSnapshot(context: Context, userId: String): JSONObject? {
+        if (userId.isBlank()) return null
+        return readJson(context, "${FEED_SNAP_PREFIX}${safeKey(userId)}.json")
     }
 
     fun clearAll(context: Context? = null, userId: String? = null) {
@@ -191,11 +224,14 @@ object KruzFastCache {
         _followingHandles.value = emptySet()
         if (context != null) {
             runCatching {
+                val prefixes = listOf(SNAP_PREFIX, MOD_SNAP_PREFIX, FEED_SNAP_PREFIX)
                 if (!userId.isNullOrBlank()) {
-                    val safeId = userId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
-                    File(context.cacheDir, "${SNAP_PREFIX}${safeId}.json").delete()
+                    val safeId = safeKey(userId)
+                    prefixes.forEach { prefix -> File(context.cacheDir, "${prefix}${safeId}.json").delete() }
                 } else {
-                    context.cacheDir.listFiles { _, name -> name.startsWith(SNAP_PREFIX) }?.forEach { it.delete() }
+                    context.cacheDir.listFiles { _, name ->
+                        prefixes.any { name.startsWith(it) }
+                    }?.forEach { it.delete() }
                 }
             }
         }

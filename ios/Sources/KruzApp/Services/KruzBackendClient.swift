@@ -1777,6 +1777,20 @@ public final class KruzBackendClient {
         return await callRPCResult("update_the_square_settings", body: payload)
     }
 
+    public func setGroupJoinNotifications(conversationId: String, enabled: Bool) async -> Result<[String: Any], Error> {
+        await callRPCResult("set_group_join_notifications", body: [
+            "p_conversation_id": conversationId,
+            "p_enabled": enabled,
+        ])
+    }
+
+    public func setGroupSlowMode(conversationId: String, seconds: Int) async -> Result<[String: Any], Error> {
+        await callRPCResult("set_group_slow_mode", body: [
+            "p_conversation_id": conversationId,
+            "p_seconds": seconds,
+        ])
+    }
+
     public func manageSquareMember(targetUserId: String, action: String, durationMinutes: Int? = nil, reason: String = "") async -> Result<[String: Any], Error> {
         var payload: [String: Any] = [
             "p_target_user_id": targetUserId,

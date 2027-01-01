@@ -109,6 +109,15 @@ class KruzVoiceRecorder(private val context: Context) {
 
 /** Real remote/local voice note player backed by Android `MediaPlayer`. */
 class KruzVoicePlayer {
+    companion object {
+        private val activePlayers = java.util.Collections.synchronizedSet(mutableSetOf<KruzVoicePlayer>())
+
+        fun stopAll() {
+            val snapshot = synchronized(activePlayers) { activePlayers.toList() }
+            snapshot.forEach { it.stop() }
+        }
+    }
+
     private var mp: MediaPlayer? = null
     var activeId: String? = null
         private set
@@ -116,16 +125,19 @@ class KruzVoicePlayer {
     fun play(msgId: String, url: String, onFinished: () -> Unit) {
         stop()
         activeId = msgId
+        activePlayers.add(this)
         runCatching {
             val player = MediaPlayer().apply {
                 setDataSource(url)
                 setOnPreparedListener { it.start() }
                 setOnCompletionListener {
                     if (activeId == msgId) activeId = null
+                    activePlayers.remove(this@KruzVoicePlayer)
                     onFinished()
                 }
                 setOnErrorListener { _, _, _ ->
                     if (activeId == msgId) activeId = null
+                    activePlayers.remove(this@KruzVoicePlayer)
                     onFinished()
                     true
                 }
@@ -134,6 +146,7 @@ class KruzVoicePlayer {
             mp = player
         }.onFailure {
             activeId = null
+            activePlayers.remove(this)
             onFinished()
         }
     }
@@ -146,6 +159,7 @@ class KruzVoicePlayer {
     }
 
     fun stop() {
+        activePlayers.remove(this)
         runCatching { mp?.stop() }
         runCatching { mp?.release() }
         mp = null

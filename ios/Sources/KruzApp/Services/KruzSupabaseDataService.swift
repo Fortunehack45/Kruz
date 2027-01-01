@@ -1311,7 +1311,7 @@ public enum KruzSupabaseDataService {
     public static func hydrateChats(uid: String) async -> [ChatThreadItem] {
         let client = KruzBackendClient.shared
         _ = await client.ensureTheSquareMembership()
-        let memberships = await client.fetchTable("conversation_members", query: "select=conversation_id,unread_count,role,pinned,muted,snoozed_until,muted_until&user_id=eq.\(uid)")
+        let memberships = await client.fetchTable("conversation_members", query: "select=conversation_id,unread_count,role,pinned,muted,snoozed_until,muted_until,notify_member_joins&user_id=eq.\(uid)")
         let convIds = memberships.compactMap { optStr($0, "conversation_id") }
         guard !convIds.isEmpty else { return [] }
         let inList = convIds.joined(separator: ",")
@@ -1384,7 +1384,7 @@ public enum KruzSupabaseDataService {
                 rules: (c["rules"] as? [String]) ?? [],
                 inviteCode: optStr(c, "invite_code"),
                 isPublic: optBool(c, "is_public", fallback: true),
-                isAdmin: optStr(c, "created_by") == uid || (optStr(mem, "role") ?? "") == "admin",
+                isAdmin: optStr(c, "created_by") == uid || ["owner", "admin"].contains((optStr(mem, "role") ?? "").lowercased()),
                 creatorId: optStr(c, "created_by"),
                 accentHex: parseHexUInt32(optStr(c, "accent_color"), fallback: 0x2E323B),
                 lastTime: parsedMsgs.last?.time ?? "now",
@@ -1404,6 +1404,7 @@ public enum KruzSupabaseDataService {
                 isReadOnly: optBool(c, "is_read_only"),
                 myRole: (optStr(mem, "role") ?? "member").lowercased(),
                 mutedUntilIso: optStr(mem, "muted_until"),
+                notifyMemberJoins: optBool(mem, "notify_member_joins", fallback: true),
                 messages: parsedMsgs
             )
         }

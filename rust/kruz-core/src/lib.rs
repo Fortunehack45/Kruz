@@ -25,7 +25,7 @@ const KZ_CURVE_K_DIV_21: f64 = KZ_CURVE_K / 2.10;
 const KZ_PRICE_FLOOR: f64 = 0.10; // 0.10 KZ strict positive floor
 const NEG_LN2_DIV_24: f64 = -core::f64::consts::LN_2 / 24.0;
 const DEFAULT_FEE_FRAC: f64 = 0.03;
-const SCRATCH_LEN: usize = 8192;
+const SCRATCH_LEN: usize = 16384;
 
 #[cfg(target_arch = "wasm32")]
 /// Static 4096-slot (32 KB) f64 scratch buffer for zero-allocation WASM batch I/O.
@@ -62,13 +62,13 @@ fn sanitize_finite(x: f64) -> f64 {
     if x.is_finite() { x } else { 0.0 }
 }
 
-/// Engine ABI version (170 = v1.7.0 with 8192-slot scratch buffer, O(n log n) zero-alloc diversity, batch JNI).
+/// Engine ABI version (180 = v1.8.0 with 16384-slot scratch buffer, fused ranking batches, linear quote bundle, prefetch priority, 1024-item O(n log n) diversity).
 #[no_mangle]
 pub extern "C" fn kruz_engine_version() -> u32 {
-    170
+    180
 }
 
-/// Returns the f64 scratch buffer capacity (8192 slots = 64 KB).
+/// Returns the f64 scratch buffer capacity (16384 slots = 128 KB).
 #[no_mangle]
 pub extern "C" fn kruz_scratch_capacity() -> u32 {
     SCRATCH_LEN as u32
@@ -840,8 +840,8 @@ pub extern "C" fn kruz_rank_squads_v16_batch(count: u32) -> u32 {
 /// Uses iterative heapsort (deterministic tie-break by ascending original index) + stack open-addressed hash table.
 #[no_mangle]
 pub extern "C" fn kruz_apply_author_diversity_indices(count: u32, decay: f64, floor: f64) -> u32 {
-    const MAX_N: usize = 512;
-    const TABLE_SIZE: usize = 1024;
+    const MAX_N: usize = 1024;
+    const TABLE_SIZE: usize = 2048;
     const TABLE_MASK: usize = TABLE_SIZE - 1;
     let n = (count as usize).min(MAX_N);
     if n == 0 {
@@ -970,14 +970,303 @@ pub extern "C" fn kruz_apply_author_diversity_indices(count: u32, decay: f64, fl
     n as u32
 }
 
+// ---------------------------------------------------------------------------
+// Kruz Engine v1.8 — Exact linear quote bundle, fused ranking & prefetch priority
+// ---------------------------------------------------------------------------
+
+/// Exact Exes-style linear bonding curve quote bundle in ONE call.
+/// Writes 8 `f64` values into `SCRATCH_F64[0..8]`:
+/// `[spot, buy_shares, new_spot, sell_proceeds, pos_val, pnl, roi_pct, mcap]`.
+#[no_mangle]
+pub extern "C" fn kruz_kz_linear_quote_bundle(
+    supply: f64,
+    buy_budget_kz: f64,
+    sell_shares: f64,
+    hold_shares: f64,
+    avg_entry_kz: f64,
+    fee_frac: f64,
+) -> u32 {
+    let s0 = sanitize_nonneg(supply);
+    let fee = sanitize_finite(fee_frac).clamp(0.0, 1.0);
+    let spot = (1.0 + 0.04 * s0).max(KZ_PRICE_FLOOR);
+    let net_spend = sanitize_nonneg(buy_budget_kz) * (1.0 - fee);
+    let b = 1.0 + 0.04 * s0;
+    let buy_shares = if net_spend > 0.0 {
+        sanitize_nonneg((-b + (b * b + 0.08 * net_spend).sqrt()) / 0.04)
+    } else {
+        0.0
+    };
+    let new_spot = (1.0 + 0.04 * (s0 + buy_shares)).max(KZ_PRICE_FLOOR);
+    let qty = sanitize_nonneg(sell_shares).min(s0);
+    let next_s = (s0 - qty).max(0.0);
+    let gross_sell = qty * (1.0 + 0.04 * next_s) + 0.02 * qty * qty;
+    let sell_proceeds = sanitize_nonneg(gross_sell * (1.0 - fee));
+    let hs = sanitize_nonneg(hold_shares);
+    let pos_val = hs * spot;
+    let cost_basis = hs * sanitize_nonneg(avg_entry_kz);
+    let pnl = pos_val - cost_basis;
+    let roi_pct = if cost_basis > 1e-6 { (pnl / cost_basis) * 100.0 } else { 0.0 };
+    let mcap = s0 * spot;
+
+    with_scratch_mut(|scratch| {
+        scratch[0] = spot;
+        scratch[1] = buy_shares;
+        scratch[2] = new_spot;
+        scratch[3] = sell_proceeds;
+        scratch[4] = pos_val;
+        scratch[5] = pnl;
+        scratch[6] = roi_pct;
+        scratch[7] = mcap;
+    });
+    8
+}
+
+/// Batch v1.6 affinity scorer via `SCRATCH_F64`.
+/// Packs `n = min(count, SCRATCH_LEN / 7)` items × 7 `f64` floats:
+/// `[is_following, campus_match, interest_overlap, author_dwell_secs, author_skips, author_engagements, topic_weight]`.
+#[no_mangle]
+pub extern "C" fn kruz_compute_affinity_v16_batch(count: u32) -> u32 {
+    let n = (count as usize).min(SCRATCH_LEN / 7);
+    let mut out = [0.0_f64; SCRATCH_LEN / 7];
+    with_scratch_mut(|scratch| {
+        for i in 0..n {
+            let b = i * 7;
+            out[i] = kruz_compute_affinity_v16(
+                scratch[b],
+                scratch[b + 1],
+                scratch[b + 2],
+                scratch[b + 3],
+                scratch[b + 4],
+                scratch[b + 5],
+                scratch[b + 6],
+            );
+        }
+        scratch[..n].copy_from_slice(&out[..n]);
+    });
+    n as u32
+}
+
+/// Single-pass fused affinity + For You v1.6 scorer via `SCRATCH_F64`.
+/// Packs `n = min(count, SCRATCH_LEN / 20)` items × 20 `f64` floats:
+/// `[likes, replies, author_replies, reposts, quotes, bookmarks, views, dwell_secs, kz_volume, age_hours, neg_signals, skips, is_fresh_explore, is_following, campus_match, interest_overlap, author_dwell_secs, author_skips, author_engagements, topic_weight]`.
+#[no_mangle]
+pub extern "C" fn kruz_rank_for_you_v18_fused_batch(count: u32) -> u32 {
+    let n = (count as usize).min(SCRATCH_LEN / 20);
+    let mut out = [0.0_f64; SCRATCH_LEN / 20];
+    with_scratch_mut(|scratch| {
+        for i in 0..n {
+            let b = i * 20;
+            let aff = kruz_compute_affinity_v16(
+                scratch[b + 13],
+                scratch[b + 14],
+                scratch[b + 15],
+                scratch[b + 16],
+                scratch[b + 17],
+                scratch[b + 18],
+                scratch[b + 19],
+            );
+            out[i] = kruz_rank_for_you_v16(
+                scratch[b],
+                scratch[b + 1],
+                scratch[b + 2],
+                scratch[b + 3],
+                scratch[b + 4],
+                scratch[b + 5],
+                scratch[b + 6],
+                scratch[b + 7],
+                scratch[b + 8],
+                scratch[b + 9],
+                aff,
+                scratch[b + 10],
+                scratch[b + 11],
+                scratch[b + 12],
+            );
+        }
+        scratch[..n].copy_from_slice(&out[..n]);
+    });
+    n as u32
+}
+
+/// Single-pass fused affinity + Reel v1.6 scorer via `SCRATCH_F64`.
+/// Packs `n = min(count, SCRATCH_LEN / 16)` items × 16 `f64` floats:
+/// `[watch_ratio, rewatches, avg_watch_secs, likes, comments, shares, saves, skips, age_hours, is_following, campus_match, interest_overlap, author_dwell_secs, author_skips, author_engagements, topic_weight]`.
+#[no_mangle]
+pub extern "C" fn kruz_rank_reels_v18_fused_batch(count: u32) -> u32 {
+    let n = (count as usize).min(SCRATCH_LEN / 16);
+    let mut out = [0.0_f64; SCRATCH_LEN / 16];
+    with_scratch_mut(|scratch| {
+        for i in 0..n {
+            let b = i * 16;
+            let aff = kruz_compute_affinity_v16(
+                scratch[b + 9],
+                scratch[b + 10],
+                scratch[b + 11],
+                scratch[b + 12],
+                scratch[b + 13],
+                scratch[b + 14],
+                scratch[b + 15],
+            );
+            out[i] = kruz_rank_reel_v16(
+                scratch[b],
+                scratch[b + 1],
+                scratch[b + 2],
+                scratch[b + 3],
+                scratch[b + 4],
+                scratch[b + 5],
+                scratch[b + 6],
+                scratch[b + 7],
+                aff,
+                scratch[b + 8],
+            );
+        }
+        scratch[..n].copy_from_slice(&out[..n]);
+    });
+    n as u32
+}
+
+/// Deterministic media prefetch priority scheduler via `SCRATCH_F64`.
+/// Packs `n = min(count, SCRATCH_LEN / 5)` items × 5 `f64` floats:
+/// `[distance_from_current, is_video_flag, cached_ratio_0_1, watch_affinity, data_saver_flag]`.
+#[no_mangle]
+pub extern "C" fn kruz_score_prefetch_priority_batch(count: u32) -> u32 {
+    let n = (count as usize).min(SCRATCH_LEN / 5);
+    let mut out = [0.0_f64; SCRATCH_LEN / 5];
+    with_scratch_mut(|scratch| {
+        for i in 0..n {
+            let b = i * 5;
+            let dist = sanitize_nonneg(scratch[b]);
+            let is_video = sanitize_finite(scratch[b + 1]);
+            let cached_ratio = sanitize_finite(scratch[b + 2]).clamp(0.0, 1.0);
+            let aff = sanitize_finite(scratch[b + 3]).clamp(0.15, 2.2);
+            let data_saver = sanitize_finite(scratch[b + 4]);
+            if cached_ratio >= 0.99 {
+                out[i] = 0.0;
+            } else {
+                let dist_weight = 100.0 / (1.0 + dist * 1.65);
+                let video_boost = if is_video > 0.5 { 1.45 } else { 0.85 };
+                let uncached = (1.0 - cached_ratio).clamp(0.0, 1.0);
+                let saver_mult = if data_saver > 0.5 && dist > 1.5 { 0.25 } else { 1.0 };
+                let aff_mult = 0.7 + aff * 0.3;
+                out[i] = sanitize_nonneg(dist_weight * video_boost * uncached * saver_mult * aff_mult);
+            }
+        }
+        scratch[..n].copy_from_slice(&out[..n]);
+    });
+    n as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn version_is_170() {
-        assert_eq!(kruz_engine_version(), 170);
-        assert_eq!(kruz_scratch_capacity(), 8192);
+    fn version_is_180() {
+        assert_eq!(kruz_engine_version(), 180);
+        assert_eq!(kruz_scratch_capacity(), 16384);
+    }
+
+    #[test]
+    fn v18_linear_quote_bundle_and_fused_batches_work() {
+        // Linear curve solvency & exactness
+        assert_eq!(kruz_kz_linear_quote_bundle(20.0, 50.0, 3.0, 5.0, 2.0, 0.03), 8);
+        let (spot, buy_shares, new_spot, sell_proceeds, pos_val, pnl, roi, mcap) = with_scratch_mut(|s| {
+            (s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7])
+        });
+        assert!((spot - 1.80).abs() < 1e-9);
+        assert!(buy_shares > 0.0 && new_spot > spot && sell_proceeds > 0.0);
+        assert!((pos_val - 5.0 * spot).abs() < 1e-9);
+        assert!((pnl - (pos_val - 10.0)).abs() < 1e-9);
+        assert!((roi - (pnl / 10.0) * 100.0).abs() < 1e-9);
+        assert!((mcap - 20.0 * spot).abs() < 1e-9);
+        // Round-trip cannot mint free KZ
+        let rt_shares = buy_shares;
+        assert_eq!(kruz_kz_linear_quote_bundle(20.0 + rt_shares, 0.0, rt_shares, 0.0, 0.0, 0.03), 8);
+        let rt_proceeds = with_scratch_mut(|s| s[3]);
+        assert!(rt_proceeds < 50.0, "linear round-trip minted free KZ: {rt_proceeds}");
+
+        // Fused affinity batch
+        with_scratch_mut(|s| {
+            s[..14].copy_from_slice(&[
+                1.0, 1.0, 1.5, 25.0, 0.0, 4.0, 1.2,
+                0.0, 0.0, 0.0, 0.5, 5.0, 0.0, -0.8,
+            ]);
+        });
+        assert_eq!(kruz_compute_affinity_v16_batch(2), 2);
+        let (aff_a, aff_b) = with_scratch_mut(|s| (s[0], s[1]));
+        assert!((aff_a - kruz_compute_affinity_v16(1.0, 1.0, 1.5, 25.0, 0.0, 4.0, 1.2)).abs() < 1e-12);
+        assert!((aff_b - kruz_compute_affinity_v16(0.0, 0.0, 0.0, 0.5, 5.0, 0.0, -0.8)).abs() < 1e-12);
+
+        // Fused For You v18 batch parity
+        with_scratch_mut(|s| {
+            s[..40].copy_from_slice(&[
+                20.0, 3.0, 1.0, 4.0, 1.0, 2.0, 150.0, 18.0, 0.0, 1.5, 0.0, 0.0, 0.0,
+                1.0, 1.0, 1.5, 25.0, 0.0, 4.0, 1.2,
+                5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 0.7, 0.0, 6.0, 1.0, 5.0, 0.0,
+                0.0, 0.0, 0.0, 0.5, 5.0, 0.0, -0.8,
+            ]);
+        });
+        assert_eq!(kruz_rank_for_you_v18_fused_batch(2), 2);
+        let (fy0, fy1) = with_scratch_mut(|s| (s[0], s[1]));
+        let exp_fy0 = kruz_rank_for_you_v16(20.0, 3.0, 1.0, 4.0, 1.0, 2.0, 150.0, 18.0, 0.0, 1.5, aff_a, 0.0, 0.0, 0.0);
+        let exp_fy1 = kruz_rank_for_you_v16(5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 0.7, 0.0, 6.0, aff_b, 1.0, 5.0, 0.0);
+        assert!((fy0 - exp_fy0).abs() < 1e-12 && (fy1 - exp_fy1).abs() < 1e-12);
+        assert!(fy0 > fy1 * 3.0);
+
+        // Fused Reels v18 batch parity
+        with_scratch_mut(|s| {
+            s[..32].copy_from_slice(&[
+                1.35, 2.0, 22.0, 15.0, 3.0, 4.0, 3.0, 0.0, 1.5,
+                1.0, 1.0, 1.5, 25.0, 0.0, 4.0, 1.2,
+                0.2, 0.0, 1.2, 35.0, 0.0, 0.0, 0.0, 6.0, 1.5,
+                0.0, 0.0, 0.0, 0.5, 5.0, 0.0, -0.8,
+            ]);
+        });
+        assert_eq!(kruz_rank_reels_v18_fused_batch(2), 2);
+        let (rl0, rl1) = with_scratch_mut(|s| (s[0], s[1]));
+        let exp_rl0 = kruz_rank_reel_v16(1.35, 2.0, 22.0, 15.0, 3.0, 4.0, 3.0, 0.0, aff_a, 1.5);
+        let exp_rl1 = kruz_rank_reel_v16(0.2, 0.0, 1.2, 35.0, 0.0, 0.0, 0.0, 6.0, aff_b, 1.5);
+        assert!((rl0 - exp_rl0).abs() < 1e-12 && (rl1 - exp_rl1).abs() < 1e-12);
+        assert!(rl0 > rl1);
+
+        // Prefetch priority scheduler
+        with_scratch_mut(|s| {
+            s[..20].copy_from_slice(&[
+                1.0, 1.0, 0.0, 1.4, 0.0,   // next video uncached
+                1.0, 1.0, 0.99, 1.4, 0.0,  // already cached => 0
+                2.0, 1.0, 0.0, 1.0, 1.0,   // further + data saver => low
+                2.0, 1.0, 0.0, 1.0, 0.0,   // further no data saver
+            ]);
+        });
+        assert_eq!(kruz_score_prefetch_priority_batch(4), 4);
+        let (pf0, pf1, pf2, pf3) = with_scratch_mut(|s| (s[0], s[1], s[2], s[3]));
+        assert_eq!(pf1, 0.0);
+        assert!(pf0 > pf3 && pf3 > pf2 && pf2 > 0.0);
+    }
+
+    #[test]
+    fn diversity_1024_is_deterministic_and_handles_edges() {
+        with_scratch_mut(|s| {
+            for i in 0..1024 {
+                s[i * 2] = 100.0;
+                s[i * 2 + 1] = ((i % 32) + 1) as f64;
+            }
+        });
+        assert_eq!(kruz_apply_author_diversity_indices(1024, 0.62, 0.25), 1024);
+        with_scratch_mut(|s| {
+            let mut seen_authors = [false; 33];
+            for i in 0..32 {
+                let idx = s[i] as usize;
+                let a = (idx % 32) + 1;
+                assert!(!seen_authors[a], "duplicate author in top 32 slot {i}");
+                seen_authors[a] = true;
+            }
+            let mut present = [false; 1024];
+            for i in 0..1024 {
+                let idx = s[i] as usize;
+                assert!(idx < 1024 && !present[idx]);
+                present[idx] = true;
+            }
+        });
     }
 
     #[test]

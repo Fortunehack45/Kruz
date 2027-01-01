@@ -1,8 +1,8 @@
 [package]
 name = "kruz_core"
-version = "1.7.0"
+version = "1.8.0"
 edition = "2021"
-description = "Zero-dependency Rust core engine v1.7 for Kruz (NaN-safe Newton-Raphson Post Market bonding curve, 8192-slot batch ranking for Pulse/Reels/Stories/Squads with dwell, skip & onboarding affinity, O(n log n) zero-alloc author diversity, batch JNI bridge, Wilson sorting) compiled to WASM (Web), JNI (Android), and C-FFI (iOS)."
+description = "Zero-dependency Rust core engine v1.8 for Kruz (exact Exes linear + legacy Newton-Raphson Post Market bonding curve, 16384-slot scratch buffer, fused affinity + Pulse/Reels ranking batches, media prefetch priority scheduler, O(n log n) 1024-item author diversity, batch JNI bridge, Wilson sorting) compiled to WASM (Web/Backend), JNI (Android), and C-FFI (iOS)."
 
 [lib]
 name = "kruz_core"

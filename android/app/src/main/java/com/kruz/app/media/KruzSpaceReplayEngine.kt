@@ -490,6 +490,24 @@ object KruzSpaceReplayEngine {
         if (activeSpace != null) sheetExpanded = true
     }
 
+    fun pauseIfPlaying(context: Context? = appCtx) {
+        if (!isPlaying && !isBuffering) return
+        val ctx = context?.applicationContext ?: appCtx
+        if (usingWebAudio) {
+            webPlayer?.evaluateJavascript("window.kruzReplay && window.kruzReplay.pause()", null)
+        } else {
+            runCatching {
+                player?.let { mp ->
+                    if (prepared && mp.isPlaying) mp.pause()
+                }
+            }
+        }
+        isPlaying = false
+        isBuffering = false
+        stopTicker()
+        if (ctx != null) syncMediaSession(ctx)
+    }
+
     fun stop(context: Context? = appCtx) {
         val ctx = context?.applicationContext ?: appCtx
         val oldId = activeSpace?.id

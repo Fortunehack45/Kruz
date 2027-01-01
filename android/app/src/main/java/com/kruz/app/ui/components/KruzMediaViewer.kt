@@ -271,6 +271,7 @@ fun KruzMediaLightbox(
                     KruzVideoPlayer(
                         videoUrl = media.url,
                         fallbackResId = media.resId,
+                        posterUrl = media.thumbnailUrl,
                         isPlaying = !videoPaused && isCurrent,
                         isMuted = videoMuted,
                         looping = true,

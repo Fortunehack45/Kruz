@@ -154,15 +154,191 @@ public struct SquadRankInputV16 {
     }
 }
 
-/// Exact Swift parity mirror of Kruz Core Engine v1.6 (`rust/kruz-core`).
+public struct KzQuoteBundle {
+    public let spot: Double
+    public let buyShares: Double
+    public let newSpotAfterBuy: Double
+    public let sellProceeds: Double
+    public let positionValue: Double
+    public let unrealizedPnl: Double
+    public let roiPct: Double
+    public let marketCap: Double
+
+    public init(
+        spot: Double,
+        buyShares: Double,
+        newSpotAfterBuy: Double,
+        sellProceeds: Double,
+        positionValue: Double,
+        unrealizedPnl: Double,
+        roiPct: Double,
+        marketCap: Double
+    ) {
+        self.spot = spot
+        self.buyShares = buyShares
+        self.newSpotAfterBuy = newSpotAfterBuy
+        self.sellProceeds = sellProceeds
+        self.positionValue = positionValue
+        self.unrealizedPnl = unrealizedPnl
+        self.roiPct = roiPct
+        self.marketCap = marketCap
+    }
+}
+
+public struct ForYouFusedInputV18 {
+    public let likes: Double
+    public let replies: Double
+    public let authorReplies: Double
+    public let reposts: Double
+    public let quotes: Double
+    public let bookmarks: Double
+    public let views: Double
+    public let dwellSecs: Double
+    public let kzVolume: Double
+    public let ageHours: Double
+    public let negSignals: Double
+    public let skips: Double
+    public let isFreshExplore: Bool
+    public let isFollowing: Bool
+    public let campusMatch: Bool
+    public let interestOverlap: Double
+    public let authorDwellSecs: Double
+    public let authorSkips: Double
+    public let authorEngagements: Double
+    public let topicWeight: Double
+
+    public init(
+        likes: Double,
+        replies: Double,
+        authorReplies: Double = 0,
+        reposts: Double,
+        quotes: Double = 0,
+        bookmarks: Double = 0,
+        views: Double,
+        dwellSecs: Double = 3,
+        kzVolume: Double = 0,
+        ageHours: Double,
+        negSignals: Double = 0,
+        skips: Double = 0,
+        isFreshExplore: Bool = false,
+        isFollowing: Bool = false,
+        campusMatch: Bool = false,
+        interestOverlap: Double = 0,
+        authorDwellSecs: Double = 0,
+        authorSkips: Double = 0,
+        authorEngagements: Double = 0,
+        topicWeight: Double = 0
+    ) {
+        self.likes = likes
+        self.replies = replies
+        self.authorReplies = authorReplies
+        self.reposts = reposts
+        self.quotes = quotes
+        self.bookmarks = bookmarks
+        self.views = views
+        self.dwellSecs = dwellSecs
+        self.kzVolume = kzVolume
+        self.ageHours = ageHours
+        self.negSignals = negSignals
+        self.skips = skips
+        self.isFreshExplore = isFreshExplore
+        self.isFollowing = isFollowing
+        self.campusMatch = campusMatch
+        self.interestOverlap = interestOverlap
+        self.authorDwellSecs = authorDwellSecs
+        self.authorSkips = authorSkips
+        self.authorEngagements = authorEngagements
+        self.topicWeight = topicWeight
+    }
+}
+
+public struct ReelFusedInputV18 {
+    public let watchRatio: Double
+    public let rewatches: Double
+    public let avgWatchSecs: Double
+    public let likes: Double
+    public let comments: Double
+    public let shares: Double
+    public let saves: Double
+    public let skips: Double
+    public let ageHours: Double
+    public let isFollowing: Bool
+    public let campusMatch: Bool
+    public let interestOverlap: Double
+    public let authorDwellSecs: Double
+    public let authorSkips: Double
+    public let authorEngagements: Double
+    public let topicWeight: Double
+
+    public init(
+        watchRatio: Double,
+        rewatches: Double = 0,
+        avgWatchSecs: Double = 0,
+        likes: Double = 0,
+        comments: Double = 0,
+        shares: Double = 0,
+        saves: Double = 0,
+        skips: Double = 0,
+        ageHours: Double = 1,
+        isFollowing: Bool = false,
+        campusMatch: Bool = false,
+        interestOverlap: Double = 0,
+        authorDwellSecs: Double = 0,
+        authorSkips: Double = 0,
+        authorEngagements: Double = 0,
+        topicWeight: Double = 0
+    ) {
+        self.watchRatio = watchRatio
+        self.rewatches = rewatches
+        self.avgWatchSecs = avgWatchSecs
+        self.likes = likes
+        self.comments = comments
+        self.shares = shares
+        self.saves = saves
+        self.skips = skips
+        self.ageHours = ageHours
+        self.isFollowing = isFollowing
+        self.campusMatch = campusMatch
+        self.interestOverlap = interestOverlap
+        self.authorDwellSecs = authorDwellSecs
+        self.authorSkips = authorSkips
+        self.authorEngagements = authorEngagements
+        self.topicWeight = topicWeight
+    }
+}
+
+public struct PrefetchItemInput {
+    public let distanceFromCurrent: Double
+    public let isVideo: Bool
+    public let cachedRatio: Double
+    public let watchAffinity: Double
+    public let dataSaver: Bool
+
+    public init(
+        distanceFromCurrent: Double,
+        isVideo: Bool,
+        cachedRatio: Double = 0,
+        watchAffinity: Double = 1,
+        dataSaver: Bool = false
+    ) {
+        self.distanceFromCurrent = distanceFromCurrent
+        self.isVideo = isVideo
+        self.cachedRatio = cachedRatio
+        self.watchAffinity = watchAffinity
+        self.dataSaver = dataSaver
+    }
+}
+
+/// Exact Swift parity mirror of Kruz Core Engine v1.8 (`rust/kruz-core`).
 public enum KruzRustEngine {
     private static let kzBase = 1.0
     private static let kzK = 0.045
     private static let kzKDiv21 = kzK / 2.10
     private static let kzFloor = 0.10
+    private static let defaultFeeFrac = 0.03
     private static let negLn2Div24 = -0.6931471805599453 / 24.0
 
-    public static func version() -> Int { 160 }
+    public static func version() -> Int { 180 }
 
     private static func sanitizeFinite(_ v: Double) -> Double {
         v.isFinite ? v : 0.0
@@ -364,5 +540,115 @@ public enum KruzRustEngine {
         let dw = sanitizeNonneg(x.dwellSecs)
         let im = min(2.0, max(-1.0, sanitizeFinite(x.interestMatch)))
         return sanitizeFinite(base + min(4.0, dw / 12.0) * 0.75 + im * 1.45)
+    }
+
+    /// v1.8 linear Post Market quote bundle matching `rust/kruz-core::kruz_kz_linear_quote_bundle`.
+    public static func kzLinearQuoteBundle(
+        supply: Double,
+        buyBudgetKz: Double,
+        sellShares: Double,
+        holdShares: Double,
+        avgEntryKz: Double,
+        feeFrac: Double = defaultFeeFrac
+    ) -> KzQuoteBundle {
+        let s0 = sanitizeNonneg(supply)
+        let fee = min(1.0, max(0.0, feeFrac.isFinite ? feeFrac : defaultFeeFrac))
+        let spot = max(kzFloor, 1.0 + 0.04 * s0)
+        let netSpend = sanitizeNonneg(buyBudgetKz) * (1.0 - fee)
+        let b = 1.0 + 0.04 * s0
+        let buyShares = netSpend > 0.0 ? max(0.0, (-b + sqrt(b * b + 0.08 * netSpend)) / 0.04) : 0.0
+        let newSpotAfterBuy = max(kzFloor, 1.0 + 0.04 * (s0 + buyShares))
+        let qty = sellShares.isFinite ? min(s0, max(0.0, sellShares)) : 0.0
+        let nextS = max(0.0, s0 - qty)
+        let grossSell = qty * (1.0 + 0.04 * nextS) + 0.02 * qty * qty
+        let sellProceeds = max(0.0, grossSell * (1.0 - fee))
+        let hs = sanitizeNonneg(holdShares)
+        let avg = sanitizeNonneg(avgEntryKz)
+        let posVal = hs * spot
+        let basis = hs * avg
+        let pnl = posVal - basis
+        let roiPct = basis > 1e-6 ? (pnl / basis) * 100.0 : 0.0
+        return KzQuoteBundle(
+            spot: spot,
+            buyShares: buyShares,
+            newSpotAfterBuy: newSpotAfterBuy,
+            sellProceeds: sellProceeds,
+            positionValue: posVal,
+            unrealizedPnl: pnl,
+            roiPct: roiPct,
+            marketCap: s0 * spot
+        )
+    }
+
+    /// v1.8 fused affinity + For You batch scorer.
+    public static func rankForYouV18FusedBatch(_ items: [ForYouFusedInputV18]) -> [Double] {
+        items.map { x in
+            let aff = computeAffinityV16(
+                isFollowing: x.isFollowing,
+                campusMatch: x.campusMatch,
+                interestOverlap: x.interestOverlap,
+                authorDwellSecs: x.authorDwellSecs,
+                authorSkips: x.authorSkips,
+                authorEngagements: x.authorEngagements,
+                topicWeight: x.topicWeight
+            )
+            return rankForYouV16(ForYouRankInputV16(
+                likes: x.likes,
+                replies: x.replies,
+                authorReplies: x.authorReplies,
+                reposts: x.reposts,
+                quotes: x.quotes,
+                bookmarks: x.bookmarks,
+                views: x.views,
+                dwellSecs: x.dwellSecs,
+                kzVolume: x.kzVolume,
+                ageHours: x.ageHours,
+                affinity: aff,
+                negSignals: x.negSignals,
+                skips: x.skips,
+                isFreshExplore: x.isFreshExplore
+            ))
+        }
+    }
+
+    /// v1.8 fused affinity + Reels batch scorer.
+    public static func rankReelsV18FusedBatch(_ items: [ReelFusedInputV18]) -> [Double] {
+        items.map { x in
+            let aff = computeAffinityV16(
+                isFollowing: x.isFollowing,
+                campusMatch: x.campusMatch,
+                interestOverlap: x.interestOverlap,
+                authorDwellSecs: x.authorDwellSecs,
+                authorSkips: x.authorSkips,
+                authorEngagements: x.authorEngagements,
+                topicWeight: x.topicWeight
+            )
+            return rankReelV16(ReelRankInputV16(
+                watchRatio: x.watchRatio,
+                rewatches: x.rewatches,
+                avgWatchSecs: x.avgWatchSecs,
+                likes: x.likes,
+                comments: x.comments,
+                shares: x.shares,
+                saves: x.saves,
+                skips: x.skips,
+                affinity: aff,
+                ageHours: x.ageHours
+            ))
+        }
+    }
+
+    /// v1.8 prefetch priority scorer matching `rust/kruz-core::kruz_score_prefetch_priority_batch`.
+    public static func scorePrefetchPriorityBatch(_ items: [PrefetchItemInput]) -> [Double] {
+        items.map { x in
+            let cached = x.cachedRatio.isFinite ? min(1.0, max(0.0, x.cachedRatio)) : 0.0
+            if cached >= 0.99 { return 0.0 }
+            let dist = sanitizeNonneg(x.distanceFromCurrent)
+            let aff = min(2.2, max(0.15, x.watchAffinity.isFinite ? x.watchAffinity : 1.0))
+            let distW = 100.0 / (1.0 + dist * 1.65)
+            let videoBoost = x.isVideo ? 1.45 : 0.85
+            let saverMult = (x.dataSaver && dist > 1.5) ? 0.25 : 1.0
+            return max(0.0, distW * videoBoost * (1.0 - cached) * saverMult * (0.7 + aff * 0.3))
+        }
     }
 }

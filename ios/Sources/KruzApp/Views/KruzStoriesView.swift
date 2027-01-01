@@ -441,6 +441,9 @@ struct KruzStoryViewerOverlay: View {
                 .onChange(of: paused) { isPaused in
                     if isPaused { videoPlayer?.pause() } else { videoPlayer?.play() }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .kruzPauseBackgroundMedia)) { _ in
+                    videoPlayer?.pause()
+                }
                 .task(id: "\(safeGroupIdx)-\(slideIndex)-\(paused)") {
                     if isStoryVideoSlide(s) {
                         if !paused { videoPlayer?.play() } else { videoPlayer?.pause() }
@@ -774,6 +777,9 @@ struct KruzStoryComposerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { previewPlayer?.pause(); dismiss() } } }
             .onDisappear { previewPlayer?.pause() }
+            .onReceive(NotificationCenter.default.publisher(for: .kruzPauseBackgroundMedia)) { _ in
+                previewPlayer?.pause()
+            }
         }
     }
 

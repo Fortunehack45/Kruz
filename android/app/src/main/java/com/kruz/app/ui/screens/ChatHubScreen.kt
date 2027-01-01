@@ -346,6 +346,8 @@ fun ChatHubScreen(
     onMarkUnread: (String) -> Unit = {},
     onDeleteThread: (String) -> Unit = {},
     onTogglePinThread: (String) -> Unit = {},
+    onToggleJoinAlerts: (String, Boolean) -> Unit = { _, _ -> },
+    onSetGroupSlowMode: (String, Int) -> Unit = { _, _ -> },
     onTogglePinMessage: (threadId: String, msgId: String) -> Unit = { _, _ -> },
     onOpenStoryReply: (storyId: String, authorHandle: String, fallbackMediaUrl: String?, fallbackIsVideo: Boolean, fallbackAuthorName: String, fallbackCaption: String) -> Unit = { _, _, _, _, _, _ -> },
     onLoadMessageReaders: suspend (String) -> Pair<Int, List<MessageReaderItem>> = { 0 to emptyList() },
@@ -433,7 +435,7 @@ fun ChatHubScreen(
     var editingMsg by remember { mutableStateOf<ChatMessageItem?>(null) }
     var showRoomInfo by remember(initialThreadId, initialShowInfo) { mutableStateOf(initialShowInfo && initialThreadId != null) }
     var showSquareManage by remember { mutableStateOf(false) }
-    var slowModeLeft by remember { mutableIntStateOf(0) }
+    var slowModeLeft by remember(openThreadId) { mutableIntStateOf(0) }
     var nowTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(slowModeLeft) {
         if (slowModeLeft > 0) {
@@ -654,6 +656,8 @@ fun ChatHubScreen(
             mutedThreadIds = mutedThreadIds,
             pinnedThreadIds = pinnedThreadIds,
             onTogglePinThread = onTogglePinThread,
+            onToggleJoinAlerts = onToggleJoinAlerts,
+            onSetGroupSlowMode = onSetGroupSlowMode,
             pinnedChatsCount = threads.count { it.pinned && !it.isGlobalSquare },
             maxPinnedChats = currentUserTier.maxPinnedChats(),
             blockedThreadIds = blockedThreadIds,
@@ -709,15 +713,24 @@ fun ChatHubScreen(
         val roomSub = when {
             openThread?.isGlobalSquare == true -> "${openThread.memberCount} members" + when {
                 openThread.isReadOnly -> " · Read-only"
-                openThread.slowModeSeconds > 0 -> " · Slow mode ${openThread.slowModeSeconds}s"
+                openThread.slowModeSeconds > 0 -> " · Slow mode ${formatSlowModeLabel(openThread.slowModeSeconds)}"
                 else -> " · Global public chat"
             }
+            openThread?.type == "group" -> "${openThread.memberCount} members" + if (openThread.slowModeSeconds > 0) " · Slow mode ${formatSlowModeLabel(openThread.slowModeSeconds)}" else ""
             openThread != null && openThread.online -> "Active now"
             openThread != null && openThread.encrypted -> "End-to-end encrypted"
             openThread != null -> "${openThread.memberCount} online"
             else -> openChannel!!.topic
         }
-        val messages = openThread?.messages ?: openChannel!!.messages
+        val rawMessages = openThread?.messages ?: openChannel!!.messages
+        val hideJoinRows = openThread?.isGlobalSquare == true || openThread?.notifyMemberJoins == false
+        val messages = remember(rawMessages, hideJoinRows) {
+            if (!hideJoinRows) rawMessages
+            else rawMessages.filterNot { it.sender == "system" && it.text.contains("joined", ignoreCase = true) }
+        }
+        val isSlowModeThrottled = openThread?.type == "group" &&
+            !isSlowModeExempt(openThread.isAdmin, openThread.isGlobalSquare, openThread.myRole) &&
+            slowModeLeft > 0
         val roomKey = openThread?.id ?: openChannel!!.id
         val listState = rememberLazyListState()
         val roomScope = rememberCoroutineScope()
@@ -2400,7 +2413,8 @@ fun ChatHubScreen(
                                     Text(
                                         when {
                                             stagedMediaUri != null -> "Add a caption..."
-                                            openThread != null -> "Message ${openThread.name.substringBefore(" ")}"
+                                            isSlowModeThrottled -> "Slow mode: wait ${slowModeLeft}s..."
+                                            openThread != null -> "Message ${if (openThread.isGlobalSquare) openThread.name else openThread.name.substringBefore(" ")}"
                                             else -> "Message #${openChannel!!.name}"
                                         },
                                         color = p.inkMuted,
@@ -2410,6 +2424,18 @@ fun ChatHubScreen(
                                 inner()
                             },
                         )
+                        if (isSlowModeThrottled) {
+                            Text(
+                                "${slowModeLeft}s",
+                                color = p.brand,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(p.brand.copy(alpha = 0.14f))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
                         Icon(
                             KruzIcons.Smiley,
                             contentDescription = "Emoji",
@@ -2422,11 +2448,18 @@ fun ChatHubScreen(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(if (canSend) p.brand else p.bgCard)
-                            .clickable(enabled = !isUploadingMedia) {
+                            .background(if (canSend && !isSlowModeThrottled) p.brand else p.bgCard)
+                            .clickable(enabled = !isUploadingMedia && !isSlowModeThrottled) {
                                 val pendingUri = stagedMediaUri
                                 val pendingIsVid = stagedMediaIsVideo
                                 if (pendingUri != null) {
+                                    if (openThread?.type == "group" && !isSlowModeExempt(openThread.isAdmin, openThread.isGlobalSquare, openThread.myRole)) {
+                                        if (slowModeLeft > 0) {
+                                            onToast("Slow mode active. Wait ${slowModeLeft}s.")
+                                            return@clickable
+                                        }
+                                        if (openThread.slowModeSeconds > 0) slowModeLeft = openThread.slowModeSeconds
+                                    }
                                     val cap = draft.trim()
                                     stagedMediaUri = null
                                     stagedMediaIsVideo = false
@@ -2470,7 +2503,7 @@ fun ChatHubScreen(
                                         onEditMessage(roomKey, ed.id, txt, !isDmRoom, activeServer?.id, openChannel?.id)
                                         editingMsg = null
                                     } else if (openThread != null) {
-                                        if (openThread.isGlobalSquare && !openThread.isAdmin) {
+                                        if (openThread.type == "group" && !isSlowModeExempt(openThread.isAdmin, openThread.isGlobalSquare, openThread.myRole)) {
                                             if (slowModeLeft > 0) {
                                                 onToast("Slow mode active. Wait ${slowModeLeft}s.")
                                                 return@clickable

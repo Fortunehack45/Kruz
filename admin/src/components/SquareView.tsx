@@ -66,7 +66,9 @@ interface SquareBan {
   banned_by_handle: string;
 }
 
-const SLOW_MODE_OPTIONS = [0, 5, 15, 30, 60];
+const SLOW_MODE_OPTIONS = [0, 10, 15, 30, 60, 120, 300];
+const formatSlowMode = (sec: number) =>
+  sec <= 0 ? 'Off' : sec >= 60 && sec % 60 === 0 ? `${sec / 60}m` : `${sec}s`;
 const TIMEOUT_OPTIONS = [
   { value: '10', label: '10m' },
   { value: '60', label: '1h' },
@@ -250,7 +252,7 @@ export function SquareView({ onToast }: { onToast: (msg: string) => void }) {
           { label: 'Members', value: square?.members_count ?? 0, icon: Users },
           { label: 'Moderators', value: square?.moderators_count ?? 0, icon: ShieldCheck },
           { label: 'Banned', value: square?.banned_count ?? 0, icon: Prohibit },
-          { label: 'Slow Mode', value: slowMode > 0 ? `${slowMode}s` : 'Off', icon: Clock },
+          { label: 'Slow Mode', value: formatSlowMode(slowMode), icon: Clock },
           { label: 'Room Status', value: readOnly ? 'Read-only' : 'Open', icon: readOnly ? LockSimple : Globe },
         ].map((stat) => {
           const Icon = stat.icon;
@@ -345,7 +347,7 @@ export function SquareView({ onToast }: { onToast: (msg: string) => void }) {
                 className={`btn btn-sm ${slowMode === sec ? 'btn-solid' : 'btn-ghost'}`}
                 onClick={() => setSlowMode(sec)}
               >
-                {sec === 0 ? 'Off' : `${sec}s`}
+                {formatSlowMode(sec)}
               </button>
             ))}
           </div>

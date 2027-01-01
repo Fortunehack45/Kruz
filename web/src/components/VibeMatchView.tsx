@@ -824,6 +824,7 @@ export function VibeMatchView({
             {hasRemoteVideo ? (
               <video
                 ref={remoteRtcVideoRef}
+                data-kruz-call="true"
                 autoPlay
                 playsInline
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
@@ -866,6 +867,7 @@ export function VibeMatchView({
             {hasLocalVideo ? (
               <video
                 ref={localRtcVideoRef}
+                data-kruz-call="true"
                 autoPlay
                 playsInline
                 muted

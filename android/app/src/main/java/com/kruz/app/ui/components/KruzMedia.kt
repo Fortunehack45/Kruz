@@ -679,6 +679,7 @@ fun KruzMediaGrid(
             KruzVideoPlayer(
                 videoUrl = clip.url,
                 fallbackResId = clip.resId,
+                posterUrl = clip.thumbnailUrl,
                 isPlaying = playing,
                 isMuted = muted,
                 looping = true,

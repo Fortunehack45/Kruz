@@ -307,7 +307,7 @@ fun KruzPullToRefreshOverlay(
 }
 
 /**
- * Crisp 1.05s Kruz mascot splash transition: scale settle, playful eye glance, natural blink, and smooth exit fade.
+ * Crisp 520ms Kruz mascot splash transition: scale settle, playful eye glance, natural blink, and smooth exit fade.
  * Plays cleanly on cold launch and after signup onboarding with zero container box.
  */
 @Composable
@@ -318,7 +318,7 @@ fun KruzSplashOverlay(
     val progress = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(durationMillis = 1050, easing = LinearEasing))
+        progress.animateTo(1f, tween(durationMillis = 520, easing = LinearEasing))
         onFinished()
     }
 

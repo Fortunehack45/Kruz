@@ -1098,7 +1098,9 @@ export function OnboardingAuth({
           ))}
         </div>
         {step >= 4 && step <= 6 ? (
-          <button onClick={skip} style={{ color: 'var(--ink-muted)', fontSize: 13.5, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer', width: 38, textAlign: 'right' }}>Skip</button>
+          <button onClick={skip} style={{ color: 'var(--ink-muted)', fontSize: 13.5, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer', minWidth: 42, textAlign: 'right' }}>Skip</button>
+        ) : step === 1 ? (
+          <button type="button" onClick={() => setStage('login')} style={{ color: '#FF4F04', fontSize: 13.5, fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}>Log in</button>
         ) : (
           <span style={{ width: 38 }} />
         )}
@@ -1161,10 +1163,9 @@ export function OnboardingAuth({
               <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 500, flexShrink: 0 }}>{fullName.length}/16</span>
             </div>
 
-            <div style={{ marginTop: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <div style={{ marginTop: 12 }}>
+              <div style={{ marginBottom: 6 }}>
                 <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>Phone number</span>
-                <span style={{ fontSize: 11.5, fontWeight: 600, color: normalizePhoneE164(phoneNumber.trim(), dialCode) ? '#10B981' : '#FF4F04' }}>Required</span>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
@@ -1226,9 +1227,11 @@ export function OnboardingAuth({
               )}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, marginBottom: 6 }}>
                 <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>Email address</span>
-                <span style={{ fontSize: 11.5, fontWeight: 600, color: (isOAuthMode || EMAIL_RE.test(optionalEmail.trim())) ? '#10B981' : '#FF4F04' }}>
-                  {isOAuthMode ? `Verified via ${oauthProviderLabel}` : 'Required'}
-                </span>
+                {isOAuthMode && (
+                  <span style={{ fontSize: 11.5, fontWeight: 600, color: '#10B981' }}>
+                    Verified via {oauthProviderLabel}
+                  </span>
+                )}
               </div>
               <div style={{ ...fieldStyle('optEmail'), height: 48, marginBottom: 12, opacity: isOAuthMode ? 0.85 : 1 }}>
                 <input
@@ -1294,13 +1297,9 @@ export function OnboardingAuth({
               </div>
             )}
 
-            <div style={{ color: 'var(--ink-muted)', fontSize: 12, marginTop: 6, lineHeight: '16px' }}>
-              Your phone number is required so friends can find you on Kruz. It is never shown publicly.
-            </div>
-            <p style={{ fontSize: 12, color: 'var(--ink-muted)', margin: '8px 0 10px' }}>This won&apos;t be shown publicly.</p>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <p style={{ fontSize: 12, color: 'var(--ink-muted)', margin: '8px 0 12px' }}>Phone number and birthday stay private.</p>
+            <div style={{ marginBottom: 6 }}>
               <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-primary)' }}>Gender</span>
-              <span style={{ fontSize: 11.5, fontWeight: 600, color: gender ? '#FF4F04' : 'var(--ink-muted)' }}>Required</span>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 8 }}>
               {[
@@ -1370,10 +1369,6 @@ export function OnboardingAuth({
             }
             setStage(isOAuthMode ? 'signup_3' : 'signup_2');
           }, Boolean(fullName.trim()) && Boolean(normalizePhoneE164(phoneNumber.trim(), dialCode)) && EMAIL_RE.test(optionalEmail.trim()) && Boolean(gender))}
-          <div style={{ textAlign: 'center', paddingTop: 10, fontSize: 13.5, color: 'var(--ink-muted)' }}>
-            Already have an account?{' '}
-            <button onClick={() => setStage('login')} style={{ color: '#FF4F04', fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer' }}>Log in</button>
-          </div>
         </>
       )}
 

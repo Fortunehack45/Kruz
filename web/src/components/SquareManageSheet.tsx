@@ -25,7 +25,9 @@ interface SquareManageSheetProps {
   onToast?: (msg: string) => void;
 }
 
-const SLOW_MODES = [0, 5, 15, 30, 60];
+const SLOW_MODES = [0, 10, 15, 30, 60, 120, 300];
+const formatSlowMode = (sec: number) =>
+  sec <= 0 ? 'Off' : sec >= 60 && sec % 60 === 0 ? `${sec / 60}m` : `${sec}s`;
 
 function isFutureIso(iso?: string | null): boolean {
   if (!iso) return false;
@@ -236,7 +238,7 @@ export function SquareManageSheet({ authUserId, onClose, onUpdated, onToast }: S
                       className={`r-chip ${slowMode === sec ? 'active' : ''}`}
                       onClick={() => setSlowMode(sec)}
                     >
-                      {sec === 0 ? 'Off' : `${sec}s`}
+                      {formatSlowMode(sec)}
                     </button>
                   ))}
                 </div>

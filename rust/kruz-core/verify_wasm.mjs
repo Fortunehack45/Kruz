@@ -4,11 +4,13 @@ const REQUIRED_EXPORTS = [
   'memory',
   'kruz_apply_author_diversity_indices',
   'kruz_compute_affinity_v16',
+  'kruz_compute_affinity_v16_batch',
   'kruz_engagement_rate_bps',
   'kruz_engine_version',
   'kruz_kz_buy_shares_f64',
   'kruz_kz_buy_shares_x100',
   'kruz_kz_fee_cents',
+  'kruz_kz_linear_quote_bundle',
   'kruz_kz_quote_bundle',
   'kruz_kz_sell_proceeds_cents',
   'kruz_kz_sell_proceeds_f64',
@@ -18,18 +20,21 @@ const REQUIRED_EXPORTS = [
   'kruz_rank_for_you_v14',
   'kruz_rank_for_you_v16',
   'kruz_rank_for_you_v16_batch',
+  'kruz_rank_for_you_v18_fused_batch',
   'kruz_rank_pulse_batch',
   'kruz_rank_pulse_score',
   'kruz_rank_reel_v14',
   'kruz_rank_reel_v16',
   'kruz_rank_reels_batch',
   'kruz_rank_reels_v16_batch',
+  'kruz_rank_reels_v18_fused_batch',
   'kruz_rank_squad_hot_v14',
   'kruz_rank_squad_hot_v16',
   'kruz_rank_squads_batch',
   'kruz_rank_squads_v16_batch',
   'kruz_rank_stories_batch',
   'kruz_rank_story_closeness_v14',
+  'kruz_score_prefetch_priority_batch',
   'kruz_scratch_capacity',
   'kruz_scratch_f64_ptr',
   'kruz_wilson_score_x1000',
@@ -84,8 +89,8 @@ for (const target of TARGETS) {
   for (const expName of REQUIRED_EXPORTS) {
     assert(expName in e, `[${target.name}] missing required export: ${expName}`);
   }
-  assert(e.kruz_engine_version() >= 170, `[${target.name}] version < 170 (${e.kruz_engine_version()})`);
-  assert(e.kruz_scratch_capacity() === 8192, `[${target.name}] scratch capacity != 8192 (${e.kruz_scratch_capacity()})`);
+  assert(e.kruz_engine_version() >= 180, `[${target.name}] version < 180 (${e.kruz_engine_version()})`);
+  assert(e.kruz_scratch_capacity() === 16384, `[${target.name}] scratch capacity != 16384 (${e.kruz_scratch_capacity()})`);
 
   // v1.2 ABI compatibility checks
   const p0 = e.kruz_kz_spot_price_cents(0n, 0, 1000);
@@ -119,9 +124,9 @@ for (const target of TARGETS) {
     }
   }
 
-  // Scratch-buffer quote bundle check (8192-slot v1.7 scratch)
+  // Scratch-buffer quote bundle check (16384-slot v1.8 scratch)
   const ptr = e.kruz_scratch_f64_ptr();
-  const view = new Float64Array(e.memory.buffer, ptr, 8192);
+  const view = new Float64Array(e.memory.buffer, ptr, 16384);
   const written = e.kruz_kz_quote_bundle(20.0, 50.0, 3.0, 5.0, 2.1);
   assert(written === 8, `[${target.name}] quote bundle count=${written}`);
   assert(view[0] > 0 && view[1] > 0 && view[2] > view[0] && view[3] > 0 && view[7] > 0, `[${target.name}] invalid quote bundle output`);
@@ -152,8 +157,8 @@ for (const target of TARGETS) {
   assert(storiesN === 250, `[${target.name}] expected stories batch 250, got ${storiesN}`);
   assert(view[0] > view[249], `[${target.name}] stories batch ordering invalid`);
 
-  // Stories batch cap (8192 / 5 = 1638)
-  for (let i = 0; i < 1638; i++) {
+  // Stories batch cap (16384 / 5 = 3276)
+  for (let i = 0; i < 3276; i++) {
     const b = i * 5;
     view[b] = 1;
     view[b + 1] = 5;
@@ -161,7 +166,7 @@ for (const target of TARGETS) {
     view[b + 3] = 1;
     view[b + 4] = 1;
   }
-  assert(e.kruz_rank_stories_batch(1700) === 1638, `[${target.name}] stories batch cap should be 1638`);
+  assert(e.kruz_rank_stories_batch(3400) === 3276, `[${target.name}] stories batch cap should be 3276`);
 
   // Dwell continuity check at 1.49 -> 1.50 -> 1.60 with zero discontinuity jump
   const s149 = e.kruz_rank_for_you_v16(5, 1, 0, 0, 0, 0, 100, 1.49, 0, 2, 1, 0, 1, 0);
@@ -216,6 +221,48 @@ for (const target of TARGETS) {
   }
   assert(topAuthors.size === 16, `[${target.name}] diversity 512 top 16 should span all 16 authors`);
 
+  // v1.8 linear quote bundle, fused affinity/For You/Reels batches, prefetch priority & 1024-item diversity
+  assert(e.kruz_kz_linear_quote_bundle(20.0, 50.0, 3.0, 5.0, 2.0, 0.03) === 8, `[${target.name}] linear quote bundle count`);
+  assert(Math.abs(view[0] - 1.8) < 1e-9 && view[1] > 0 && view[2] > view[0] && view[3] > 0, `[${target.name}] linear quote bundle values`);
+  const linBuyShares = view[1];
+  assert(e.kruz_kz_linear_quote_bundle(20.0 + linBuyShares, 0.0, linBuyShares, 0.0, 0.0, 0.03) === 8);
+  assert(view[3] < 50.0, `[${target.name}] linear round-trip minted free KZ: ${view[3]}`);
+
+  view.set([1, 1, 1.5, 25, 0, 4, 1.2, 0, 0, 0, 0.5, 5, 0, -0.8], 0);
+  assert(e.kruz_compute_affinity_v16_batch(2) === 2, `[${target.name}] affinity_v16_batch count`);
+  const v18AffHi = view[0];
+  const v18AffLo = view[1];
+  assert(v18AffHi > v18AffLo, `[${target.name}] affinity_v16_batch order`);
+
+  view.set([
+    20, 3, 1, 4, 1, 2, 150, 18, 0, 1.5, 0, 0, 0, 1, 1, 1.5, 25, 0, 4, 1.2,
+    5, 0, 0, 0, 0, 0, 300, 0.7, 0, 6, 1, 5, 0, 0, 0, 0, 0.5, 5, 0, -0.8,
+  ], 0);
+  assert(e.kruz_rank_for_you_v18_fused_batch(2) === 2, `[${target.name}] for_you_v18_fused_batch count`);
+  assert(view[0] > view[1] * 3, `[${target.name}] for_you_v18_fused_batch order`);
+
+  view.set([
+    1.35, 2, 22, 15, 3, 4, 3, 0, 1.5, 1, 1, 1.5, 25, 0, 4, 1.2,
+    0.2, 0, 1.2, 35, 0, 0, 0, 6, 1.5, 0, 0, 0, 0.5, 5, 0, -0.8,
+  ], 0);
+  assert(e.kruz_rank_reels_v18_fused_batch(2) === 2, `[${target.name}] reels_v18_fused_batch count`);
+  assert(view[0] > view[1], `[${target.name}] reels_v18_fused_batch order`);
+
+  view.set([
+    1, 1, 0, 1.4, 0,
+    1, 1, 0.99, 1.4, 0,
+    2, 1, 0, 1.0, 1,
+    2, 1, 0, 1.0, 0,
+  ], 0);
+  assert(e.kruz_score_prefetch_priority_batch(4) === 4, `[${target.name}] prefetch priority count`);
+  assert(view[1] === 0 && view[0] > view[3] && view[3] > view[2], `[${target.name}] prefetch priority order`);
+
+  for (let i = 0; i < 1024; i++) {
+    view[i * 2] = 100;
+    view[i * 2 + 1] = (i % 32) + 1;
+  }
+  assert(e.kruz_apply_author_diversity_indices(1024, 0.62, 0.25) === 1024, `[${target.name}] diversity 1024 count`);
+
   // 100K quote benchmark
   const t0 = performance.now();
   let sink = 0;
@@ -235,4 +282,4 @@ assert(
   Buffer.compare(bytesByTarget.get('web'), bytesByTarget.get('backend')) === 0,
   'web/public/wasm/kruz_core.wasm and backend/wasm/kruz_core.wasm bytes differ',
 );
-console.log('ALL_WASM_V17_TESTS_PASSED=true SYNCED_TARGETS=web,backend');
+console.log('ALL_WASM_V18_TESTS_PASSED=true SYNCED_TARGETS=web,backend');

@@ -89,8 +89,18 @@ double kruz_rank_squad_hot_v16(
 uint32_t kruz_rank_squads_v16_batch(uint32_t count);
 uint32_t kruz_apply_author_diversity_indices(uint32_t count, double decay, double floor);
 
-/* v1.7 scratch capacity helper (8192 slots = 64 KB) + O(n log n) diversity */
+/* v1.7/v1.8 scratch capacity helper (16384 slots = 128 KB) + O(n log n) 1024-item diversity */
 uint32_t kruz_scratch_capacity(void);
+
+/* v1.8 exact linear Exes quote bundle, fused affinity+ranking batches & media prefetch scheduler */
+uint32_t kruz_kz_linear_quote_bundle(
+    double supply, double buy_budget_kz, double sell_shares,
+    double hold_shares, double avg_entry_kz, double fee_frac
+);
+uint32_t kruz_compute_affinity_v16_batch(uint32_t count);
+uint32_t kruz_rank_for_you_v18_fused_batch(uint32_t count);
+uint32_t kruz_rank_reels_v18_fused_batch(uint32_t count);
+uint32_t kruz_score_prefetch_priority_batch(uint32_t count);
 
 #ifdef __cplusplus
 }

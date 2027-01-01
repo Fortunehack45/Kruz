@@ -53,6 +53,7 @@ struct KruzVideoSurface: UIViewRepresentable {
         var player: AVPlayer?
         private var timeObserver: Any?
         private var endObserver: NSObjectProtocol?
+        private var bgPauseObserver: NSObjectProtocol?
 
         init(parent: KruzVideoSurface) {
             self.parent = parent
@@ -76,6 +77,13 @@ struct KruzVideoSurface: UIViewRepresentable {
                 player.seek(to: .zero)
                 if self.parent.isPlaying { player.play() }
             }
+            bgPauseObserver = NotificationCenter.default.addObserver(
+                forName: .kruzPauseBackgroundMedia,
+                object: nil,
+                queue: .main
+            ) { [weak player] _ in
+                player?.pause()
+            }
         }
 
         func cleanup() {
@@ -86,6 +94,10 @@ struct KruzVideoSurface: UIViewRepresentable {
             if let endObs = endObserver {
                 NotificationCenter.default.removeObserver(endObs)
                 endObserver = nil
+            }
+            if let bgObs = bgPauseObserver {
+                NotificationCenter.default.removeObserver(bgObs)
+                bgPauseObserver = nil
             }
             player?.pause()
             player?.replaceCurrentItem(with: nil)

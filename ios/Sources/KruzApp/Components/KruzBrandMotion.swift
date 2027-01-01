@@ -730,13 +730,20 @@ struct KruzOnboardingAuthView: View {
                         stage = "signup_\(step + 1)"
                     }
                     .font(.system(size: 13.5, weight: .semibold)).foregroundColor(palette.inkMuted)
+                } else if step == 1 {
+                    Button("Log in") {
+                        stage = "login"
+                    }
+                    .font(.system(size: 13.5, weight: .bold)).foregroundColor(brandOrange)
                 }
             }
             .frame(height: 48)
 
             switch step {
             case 1:
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 12) {
                     Text("Create your account").font(.system(size: 27, weight: .heavy)).foregroundColor(palette.inkPrimary)
                     if isOAuthMode {
                         HStack(spacing: 8) {
@@ -790,12 +797,7 @@ struct KruzOnboardingAuthView: View {
                             .foregroundColor(palette.inkMuted)
                     }
                     .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
-                    HStack {
-                        Text("Phone number").font(.system(size: 13.5, weight: .bold)).foregroundColor(palette.inkPrimary)
-                        Spacer()
-                        let phoneOk = KruzContactsManager.normalizePhoneE164(phoneNumber, defaultDialCode: selectedDialCode) != nil
-                        Text("Required").font(.system(size: 11.5, weight: .semibold)).foregroundColor(phoneOk ? Color(hex: 0x10B981) : brandOrange)
-                    }
+                    Text("Phone number").font(.system(size: 13.5, weight: .bold)).foregroundColor(palette.inkPrimary)
                     HStack(spacing: 8) {
                         Menu {
                             ForEach(KruzContactsManager.countryDialCodes) { cc in
@@ -820,11 +822,11 @@ struct KruzOnboardingAuthView: View {
                     HStack {
                         Text("Email address").font(.system(size: 13.5, weight: .bold)).foregroundColor(palette.inkPrimary)
                         Spacer()
-                        let curEmail = optionalEmail.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let curEmailOk = !curEmail.isEmpty && curEmail.contains("@") && curEmail.contains(".")
-                        Text(isOAuthMode ? "Verified via \(oauthLabel)" : "Required")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor((isOAuthMode || curEmailOk) ? palette.emerald : brandOrange)
+                        if isOAuthMode {
+                            Text("Verified via \(oauthLabel)")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundColor(palette.emerald)
+                        }
                     }
                     HStack {
                         TextField("Email address", text: $optionalEmail)
@@ -835,7 +837,7 @@ struct KruzOnboardingAuthView: View {
                     }
                     .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
                     .opacity(isOAuthMode ? 0.85 : 1.0)
-                    Text("Your phone number and email are required to create your account. Your phone number is never shown publicly.")
+                    Text("Phone number and birthday stay private.")
                         .font(.system(size: 12))
                         .foregroundColor(palette.inkMuted)
                     HStack {
@@ -889,12 +891,8 @@ struct KruzOnboardingAuthView: View {
                             .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
                         }
                     }
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("Gender").font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
-                            Spacer()
-                            Text("Required").font(.system(size: 11.5, weight: .semibold)).foregroundColor(selectedGender.isEmpty ? palette.inkMuted : brandOrange)
-                        }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Gender").font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
                         let options: [(String, String)] = [
                             ("female", "Female"),
                             ("male", "Male"),
@@ -917,8 +915,9 @@ struct KruzOnboardingAuthView: View {
                             }
                         }
                     }
-                    .padding(.top, 6)
-                    Spacer()
+                    .padding(.top, 4)
+                    }
+                    }
                     Text("By continuing, you agree to Kruz's [Terms](https://kruzsocial.xyz/terms) and [Privacy Policy](https://kruzsocial.xyz/privacy).")
                         .font(.system(size: 12))
                         .foregroundColor(palette.inkMuted)

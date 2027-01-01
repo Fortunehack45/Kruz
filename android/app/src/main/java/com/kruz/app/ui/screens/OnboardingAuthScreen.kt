@@ -953,6 +953,8 @@ fun OnboardingAuthScreen(
                     step = visualStep,
                     totalSteps = visualTotal,
                     showSkip = step in 4..6,
+                    trailingActionLabel = if (step == 1) "Log in" else null,
+                    onTrailingAction = if (step == 1) ({ stage = "login" }) else null,
                     onBack = {
                         when {
                             step <= 1 -> {
@@ -1245,8 +1247,9 @@ fun OnboardingAuthScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .widthIn(max = 520.dp)
+                            .widthIn(max = 500.dp)
                             .fillMaxWidth()
+                            .heightIn(max = 740.dp)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(24.dp))
                             .border(1.dp, p.borderHairline, RoundedCornerShape(24.dp)),
@@ -1933,6 +1936,8 @@ private fun SignupOnboardingScaffold(
     step: Int,
     totalSteps: Int,
     showSkip: Boolean,
+    trailingActionLabel: String? = null,
+    onTrailingAction: (() -> Unit)? = null,
     onBack: () -> Unit,
     onSkip: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
@@ -1989,6 +1994,16 @@ private fun SignupOnboardingScaffold(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .clickable(onClick = onSkip)
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                )
+            } else if (!trailingActionLabel.isNullOrBlank() && onTrailingAction != null) {
+                Text(
+                    trailingActionLabel,
+                    color = KruzBrandOrange,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clickable(onClick = onTrailingAction)
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                 )
             } else {
@@ -2132,15 +2147,14 @@ private fun ColumnScope.SignupAccountStep(
 
         Spacer(Modifier.height(14.dp))
 
-        // Compulsory Phone Number field + Country code selector + optional Email
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("Phone number", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-            Text("Required", color = if (phoneValid) Color(0xFF10B981) else KruzBrandOrange, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-        }
+        // Phone Number field + Country code selector + Email
+        Text(
+            "Phone number",
+            color = p.inkPrimary,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2203,19 +2217,21 @@ private fun ColumnScope.SignupAccountStep(
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Email address", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-            Text(
-                if (isOAuthMode) "Verified via $oauthLabel" else "Required",
-                color = if (isOAuthMode || emailValid) Color(0xFF10B981) else p.brand,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            if (isOAuthMode) {
+                Text(
+                    "Verified via $oauthLabel",
+                    color = Color(0xFF10B981),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
         AuthCleanField(
             value = optionalEmail,
@@ -2304,26 +2320,20 @@ private fun ColumnScope.SignupAccountStep(
         }
 
         Text(
-            "This won't be shown publicly.",
+            "Phone number and birthday stay private.",
             color = p.inkMuted,
-            fontSize = 12.5.sp,
-            modifier = Modifier.padding(top = 10.dp, bottom = 18.dp),
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 8.dp, bottom = 14.dp),
         )
 
-        // Required Gender selection (non-skippable)
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("Gender", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "Required",
-                color = if (gender.isNotBlank()) KruzBrandOrange else p.inkMuted,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
+        // Gender selection
+        Text(
+            "Gender",
+            color = p.inkPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
         val genderRows = listOf(
             listOf("female" to "Female", "male" to "Male"),
             listOf("non_binary" to "Non-binary", "prefer_not_to_say" to "Prefer not to say"),
@@ -2363,13 +2373,6 @@ private fun ColumnScope.SignupAccountStep(
                 }
             }
         }
-        Text(
-            "Your phone number is required so friends can find you on Kruz. It is never shown publicly.",
-            color = p.inkMuted,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
         if (error != null) {
             Text(
                 error,
@@ -2415,21 +2418,7 @@ private fun ColumnScope.SignupAccountStep(
         Text(".", color = p.inkMuted, fontSize = 12.sp)
     }
     AuthPrimaryButton("Next", enabled = canProceed, onClick = onNext)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 14.dp, bottom = 14.dp),
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Text("Already have an account? ", color = p.inkMuted, fontSize = 13.5.sp)
-        Text(
-            "Log in",
-            color = KruzBrandOrange,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.clickable(onClick = onSwitchToLogin),
-        )
-    }
+    Spacer(Modifier.height(12.dp))
 }
 
 @Composable

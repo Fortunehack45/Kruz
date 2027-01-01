@@ -1120,8 +1120,21 @@ data class ChatThreadItem(
     val isReadOnly: Boolean = false,
     val myRole: String = "member",
     val mutedUntil: String? = null,
+    val notifyMemberJoins: Boolean = true,
     val messages: List<ChatMessageItem> = emptyList(),
 )
+
+fun formatSlowModeLabel(seconds: Int): String = when {
+    seconds <= 0 -> "Off"
+    seconds >= 60 && seconds % 60 == 0 -> "${seconds / 60}m"
+    else -> "${seconds}s"
+}
+
+fun isSlowModeExempt(isGroupAdmin: Boolean, isGlobalSquare: Boolean, myRole: String): Boolean {
+    if (isGroupAdmin) return true
+    val r = myRole.lowercase()
+    return r == "owner" || r == "admin" || (isGlobalSquare && r == "mod")
+}
 
 data class ExCoinAssetItem(
     val id: String,

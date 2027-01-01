@@ -161,13 +161,23 @@ fun ReelsScreen(
         }
         if (feedTab != 1) base.map { it.id }
         else {
-            base.sortedByDescending { r ->
+            val inputs = base.map { r ->
                 val ageH = com.kruz.app.core.parseRelativeAgeHours(r.timeAgo)
                 val aKey = r.creatorHandle.removePrefix("@").lowercase()
                 val topics = com.kruz.app.core.inferPostTopics(null, null, "${r.caption} ${r.soundTitle}")
                 val (overlap, tw) = com.kruz.app.core.computeTopicAffinityInputs(rankingSignals, topics)
                 val aSig = rankingSignals.authorSignals[aKey]
-                val aff = com.kruz.app.core.KruzRustEngine.computeAffinityV16(
+                val avgWatchSecs = if (r.avgDwellMs > 0) r.avgDwellMs / 1000.0 else 6.0
+                com.kruz.app.core.ReelFusedInputV18(
+                    watchRatio = (avgWatchSecs / 15.0).coerceIn(0.0, 3.0),
+                    rewatches = r.rewatches.toDouble(),
+                    avgWatchSecs = avgWatchSecs,
+                    likes = r.likes.toDouble(),
+                    comments = maxOf(r.commentCount, r.comments.size).toDouble(),
+                    shares = r.shares.toDouble(),
+                    saves = if (r.bookmarked) 1.0 else 0.0,
+                    skips = r.skips.toDouble(),
+                    ageHours = ageH,
                     isFollowing = followedReels.contains(r.id) || rankingSignals.followingHandles.contains(aKey),
                     campusMatch = rankingSignals.campus.isNotBlank() && r.campus == rankingSignals.campus,
                     interestOverlap = overlap,
@@ -176,22 +186,11 @@ fun ReelsScreen(
                     authorEngagements = (aSig?.engagements ?: 0).toDouble(),
                     topicWeight = tw,
                 )
-                val avgWatchSecs = if (r.avgDwellMs > 0) r.avgDwellMs / 1000.0 else 6.0
-                com.kruz.app.core.KruzRustEngine.rankReelV16(
-                    com.kruz.app.core.ReelRankInputV16(
-                        watchRatio = (avgWatchSecs / 15.0).coerceIn(0.0, 3.0),
-                        rewatches = r.rewatches.toDouble(),
-                        avgWatchSecs = avgWatchSecs,
-                        likes = r.likes.toDouble(),
-                        comments = maxOf(r.commentCount, r.comments.size).toDouble(),
-                        shares = r.shares.toDouble(),
-                        saves = if (r.bookmarked) 1.0 else 0.0,
-                        skips = r.skips.toDouble(),
-                        affinity = aff,
-                        ageHours = ageH,
-                    ),
-                )
-            }.map { it.id }
+            }
+            val scores = com.kruz.app.core.KruzRustEngine.rankReelsV18FusedBatch(inputs)
+            base.indices
+                .sortedByDescending { scores.getOrElse(it) { 0.0 } }
+                .map { base[it].id }
         }
     }
     val visibleReels = remember(orderedReelIds, reels) {
@@ -240,8 +239,14 @@ fun ReelsScreen(
                         topics = com.kruz.app.core.inferPostTopics(null, null, "${cur.caption} ${cur.soundTitle}"),
                     )
                 }
-                val nextUrl = visibleReels.getOrNull(pagerState.currentPage + 1)?.videoUrl
-                com.kruz.app.ui.components.KruzVideoDiskCache.prefetch(ctx, nextUrl)
+                val prefetchUrls = visibleReels.mapNotNull { it.videoUrl?.takeIf { u -> u.isNotBlank() } }
+                com.kruz.app.ui.components.KruzVideoDiskCache.prefetchPrioritized(
+                    ctx = ctx,
+                    urls = prefetchUrls,
+                    currentIndex = pagerState.currentPage,
+                    dataSaver = dataSaver,
+                    maxQueued = 3,
+                )
             }
             DisposableEffect(currentReel?.id) {
                 val rid = currentReel?.id
@@ -334,6 +339,7 @@ fun ReelsScreen(
             ) {
             VerticalPager(
                 state = pagerState,
+                beyondViewportPageCount = 1,
                 modifier = if (layout.isTabletOrWide && !isTabletop) {
                     Modifier.widthIn(max = 520.dp).fillMaxSize()
                 } else {
@@ -433,6 +439,7 @@ fun ReelsScreen(
                         com.kruz.app.ui.components.KruzVideoPlayer(
                             videoUrl = reel.videoUrl ?: reel.posterUrl,
                             fallbackResId = reel.posterRes,
+                            posterUrl = reel.thumbnailUrl ?: reel.posterUrl,
                             isPlaying = !rPaused && pagerState.currentPage == page,
                             isMuted = false,
                             looping = true,
@@ -453,6 +460,7 @@ fun ReelsScreen(
                     com.kruz.app.ui.components.KruzVideoPlayer(
                         videoUrl = reel.videoUrl ?: reel.posterUrl,
                         fallbackResId = reel.posterRes,
+                        posterUrl = reel.thumbnailUrl ?: reel.posterUrl,
                         isPlaying = !rPaused && pagerState.currentPage == page,
                         isMuted = false,
                         looping = true,

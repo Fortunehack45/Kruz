@@ -262,6 +262,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        com.kruz.app.ui.components.KruzAppMediaLifecycle.onForeground()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val pm = getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+        val screenInteractive = pm?.isInteractive ?: true
+        val keepFloatingPlaying = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode && screenInteractive
+        if (!isChangingConfigurations && !keepFloatingPlaying) {
+            com.kruz.app.ui.components.KruzAppMediaLifecycle.onBackground(this)
+        }
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode && pipHostState.activeVideo?.isPlaying == true) {
@@ -277,6 +292,9 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pipHostState.isInPipMode = isInPictureInPictureMode
+        if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            com.kruz.app.ui.components.KruzAppMediaLifecycle.onBackground(this)
+        }
     }
 
     override fun onPictureInPictureUiStateChanged(pipState: android.app.PictureInPictureUiState) {
@@ -346,6 +364,7 @@ private data class HydrationWave1(
     val callsJson: org.json.JSONArray,
     val mutualsJson: org.json.JSONArray,
     val postsJson: org.json.JSONArray,
+    val reelsJson: org.json.JSONArray = org.json.JSONArray(),
     val myEngJson: org.json.JSONArray,
     val svJson: org.json.JSONArray,
     val pvJson: org.json.JSONArray,
@@ -1333,12 +1352,32 @@ fun KruzAppRoot(
     }
     var repostNoteReelId by remember { mutableStateOf<String?>(if (initialPreviewRoute == "reels_repost_note") reels.firstOrNull()?.id else null) }
     var pinnedPostId by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     var toastMsg by remember { mutableStateOf<String?>(null) }
     var lastToastText by remember { mutableStateOf("") }
+    var toastNonce by remember { mutableIntStateOf(0) }
+    fun showToast(msg: String) {
+        val trimmed = msg.trim()
+        if (trimmed.isEmpty()) return
+        val clean = com.kruz.app.util.KruzErrorFormatter.friendly(trimmed, trimmed).trim()
+        if (clean.isEmpty()) return
+        lastToastText = clean
+        toastMsg = clean
+        toastNonce += 1
+    }
+    LaunchedEffect(toastMsg, toastNonce) {
+        val cur = toastMsg
+        if (cur.isNullOrBlank()) {
+            if (cur != null) toastMsg = null
+            return@LaunchedEffect
+        }
+        delay(3000L)
+        toastMsg = null
+    }
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         osNotifEnabled = granted || checkOsNotifEnabled(ctx)
         if (granted) {
-            toastMsg = "Notifications enabled"
+            showToast("Notifications enabled")
             com.kruz.app.push.KruzFirebaseMessagingService.trySyncFcmToken(ctx)
         }
     }
@@ -1367,7 +1406,6 @@ fun KruzAppRoot(
         mutableStateOf<String?>(if (initialPreviewRoute == "in_app_browser") "https://app.kruzsocial.xyz/terms" else null)
     }
     val drawerState = rememberDrawerState(if (initialPreviewRoute == "drawer") DrawerValue.Open else DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
 
     // Deep link handler for https://app.kruzsocial.xyz/(post|p|u|k|g)/... and kruz://...
     fun resetAccountState() {
@@ -1442,7 +1480,7 @@ fun KruzAppRoot(
                 activeSheet = null
                 showProfile = false
                 authStage = "welcome"
-                toastMsg = "This device was signed out from another session."
+                showToast("This device was signed out from another session.")
                 return@LaunchedEffect
             }
             KruzSupabaseClient.registerLoginSession(ctx, isNewLogin = false)
@@ -1680,7 +1718,7 @@ fun KruzAppRoot(
 
     LaunchedEffect(initialAutoSwitchedHandle) {
         if (!initialAutoSwitchedHandle.isNullOrBlank()) {
-            toastMsg = "Switched to @${initialAutoSwitchedHandle.removePrefix("@")}"
+            showToast("Switched to @${initialAutoSwitchedHandle.removePrefix("@")}")
         }
     }
 
@@ -1691,14 +1729,14 @@ fun KruzAppRoot(
         val saved = KruzSupabaseClient.listSavedAccounts(ctx)
         val match = saved.firstOrNull { it.userId == targetUid }
         if (match == null) {
-            toastMsg = "Sign in to ${if (targetHandleHint.isNotBlank()) "@$targetHandleHint" else "that account"} to view this notification"
+            showToast("Sign in to ${if (targetHandleHint.isNotBlank()) "@$targetHandleHint" else "that account"} to view this notification")
             showAccountSwitcher = true
             return false
         }
         if (!KruzSupabaseClient.switchAccount(ctx, targetUid)) return false
         val ok = if (!isRobolectric) KruzSupabaseClient.validateSession(ctx) else true
         if (!ok) {
-            toastMsg = "Please sign in to @${match.handle} again"
+            showToast("Please sign in to @${match.handle} again")
             showAccountSwitcher = true
             return false
         }
@@ -1706,7 +1744,7 @@ fun KruzAppRoot(
         resetAccountState()
         authStage = null
         accountSwitchNonce += 1
-        toastMsg = "Switched to @${match.handle}"
+        showToast("Switched to @${match.handle}")
         return true
     }
 
@@ -1719,7 +1757,7 @@ fun KruzAppRoot(
             lastHandledShortcutNonce = deepLinkNonce
             if (!maybeSwitchAccountForUri(uri)) return@LaunchedEffect
             if (!KruzSupabaseClient.isSignedIn) {
-                toastMsg = "Sign in to continue"
+                showToast("Sign in to continue")
                 return@LaunchedEffect
             }
             val segs = uri.pathSegments
@@ -1882,14 +1920,14 @@ fun KruzAppRoot(
                 lastVerifiedPaymentRef = ref
                 KruzSupabaseClient.verifyPaystackPayment(ref).onSuccess { res ->
                     if (res.optBoolean("ok", false) && res.optString("status") == "success") {
-                        toastMsg = "Payment verified! Subscription activated."
+                        showToast("Payment verified! Subscription activated.")
                         KruzSupabaseClient.fetchMonetizationStatus().onSuccess { monetizationStatus = parseMonetizationStatusJson(it) }
                         accountSwitchNonce += 1
                     } else {
-                        toastMsg = res.optString("error").ifBlank { "Payment verification pending." }
+                        showToast(res.optString("error").ifBlank { "Payment verification pending." })
                     }
                 }.onFailure { err ->
-                    toastMsg = err.message ?: "Payment verification failed."
+                    showToast(err.message ?: "Payment verification failed.")
                 }
             }
             return@LaunchedEffect
@@ -1901,7 +1939,7 @@ fun KruzAppRoot(
             val frag = uri.fragment.orEmpty()
             val errDesc = uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error")
             if (!errDesc.isNullOrBlank()) {
-                toastMsg = errDesc
+                showToast(errDesc)
                 return@LaunchedEffect
             }
             val ok = when {
@@ -1928,16 +1966,16 @@ fun KruzAppRoot(
                         handle = st.handle,
                     )
                     authStage = "signup_1"
-                    toastMsg = "Signed in with Google. Finish setting up your account."
+                    showToast("Signed in with Google. Finish setting up your account.")
                 } else {
                     oauthOnboardingSeed = null
                     resetAccountState()
                     accountSwitchNonce += 1
                     authStage = null
-                    toastMsg = "Signed in with Google"
+                    showToast("Signed in with Google")
                 }
             } else {
-                toastMsg = "Could not complete Google sign-in"
+                showToast("Could not complete Google sign-in")
             }
             return@LaunchedEffect
         }
@@ -2070,7 +2108,7 @@ fun KruzAppRoot(
             "g" -> {
                 authStage = null
                 activeTab = KruzTab.CHAT
-                toastMsg = "Group invite: $target"
+                showToast("Group invite: $target")
                 lastHandledDeepLinkNonce = deepLinkNonce
             }
         }
@@ -2081,17 +2119,43 @@ fun KruzAppRoot(
         if (previewData != null || initialPreviewRoute != null || isRobolectric || authStage != null) return@LaunchedEffect
         try {
         com.kruz.app.push.KruzNotificationHelper.ensureChannels(ctx)
-        val valid = KruzSupabaseClient.validateSession(ctx)
-        if (!valid) {
-            activeSessionUid = null
-            activeSessionToken = null
-            authStage = "welcome"
-            return@LaunchedEffect
+        val initialUid = KruzSupabaseClient.currentUserId
+        // Stage 0: immediately warm top cached Reel video heads from disk snapshot before network returns
+        if (!initialUid.isNullOrBlank()) {
+            val cachedFeed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                KruzFastCache.loadFeedSnapshot(ctx, initialUid)
+            }
+            val cachedReelUrls = cachedFeed?.optJSONArray("reel_urls")
+            if (cachedReelUrls != null && cachedReelUrls.length() > 0) {
+                val urls = buildList {
+                    for (ri in 0 until minOf(2, cachedReelUrls.length())) {
+                        cachedReelUrls.optString(ri).takeIf { it.startsWith("http") }?.let { add(it) }
+                    }
+                }
+                if (urls.isNotEmpty()) {
+                    com.kruz.app.ui.components.KruzVideoDiskCache.prefetchPrioritized(ctx, urls, currentIndex = 0, dataSaver = dataSaver, maxQueued = 2)
+                }
+            }
         }
-        val uid = KruzSupabaseClient.currentUserId
+        // Stage 1: only run validateSession concurrently when the JWT is still fresh (>60s left);
+        // if expired/near-expiry, refresh/validate FIRST so wave1 never fires with a stale token.
+        val tokenBeforeWave1 = KruzSupabaseClient.accessToken
+        val canParallelValidate = !initialUid.isNullOrBlank() && KruzSupabaseClient.isAccessTokenFresh(60L)
+        val dValid = if (canParallelValidate) {
+            async { KruzSupabaseClient.validateSession(ctx) }
+        } else {
+            val freshValid = KruzSupabaseClient.validateSession(ctx)
+            if (!freshValid) {
+                activeSessionUid = null
+                activeSessionToken = null
+                authStage = "welcome"
+                return@LaunchedEffect
+            }
+            async { true }
+        }
+        val uid = KruzSupabaseClient.currentUserId ?: initialUid
         activeSessionUid = uid
         activeSessionToken = KruzSupabaseClient.accessToken
-        com.kruz.app.push.KruzFirebaseMessagingService.trySyncFcmToken(ctx)
         val myUid = uid
         if (!uid.isNullOrBlank()) {
             launch {
@@ -2128,7 +2192,7 @@ fun KruzAppRoot(
                     )
                     ownerModeration = modState
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        KruzFastCache.saveSnapshot(ctx, uid, JSONObject().put("moderation", modObj).put("ts", System.currentTimeMillis()))
+                        KruzFastCache.saveModerationSnapshot(ctx, uid, JSONObject().put("moderation", modObj).put("ts", System.currentTimeMillis()))
                     }
                 }
             }
@@ -2139,6 +2203,7 @@ fun KruzAppRoot(
             val dCalls = async { runCatching { if (!uid.isNullOrBlank()) KruzSupabaseClient.listMyCalls() else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
             val dMutuals = async { runCatching { if (!uid.isNullOrBlank()) KruzSupabaseClient.listMutualFriends() else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
             val dPosts = async { runCatching { KruzSupabaseClient.fetchTable("posts", "select=*,author:profiles!posts_author_id_fkey(*),space:audio_spaces!posts_space_id_fkey(*,host:profiles!audio_spaces_host_id_fkey(*))&status=eq.published&deleted_at=is.null&order=created_at.desc&limit=40") }.getOrDefault(org.json.JSONArray()) }
+            val dReels = async { runCatching { KruzSupabaseClient.fetchTable("posts", "select=*,author:profiles!posts_author_id_fkey(*),space:audio_spaces!posts_space_id_fkey(*,host:profiles!audio_spaces_host_id_fkey(*))&kind=eq.reel&status=eq.published&deleted_at=is.null&order=created_at.desc&limit=25") }.getOrDefault(org.json.JSONArray()) }
             launch { if (!uid.isNullOrBlank()) runCatching { KruzSupabaseClient.fetchMyFollowingHandles() } }
             launch {
                 if (!uid.isNullOrBlank() && !isRobolectric &&
@@ -2189,6 +2254,7 @@ fun KruzAppRoot(
                 callsJson = dCalls.await(),
                 mutualsJson = dMutuals.await(),
                 postsJson = dPosts.await(),
+                reelsJson = dReels.await(),
                 myEngJson = dEng.await(),
                 svJson = dSv.await(),
                 pvJson = dPv.await(),
@@ -2205,11 +2271,74 @@ fun KruzAppRoot(
                 authEmail = dEmail.await(),
             )
         }
+        val valid = dValid.await()
+        if (!valid) {
+            activeSessionUid = null
+            activeSessionToken = null
+            authStage = "welcome"
+            return@LaunchedEffect
+        }
+        if (canParallelValidate && KruzSupabaseClient.accessToken != tokenBeforeWave1) {
+            feedRefreshNonce += 1
+            return@LaunchedEffect
+        }
+        activeSessionUid = KruzSupabaseClient.currentUserId
+        activeSessionToken = KruzSupabaseClient.accessToken
+        com.kruz.app.push.KruzFirebaseMessagingService.trySyncFcmToken(ctx)
         val profJson = wave1.profJson
         val txJson = wave1.txJson
         val callsJson = wave1.callsJson
         val mutualsJson = wave1.mutualsJson
-        val postsJson = wave1.postsJson
+        val postsJson = org.json.JSONArray().also { merged ->
+            val seenIds = mutableSetOf<String>()
+            for (i in 0 until wave1.postsJson.length()) {
+                val obj = wave1.postsJson.optJSONObject(i) ?: continue
+                val pid = obj.optString("id")
+                if (pid.isBlank() || seenIds.add(pid)) merged.put(obj)
+            }
+            for (i in 0 until wave1.reelsJson.length()) {
+                val obj = wave1.reelsJson.optJSONObject(i) ?: continue
+                val pid = obj.optString("id")
+                if (pid.isNotBlank() && seenIds.add(pid)) merged.put(obj)
+            }
+        }
+        if (!uid.isNullOrBlank()) {
+            val topReelUrls = org.json.JSONArray()
+            for (i in 0 until wave1.reelsJson.length()) {
+                if (topReelUrls.length() >= 3) break
+                val r = wave1.reelsJson.optJSONObject(i) ?: continue
+                val mediaArr = r.optJSONArray("media_json")
+                var foundUrl = ""
+                if (mediaArr != null) {
+                    for (m in 0 until mediaArr.length()) {
+                        val mo = mediaArr.optJSONObject(m) ?: continue
+                        val u = KruzSupabaseClient.optClean(mo, "url") ?: continue
+                        val isVid = mo.optString("type") == "video" ||
+                            Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(u)
+                        if (isVid && u.startsWith("http")) {
+                            foundUrl = u
+                            break
+                        }
+                    }
+                }
+                if (foundUrl.isBlank()) {
+                    val mediaLegacy = r.optJSONArray("media_urls")
+                    val candidate = if (mediaLegacy != null && mediaLegacy.length() > 0) mediaLegacy.optString(0)
+                        else KruzSupabaseClient.optClean(r, "media_url").orEmpty()
+                    if (candidate.startsWith("http")) foundUrl = candidate
+                }
+                if (foundUrl.isNotBlank()) topReelUrls.put(foundUrl)
+            }
+            if (topReelUrls.length() > 0) {
+                launch(kotlinx.coroutines.Dispatchers.IO) {
+                    KruzFastCache.saveFeedSnapshot(ctx, uid, JSONObject().put("reel_urls", topReelUrls).put("ts", System.currentTimeMillis()))
+                }
+                val warmUrls = buildList {
+                    for (i in 0 until minOf(2, topReelUrls.length())) add(topReelUrls.optString(i))
+                }
+                com.kruz.app.ui.components.KruzVideoDiskCache.prefetchPrioritized(ctx, warmUrls, currentIndex = 0, dataSaver = dataSaver, maxQueued = 2)
+            }
+        }
         val myEngJson = wave1.myEngJson
         val svJson = wave1.svJson
         val pvJson = wave1.pvJson
@@ -3132,6 +3261,8 @@ fun KruzAppRoot(
             val cMsgs = msgsByConv[cid].orEmpty()
             val last = cMsgs.lastOrNull()
             val creator = conv?.let { KruzSupabaseClient.optClean(it, "created_by") }
+            val isSquareConv = conv?.optBoolean("is_global_square", false) ?: false
+            val memRoleLower = mem.optString("role").lowercase()
             loadedChats.add(
                 ChatThreadItem(
                     id = cid,
@@ -3152,7 +3283,10 @@ fun KruzAppRoot(
                     rules = rList,
                     inviteCode = conv?.let { KruzSupabaseClient.optClean(it, "invite_code") },
                     isPublic = conv?.optBoolean("is_public", true) ?: true,
-                    isAdmin = isGroup && (mem.optString("role") == "admin" || (creator != null && creator == myUid)),
+                    isAdmin = isGroup && (
+                        (if (isSquareConv) memRoleLower in setOf("owner", "admin", "mod") else memRoleLower in setOf("owner", "admin")) ||
+                        (creator != null && creator == myUid)
+                    ),
                     creatorId = creator,
                     peerUserId = peer?.let { KruzSupabaseClient.optClean(it, "id") },
                     peerHandle = peerHandle,
@@ -3173,6 +3307,7 @@ fun KruzAppRoot(
                     isReadOnly = conv?.optBoolean("is_read_only", false) ?: false,
                     myRole = (KruzSupabaseClient.optClean(mem, "role") ?: "member").lowercase(),
                     mutedUntil = KruzSupabaseClient.optClean(mem, "muted_until"),
+                    notifyMemberJoins = if (mem.has("notify_member_joins") && !mem.isNull("notify_member_joins")) mem.optBoolean("notify_member_joins", true) else true,
                     messages = cMsgs,
                 ),
             )
@@ -3300,16 +3435,6 @@ fun KruzAppRoot(
                 controller.isAppearanceLightStatusBars = useLightSystemBars
                 controller.isAppearanceLightNavigationBars = !palette.isDark && !isFullBleed
             }
-        }
-    }
-
-    fun showToast(msg: String) {
-        val clean = com.kruz.app.util.KruzErrorFormatter.friendly(msg, msg.ifBlank { "Something went wrong. Please try again." })
-        lastToastText = clean
-        toastMsg = clean
-        scope.launch {
-            delay(2200)
-            if (toastMsg == clean) toastMsg = null
         }
     }
 
@@ -6165,6 +6290,51 @@ fun KruzAppRoot(
                                                 feedRefreshNonce += 1
                                             }
                                         },
+                                        onToggleJoinAlerts = { tid, enabled ->
+                                            val cur = chats.firstOrNull { it.id == tid } ?: return@ChatHubScreen
+                                            val prevVal = cur.notifyMemberJoins
+                                            chats = chats.map { if (it.id == tid) it.copy(notifyMemberJoins = enabled) else it }
+                                            if (!isRobolectric && KruzSupabaseClient.isSignedIn && tid.length == 36) {
+                                                scope.launch {
+                                                    KruzSupabaseClient.setGroupJoinNotifications(tid, enabled).onSuccess { res ->
+                                                        if (!res.optBoolean("ok", true)) {
+                                                            chats = chats.map { if (it.id == tid) it.copy(notifyMemberJoins = prevVal) else it }
+                                                            showToast("Could not update member alert setting.")
+                                                        } else {
+                                                            showToast(if (enabled) "New member alerts enabled" else "New member alerts turned off")
+                                                        }
+                                                    }.onFailure {
+                                                        chats = chats.map { if (it.id == tid) it.copy(notifyMemberJoins = prevVal) else it }
+                                                        showToast("Could not update member alert setting.")
+                                                    }
+                                                }
+                                            } else {
+                                                showToast(if (enabled) "New member alerts enabled" else "New member alerts turned off")
+                                            }
+                                        },
+                                        onSetGroupSlowMode = { tid, seconds ->
+                                            val cur = chats.firstOrNull { it.id == tid } ?: return@ChatHubScreen
+                                            val prevVal = cur.slowModeSeconds
+                                            chats = chats.map { if (it.id == tid) it.copy(slowModeSeconds = seconds) else it }
+                                            val label = if (seconds <= 0) "Slow mode turned off" else "Slow mode set to ${com.kruz.app.model.formatSlowModeLabel(seconds)}"
+                                            if (!isRobolectric && KruzSupabaseClient.isSignedIn && tid.length == 36) {
+                                                scope.launch {
+                                                    KruzSupabaseClient.setGroupSlowMode(tid, seconds).onSuccess { res ->
+                                                        if (!res.optBoolean("ok", true)) {
+                                                            chats = chats.map { if (it.id == tid) it.copy(slowModeSeconds = prevVal) else it }
+                                                            showToast(res.optString("error").ifBlank { "Could not update slow mode." })
+                                                        } else {
+                                                            showToast(label)
+                                                        }
+                                                    }.onFailure { err ->
+                                                        chats = chats.map { if (it.id == tid) it.copy(slowModeSeconds = prevVal) else it }
+                                                        showToast(KruzSupabaseClient.toFriendlyErrorMessage(err, "Could not update slow mode."))
+                                                    }
+                                                }
+                                            } else {
+                                                showToast(label)
+                                            }
+                                        },
                                         onTogglePinThread = { tid ->
                                             val cur = chats.firstOrNull { it.id == tid } ?: return@ChatHubScreen
                                             if (cur.isGlobalSquare) {
@@ -6707,6 +6877,7 @@ fun KruzAppRoot(
                                                         }
                                                         val rawErr = err.message.orEmpty()
                                                         val cleanMsg = when {
+                                                            rawErr.contains("group_slow_mode") -> rawErr.replace(Regex("^.*group_slow_mode:\\s*", RegexOption.IGNORE_CASE), "")
                                                             rawErr.contains("square_slow_mode") -> rawErr.replace(Regex("^.*square_slow_mode:\\s*", RegexOption.IGNORE_CASE), "")
                                                             rawErr.contains("square_muted") -> "You are currently timed out in The Square."
                                                             rawErr.contains("square_read_only") -> "The Square is currently read-only."
@@ -9829,49 +10000,6 @@ fun KruzAppRoot(
                         )
                     }
 
-                    val bottomNavVisible = !isThreadOpen && !isChatRoomOpen && !imeOpen && !showProfile && !showCompose && !showSearch && openStoryIdx == null && !showStoryComposer && activeSheet == null && !anyShareSheetOpen && repostNoteReelId == null && repostSheetPulse == null && repostSheetSquad == null
-                    AnimatedVisibility(
-                        visible = toastMsg != null,
-                        enter = fadeIn(tween(170)) + slideInVertically(tween(200)) { it / 2 },
-                        exit = fadeOut(tween(150)) + slideOutVertically(tween(170)) { it / 2 },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .kruzImeNavPadding()
-                            .padding(horizontal = 16.dp)
-                            .graphicsLayer {
-                                val visibleRatio = if (bottomNavVisible) (if (autoHideChrome) (1f - chromeHideState.floatValue) else 1f) else 0f
-                                val baseNavPx = (60.dp + if (hasMiniSpace) 58.dp else 0.dp).toPx()
-                                translationY = -(baseNavPx * visibleRatio + 12.dp.toPx())
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF1A1B20))
-                                .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(14.dp))
-                                .clickable { toastMsg = null }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                KruzIcons.CheckCircleFill,
-                                contentDescription = null,
-                                tint = palette.brand,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                lastToastText,
-                                color = Color.White,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-
                     if (rootCommunityEditorMode != null) {
                         KruzOverlayContainer {
                         val editing = rootEditingCommunity
@@ -11357,11 +11485,78 @@ fun KruzAppRoot(
                     }
                 }
             }
+            val toastBottomNavVisible = curAuthStage == null && !isThreadOpen && !isChatRoomOpen && !imeOpen && !showProfile && !showCompose && !showSearch && openStoryIdx == null && !showStoryComposer && activeSheet == null && !anyShareSheetOpen && repostNoteReelId == null && repostSheetPulse == null && repostSheetSquad == null
+            KruzToastBanner(
+                visible = !toastMsg.isNullOrBlank() && lastToastText.isNotBlank(),
+                text = toastMsg?.takeIf { it.isNotBlank() } ?: lastToastText,
+                brandColor = palette.brand,
+                bottomNavVisible = toastBottomNavVisible,
+                hasMiniSpace = hasMiniSpace,
+                autoHideChrome = autoHideChrome && curAuthStage == null,
+                chromeHideRatio = chromeHideState.floatValue,
+                onDismiss = { toastMsg = null },
+            )
             if (showColdLaunchSplash) {
                 KruzOverlayContainer {
                 KruzSplashOverlay(onFinished = { showColdLaunchSplash = false })
                 }
             }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.KruzToastBanner(
+    visible: Boolean,
+    text: String,
+    brandColor: Color,
+    bottomNavVisible: Boolean,
+    hasMiniSpace: Boolean,
+    autoHideChrome: Boolean,
+    chromeHideRatio: Float,
+    onDismiss: () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(170)) + slideInVertically(tween(200)) { it / 2 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(170)) { it / 2 },
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .kruzImeNavPadding()
+            .padding(horizontal = 16.dp)
+            .graphicsLayer {
+                val visibleRatio = if (bottomNavVisible) (if (autoHideChrome) (1f - chromeHideRatio) else 1f) else 0f
+                val baseNavPx = (60.dp + if (hasMiniSpace) 58.dp else 0.dp).toPx()
+                translationY = -(baseNavPx * visibleRatio + 12.dp.toPx())
+            },
+    ) {
+        if (text.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF1A1B20))
+                    .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(14.dp))
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    KruzIcons.CheckCircleFill,
+                    contentDescription = null,
+                    tint = brandColor,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text,
+                    color = Color.White,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

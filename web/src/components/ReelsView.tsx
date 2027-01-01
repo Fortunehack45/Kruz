@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { computeAffinityV16, rankReelsV16Batch } from '../engine/rustCore';
+import { rankReelsV18FusedBatch } from '../engine/rustCore';
 import {
   computeTopicAffinityInputs,
   inferPostTopics,
@@ -146,7 +146,7 @@ export function ReelsView({
   const orderedReelIds = useMemo(() => {
     const base = feedTab === 'for-you' ? reels : reels.filter((r) => (feedTab === 'live' ? r.isLivePk : Boolean(r.followingCreator || rankingSignals?.followingHandles.has(r.creator.handle.toLowerCase()))));
     if (feedTab !== 'for-you') return base.map((r) => r.id);
-    const scores = rankReelsV16Batch(
+    const scores = rankReelsV18FusedBatch(
       base.map((r) => {
         const ageHours = parseRelativeAgeHours(r.timeAgo);
         const authorKey = r.creator.handle.replace(/^@/, '').toLowerCase();
@@ -155,15 +155,6 @@ export function ReelsView({
           ? computeTopicAffinityInputs(rankingSignals, topics)
           : { interestOverlap: 0, topicWeight: 0 };
         const aSig = rankingSignals?.authorSignals[authorKey];
-        const affinity = computeAffinityV16(
-          Boolean(r.followingCreator || rankingSignals?.followingHandles.has(authorKey)),
-          rankingSignals?.campus ? r.creator.campus === rankingSignals.campus : false,
-          interestOverlap,
-          (aSig?.dwellMs ?? 0) / 1000,
-          aSig?.skips ?? 0,
-          aSig?.engagements ?? 0,
-          topicWeight,
-        );
         const avgWatchSecs = r.avgDwellMs && r.avgDwellMs > 0 ? r.avgDwellMs / 1000 : Math.min(r.durationSec || 15, 6);
         const watchRatio = Math.min(3, avgWatchSecs / Math.max(3, r.durationSec || 15));
         return {
@@ -175,8 +166,14 @@ export function ReelsView({
           shares: r.shares,
           saves: r.bookmarked ? 1 : 0,
           skips: r.skips ?? 0,
-          affinity,
           ageHours,
+          isFollowing: Boolean(r.followingCreator || rankingSignals?.followingHandles.has(authorKey)),
+          campusMatch: rankingSignals?.campus ? r.creator.campus === rankingSignals.campus : false,
+          interestOverlap,
+          authorDwellSecs: (aSig?.dwellMs ?? 0) / 1000,
+          authorSkips: aSig?.skips ?? 0,
+          authorEngagements: aSig?.engagements ?? 0,
+          topicWeight,
         };
       }),
     );
@@ -766,7 +763,7 @@ export function ReelsView({
                   autoPlay={!paused && idx === activeIdx}
                   loop
                   playsInline
-                  preload={idx === activeIdx ? 'auto' : 'metadata'}
+                  preload={Math.abs(idx - activeIdx) <= 1 ? 'auto' : 'metadata'}
                   onTimeUpdate={(e) => {
                     const v = e.currentTarget;
                     if (!v || paused) return;

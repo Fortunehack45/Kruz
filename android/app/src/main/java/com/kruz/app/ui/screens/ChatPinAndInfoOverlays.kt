@@ -3,9 +3,11 @@ package com.kruz.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -596,11 +598,14 @@ internal fun KruzSquareManageSheet(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(12.dp)).background(p.bgCard).padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                     Text("Slow mode", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0, 5, 15, 30, 60).forEach { sec ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(0, 10, 15, 30, 60, 120, 300).forEach { sec ->
                             val sel = slowMode == sec
                             Text(
-                                if (sec == 0) "Off" else "${sec}s",
+                                com.kruz.app.model.formatSlowModeLabel(sec),
                                 color = if (sel) p.btnSolidInk else p.inkSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,

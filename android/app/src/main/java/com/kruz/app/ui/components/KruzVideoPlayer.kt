@@ -2,194 +2,283 @@ package com.kruz.app.ui.components
 
 import android.content.Context
 import android.graphics.Matrix
-import android.graphics.SurfaceTexture
-import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
-import android.view.Surface
 import android.view.TextureView
 import androidx.annotation.DrawableRes
+import androidx.annotation.OptIn
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.kruz.app.core.KruzRustEngine
+import com.kruz.app.core.PrefetchItemInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
- * Bounded LRU disk cache for Kruz Reels and feed videos so replay loops, scrubbing,
- * and revisiting clips start immediately without re-downloading over mobile networks.
+ * Coordinates foreground/background media playback across ExoPlayer video pools, voice notes,
+ * and Space replays while preserving floating Picture-in-Picture and multi-window playback.
  */
+object KruzAppMediaLifecycle {
+    var isAppBackgrounded by mutableStateOf(false)
+        private set
+
+    fun onForeground() {
+        isAppBackgrounded = false
+    }
+
+    fun onBackground(context: Context) {
+        isAppBackgrounded = true
+        KruzVideoPlayerPool.pauseAll()
+        KruzVoicePlayer.stopAll()
+        com.kruz.app.media.KruzSpaceReplayEngine.pauseIfPlaying(context)
+        val active = com.kruz.app.media.KruzMediaSessionBridge.activeState.value
+        if (active != null && (active.kind == "reel" || active.kind == "video")) {
+            com.kruz.app.media.KruzMediaSessionBridge.clear(context, mediaId = active.mediaId)
+        }
+    }
+}
+
+/**
+ * Shared Media3 SimpleCache + head-prefetch manager for instant Reels and inline video starts.
+ * Uses HTTP range prefetching (first 1.5 MB) scored by `KruzRustEngine.scorePrefetchPriorityBatch`.
+ */
+@OptIn(UnstableApi::class)
 object KruzVideoDiskCache {
-    private const val MAX_SINGLE_FILE_BYTES = 65L * 1024L * 1024L
+    const val DEFAULT_HEAD_PREFETCH_BYTES = 1_536_000L
+    private const val MAX_CACHE_BYTES = 200L * 1024L * 1024L
+
+    private val isRobolectric: Boolean
+        get() = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
     private val inFlight = ConcurrentHashMap<String, Boolean>()
+    private val cachedHeads = ConcurrentHashMap<String, Long>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private fun cacheDir(ctx: Context): File {
-        val dir = File(ctx.cacheDir, "kruz_vid_cache")
-        if (!dir.exists()) dir.mkdirs()
-        return dir
+    @Volatile private var simpleCacheInstance: SimpleCache? = null
+    private val cacheLock = Any()
+
+    private val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
     }
 
-    private fun keyHash(url: String): String {
-        val md = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
-        return md.take(16).joinToString("") { "%02x".format(it) }
+    fun getSimpleCache(ctx: Context): SimpleCache? {
+        if (isRobolectric) return null
+        simpleCacheInstance?.let { return it }
+        return synchronized(cacheLock) {
+            simpleCacheInstance ?: runCatching {
+                val appCtx = ctx.applicationContext
+                val dir = File(appCtx.cacheDir, "kruz_exo_cache").apply { if (!exists()) mkdirs() }
+                val budget = com.kruz.app.util.KruzMemoryBudget.current.maxVideoDiskCacheBytes
+                    .coerceIn(40L * 1024L * 1024L, MAX_CACHE_BYTES)
+                val evictor = LeastRecentlyUsedCacheEvictor(budget)
+                val dbProvider = StandaloneDatabaseProvider(appCtx)
+                SimpleCache(dir, evictor, dbProvider).also { simpleCacheInstance = it }
+            }.getOrNull()
+        }
     }
 
-    fun getCachedFile(ctx: Context, url: String): File? = runCatching {
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return@runCatching null
-        val f = File(cacheDir(ctx), "${keyHash(url)}.mp4")
-        if (f.exists() && f.length() > 1024L) {
-            runCatching { f.setLastModified(System.currentTimeMillis()) }
-            f
-        } else null
-    }.getOrNull()
+    fun buildDataSourceFactory(ctx: Context): androidx.media3.datasource.DataSource.Factory {
+        val upstreamHttp = OkHttpDataSource.Factory(okHttpClient)
+            .setUserAgent("KruzApp/1.8 (https://app.kruzsocial.xyz)")
+        val defaultFactory = DefaultDataSource.Factory(ctx.applicationContext, upstreamHttp)
+        val cache = getSimpleCache(ctx) ?: return defaultFactory
+        return CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(defaultFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    fun getCachedRatio(ctx: Context, url: String?): Double {
+        if (url.isNullOrBlank() || (!url.startsWith("http://") && !url.startsWith("https://"))) return 0.0
+        cachedHeads[url]?.let { bytes ->
+            return (bytes.toDouble() / DEFAULT_HEAD_PREFETCH_BYTES.toDouble()).coerceIn(0.0, 1.0)
+        }
+        val cache = getSimpleCache(ctx) ?: return 0.0
+        val cached = runCatching { cache.getCachedBytes(url, 0L, DEFAULT_HEAD_PREFETCH_BYTES) }.getOrDefault(0L)
+        if (cached > 0L) cachedHeads[url] = cached
+        return (cached.toDouble() / DEFAULT_HEAD_PREFETCH_BYTES.toDouble()).coerceIn(0.0, 1.0)
+    }
+
+    fun getCachedFile(ctx: Context, url: String): File? = null
 
     fun prefetch(ctx: Context, url: String?) {
-        if (url.isNullOrBlank()) return
+        prefetchHead(ctx, url, DEFAULT_HEAD_PREFETCH_BYTES)
+    }
+
+    fun prefetchHead(ctx: Context, url: String?, maxBytes: Long = DEFAULT_HEAD_PREFETCH_BYTES) {
+        if (isRobolectric || url.isNullOrBlank()) return
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
         val appCtx = ctx.applicationContext
-        if (getCachedFile(appCtx, url) != null) return
+        val cache = getSimpleCache(appCtx) ?: return
+        val already = runCatching { cache.getCachedBytes(url, 0L, maxBytes) }.getOrDefault(0L)
+        if (already >= maxBytes - 4096L) {
+            cachedHeads[url] = already
+            return
+        }
         if (inFlight.putIfAbsent(url, true) != null) return
         scope.launch {
             try {
-                val dir = cacheDir(appCtx)
-                val hash = keyHash(url)
-                val target = File(dir, "$hash.mp4")
-                if (target.exists() && target.length() > 1024L) return@launch
-                val tmp = File(dir, "$hash.tmp")
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 10_000
-                    readTimeout = 45_000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "KruzApp/1.0 (https://app.kruzsocial.xyz)")
-                }
-                try {
-                    if (conn.responseCode !in 200..299) return@launch
-                    val declaredLen = conn.contentLengthLong
-                    if (declaredLen > MAX_SINGLE_FILE_BYTES) return@launch
-                    var total = 0L
-                    var aborted = false
-                    conn.inputStream.use { input ->
-                        FileOutputStream(tmp).use { out ->
-                            val buf = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n <= 0) break
-                                total += n
-                                if (total > MAX_SINGLE_FILE_BYTES) {
-                                    aborted = true
-                                    break
-                                }
-                                out.write(buf, 0, n)
-                            }
-                            out.flush()
-                        }
-                    }
-                    if (!aborted && total > 1024L) {
-                        if (target.exists()) target.delete()
-                        if (!tmp.renameTo(target)) tmp.delete()
-                        evictIfNeeded(dir)
-                    } else {
-                        tmp.delete()
-                    }
-                } finally {
-                    conn.disconnect()
-                    if (tmp.exists()) runCatching { tmp.delete() }
-                }
+                val upstream = OkHttpDataSource.Factory(okHttpClient)
+                    .setUserAgent("KruzApp/1.8 (https://app.kruzsocial.xyz)")
+                val dataSource = CacheDataSource.Factory()
+                    .setCache(cache)
+                    .setUpstreamDataSourceFactory(upstream)
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                    .createDataSource()
+                val dataSpec = DataSpec.Builder()
+                    .setUri(Uri.parse(url))
+                    .setPosition(0L)
+                    .setLength(maxBytes)
+                    .build()
+                val writer = CacheWriter(dataSource, dataSpec, ByteArray(64 * 1024), null)
+                writer.cache()
+                val after = runCatching { cache.getCachedBytes(url, 0L, maxBytes) }.getOrDefault(maxBytes)
+                cachedHeads[url] = after
             } catch (_: Throwable) {
-                // Best-effort prefetch
+                // Best-effort head prefetch
             } finally {
                 inFlight.remove(url)
             }
         }
     }
 
-    private fun evictIfNeeded(dir: File) {
-        runCatching {
-            val maxBytes = com.kruz.app.util.KruzMemoryBudget.current.maxVideoDiskCacheBytes
-            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".mp4") } ?: return
-            var total = files.sumOf { it.length() }
-            if (total <= maxBytes) return
-            files.sortedBy { it.lastModified() }.forEach { f ->
-                if (total <= maxBytes) return
-                val len = f.length()
-                if (f.delete()) total -= len
-            }
+    fun prefetchPrioritized(
+        ctx: Context,
+        urls: List<String>,
+        currentIndex: Int,
+        dataSaver: Boolean = false,
+        maxQueued: Int = 3,
+    ) {
+        if (isRobolectric || urls.isEmpty()) return
+        val valid = urls.mapIndexedNotNull { idx, u ->
+            if (u.startsWith("http://") || u.startsWith("https://")) idx to u else null
         }
+        if (valid.isEmpty()) return
+        val inputs = valid.map { (idx, u) ->
+            PrefetchItemInput(
+                distanceFromCurrent = kotlin.math.abs(idx - currentIndex).toDouble(),
+                isVideo = true,
+                cachedRatio = getCachedRatio(ctx, u),
+                watchAffinity = 1.0,
+                dataSaver = dataSaver,
+            )
+        }
+        val scores = KruzRustEngine.scorePrefetchPriorityBatch(inputs)
+        valid.indices
+            .filter { scores.getOrElse(it) { 0.0 } > 0.0 }
+            .sortedByDescending { scores[it] }
+            .take(if (dataSaver) 1 else maxQueued)
+            .forEach { i -> prefetchHead(ctx, valid[i].second, DEFAULT_HEAD_PREFETCH_BYTES) }
     }
 }
 
 /**
- * Bounded pool of active MediaPlayer instances so horizontal/vertical feeds never keep >2 native decoders alive.
+ * Bounded pool of active ExoPlayer instances so feeds keep at most 2 hardware decoders alive
+ * and pause immediately when the app moves off-screen.
  */
+@OptIn(UnstableApi::class)
 private object KruzVideoPlayerPool {
     private const val MAX_ACTIVE_PLAYERS = 2
     private val lock = Any()
-    private val active = LinkedHashMap<MediaPlayer, () -> Unit>(4, 0.75f, true)
+    private val active = LinkedHashMap<ExoPlayer, () -> Unit>(4, 0.75f, true)
 
-    fun register(mp: MediaPlayer, onEvict: () -> Unit) {
-        val evicted = mutableListOf<Pair<MediaPlayer, () -> Unit>>()
+    fun register(player: ExoPlayer, onEvict: () -> Unit) {
+        val evicted = mutableListOf<Pair<ExoPlayer, () -> Unit>>()
         synchronized(lock) {
-            active[mp] = onEvict
+            active[player] = onEvict
             while (active.size > MAX_ACTIVE_PLAYERS) {
                 val eldest = active.entries.firstOrNull() ?: break
-                if (eldest.key === mp) break
+                if (eldest.key === player) break
                 active.remove(eldest.key)
                 evicted.add(eldest.key to eldest.value)
             }
         }
-        evicted.forEach { (oldMp, cleanup) ->
+        evicted.forEach { (old, cleanup) ->
             runCatching {
                 cleanup()
-                oldMp.setSurface(null)
-                if (oldMp.isPlaying) oldMp.stop()
-                oldMp.reset()
-                oldMp.release()
+                old.playWhenReady = false
+                old.stop()
+                old.clearVideoSurface()
+                old.release()
             }
         }
     }
 
-    fun release(mp: MediaPlayer?) {
-        if (mp == null) return
-        synchronized(lock) { active.remove(mp) }
+    fun pauseAll() {
+        val players = synchronized(lock) { active.keys.toList() }
+        players.forEach { p ->
+            runCatching {
+                p.playWhenReady = false
+                p.pause()
+            }
+        }
+    }
+
+    fun release(player: ExoPlayer?) {
+        if (player == null) return
+        synchronized(lock) { active.remove(player) }
         runCatching {
-            mp.setSurface(null)
-            if (mp.isPlaying) mp.stop()
-            mp.reset()
-            mp.release()
+            player.playWhenReady = false
+            player.stop()
+            player.clearVideoSurface()
+            player.release()
         }
     }
 }
 
 /**
- * Native TextureView + MediaPlayer video renderer that preserves ANY aspect ratio
- * (9:16, 16:9, 1:1, 4:5, ultrawide) using fit-inside matrix scaling without cropping any part.
- * Falls back cleanly to KruzMediaImage under Robolectric JVM tests.
+ * Media3 ExoPlayer video renderer with SimpleCache head prefetch, instant poster cross-fade,
+ * lossless aspect ratio matrix scaling, and background pause safety.
  */
+@OptIn(UnstableApi::class)
 @Composable
 fun KruzVideoPlayer(
     videoUrl: String?,
     @DrawableRes fallbackResId: Int? = null,
+    posterUrl: String? = null,
     isPlaying: Boolean = true,
     isMuted: Boolean = false,
     looping: Boolean = true,
     playbackSpeed: Float = 1f,
-    scaleMode: String = "fit", // "fit" (lossless any ratio) | "fill" (edge-to-edge crop)
+    scaleMode: String = "fit",
     seekToMs: Long? = null,
     seekNonce: Int = 0,
     onProgress: ((Float) -> Unit)? = null,
@@ -198,12 +287,15 @@ fun KruzVideoPlayer(
     onVideoSizeChanged: ((width: Int, height: Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val ctx = LocalContext.current
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
+    val effectivePlaying = isPlaying && !KruzAppMediaLifecycle.isAppBackgrounded
+
     if (isRobolectric || videoUrl.isNullOrBlank()) {
         Box(modifier = modifier.background(Color.Black)) {
             KruzMediaImage(
                 resId = fallbackResId,
-                url = videoUrl,
+                url = posterUrl ?: videoUrl,
                 contentDescription = "Video",
                 contentScale = if (scaleMode == "fill") ContentScale.Crop else ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
@@ -212,10 +304,11 @@ fun KruzVideoPlayer(
         return
     }
 
-    val mediaPlayerRef = remember(videoUrl) { mutableStateOf<MediaPlayer?>(null) }
-    val surfaceRef = remember(videoUrl) { mutableStateOf<Surface?>(null) }
-    val preparedRef = remember(videoUrl) { mutableStateOf(false) }
-    val latestPlaying by rememberUpdatedState(isPlaying)
+    val playerRef = remember(videoUrl) { mutableStateOf<ExoPlayer?>(null) }
+    val textureRef = remember(videoUrl) { mutableStateOf<TextureView?>(null) }
+    val attachedTextureRef = remember(videoUrl) { mutableStateOf<TextureView?>(null) }
+    val firstFrameRendered = remember(videoUrl) { mutableStateOf(false) }
+    val latestPlaying by rememberUpdatedState(effectivePlaying)
     val latestMuted by rememberUpdatedState(isMuted)
     val latestLooping by rememberUpdatedState(looping)
     val latestSpeed by rememberUpdatedState(playbackSpeed)
@@ -223,218 +316,206 @@ fun KruzVideoPlayer(
     val latestScaleMode by rememberUpdatedState(scaleMode)
     val latestSizeChanged by rememberUpdatedState(onVideoSizeChanged)
 
-    LaunchedEffect(isPlaying, preparedRef.value) {
-        val mp = mediaPlayerRef.value ?: return@LaunchedEffect
-        if (!preparedRef.value) return@LaunchedEffect
+    val posterAlpha by animateFloatAsState(
+        targetValue = if (firstFrameRendered.value) 0f else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "videoPosterFade",
+    )
+
+    LaunchedEffect(effectivePlaying, playerRef.value) {
+        val player = playerRef.value ?: return@LaunchedEffect
         runCatching {
-            if (isPlaying && !mp.isPlaying) {
-                mp.start()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && latestSpeed != 1f) {
-                    runCatching { mp.playbackParams = mp.playbackParams.setSpeed(latestSpeed) }
-                }
-            } else if (!isPlaying && mp.isPlaying) {
-                mp.pause()
-            }
-        }
-    }
-
-    LaunchedEffect(isMuted, preparedRef.value) {
-        val mp = mediaPlayerRef.value ?: return@LaunchedEffect
-        if (!preparedRef.value) return@LaunchedEffect
-        val vol = if (isMuted) 0f else 1f
-        runCatching { mp.setVolume(vol, vol) }
-    }
-
-    LaunchedEffect(playbackSpeed, preparedRef.value) {
-        val mp = mediaPlayerRef.value ?: return@LaunchedEffect
-        if (!preparedRef.value) return@LaunchedEffect
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            runCatching {
-                val wasPlaying = mp.isPlaying
-                mp.playbackParams = mp.playbackParams.setSpeed(playbackSpeed)
-                if (!wasPlaying && mp.isPlaying) mp.pause()
-            }
-        }
-    }
-
-    LaunchedEffect(seekNonce, preparedRef.value) {
-        val target = seekToMs ?: return@LaunchedEffect
-        val mp = mediaPlayerRef.value ?: return@LaunchedEffect
-        if (!preparedRef.value || seekNonce <= 0) return@LaunchedEffect
-        runCatching {
-            val clamped = target.toInt().coerceIn(0, mp.duration.coerceAtLeast(0))
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                mp.seekTo(clamped.toLong(), MediaPlayer.SEEK_CLOSEST)
+            player.playWhenReady = effectivePlaying
+            if (effectivePlaying) {
+                if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+                player.play()
             } else {
-                mp.seekTo(clamped)
+                player.pause()
             }
         }
     }
 
-    LaunchedEffect(videoUrl, isPlaying, preparedRef.value) {
-        if (!isPlaying || !preparedRef.value || (onProgress == null && onTimeUpdate == null)) return@LaunchedEffect
-        while (isPlaying && preparedRef.value) {
-            val mp = mediaPlayerRef.value
-            if (mp != null && preparedRef.value) {
-                runCatching {
-                    val dur = mp.duration.coerceAtLeast(0)
-                    val pos = mp.currentPosition.coerceAtLeast(0)
-                    if (dur > 0) {
-                        onProgress?.invoke((pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
-                    }
-                    onTimeUpdate?.invoke(pos.toLong(), dur.toLong())
-                }
+    LaunchedEffect(isMuted, playerRef.value) {
+        val player = playerRef.value ?: return@LaunchedEffect
+        runCatching { player.volume = if (isMuted) 0f else 1f }
+    }
+
+    LaunchedEffect(looping, playerRef.value) {
+        val player = playerRef.value ?: return@LaunchedEffect
+        runCatching { player.repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF }
+    }
+
+    LaunchedEffect(playbackSpeed, playerRef.value) {
+        val player = playerRef.value ?: return@LaunchedEffect
+        runCatching { player.playbackParameters = PlaybackParameters(playbackSpeed.coerceIn(0.25f, 3f)) }
+    }
+
+    LaunchedEffect(seekNonce, playerRef.value) {
+        val target = seekToMs ?: return@LaunchedEffect
+        val player = playerRef.value ?: return@LaunchedEffect
+        if (seekNonce <= 0) return@LaunchedEffect
+        runCatching {
+            val dur = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+            player.seekTo(target.coerceIn(0L, dur))
+        }
+    }
+
+    LaunchedEffect(videoUrl, effectivePlaying, playerRef.value) {
+        val player = playerRef.value ?: return@LaunchedEffect
+        if (!effectivePlaying || (onProgress == null && onTimeUpdate == null)) return@LaunchedEffect
+        while (effectivePlaying && playerRef.value === player) {
+            runCatching {
+                val dur = player.duration.takeIf { it > 0L } ?: 0L
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                if (dur > 0L) onProgress?.invoke((pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
+                onTimeUpdate?.invoke(pos, dur)
             }
-            delay(150)
+            delay(150L)
         }
     }
 
     DisposableEffect(videoUrl) {
-        onDispose {
-            preparedRef.value = false
-            KruzVideoPlayerPool.release(mediaPlayerRef.value)
-            mediaPlayerRef.value = null
-            surfaceRef.value?.let { s ->
-                runCatching { s.release() }
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 4_000,
+                /* maxBufferMs = */ 15_000,
+                /* bufferForPlaybackMs = */ 500,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_000,
+            )
+            .build()
+        val mediaSourceFactory = DefaultMediaSourceFactory(KruzVideoDiskCache.buildDataSourceFactory(ctx))
+        val exo = ExoPlayer.Builder(ctx)
+            .setLoadControl(loadControl)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build()
+
+        var videoW = 0
+        var videoH = 0
+        fun applyScaleToTexture() {
+            val tv = textureRef.value ?: return
+            applyVideoScaleMatrix(tv, videoW, videoH, latestScaleMode)
+        }
+
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> latestBuffering?.invoke(true)
+                    Player.STATE_READY -> {
+                        latestBuffering?.invoke(false)
+                        val dur = exo.duration.takeIf { it > 0L } ?: 0L
+                        onTimeUpdate?.invoke(exo.currentPosition.coerceAtLeast(0L), dur)
+                    }
+                    Player.STATE_ENDED, Player.STATE_IDLE -> latestBuffering?.invoke(false)
+                }
             }
-            surfaceRef.value = null
+
+            override fun onRenderedFirstFrame() {
+                firstFrameRendered.value = true
+                latestBuffering?.invoke(false)
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    videoW = videoSize.width
+                    videoH = videoSize.height
+                    latestSizeChanged?.invoke(videoSize.width, videoSize.height)
+                    textureRef.value?.post { applyScaleToTexture() }
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                latestBuffering?.invoke(false)
+            }
+        }
+
+        exo.addListener(listener)
+        exo.volume = if (latestMuted) 0f else 1f
+        exo.repeatMode = if (latestLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        exo.playbackParameters = PlaybackParameters(latestSpeed.coerceIn(0.25f, 3f))
+        exo.setMediaItem(MediaItem.fromUri(Uri.parse(videoUrl)))
+        exo.playWhenReady = latestPlaying
+        exo.prepare()
+        textureRef.value?.let { tv ->
+            exo.setVideoTextureView(tv)
+            attachedTextureRef.value = tv
+        }
+        playerRef.value = exo
+        KruzVideoPlayerPool.register(exo) {
+            if (playerRef.value === exo) playerRef.value = null
+        }
+
+        onDispose {
+            exo.removeListener(listener)
+            KruzVideoPlayerPool.release(exo)
+            if (playerRef.value === exo) playerRef.value = null
+            attachedTextureRef.value = null
+            firstFrameRendered.value = false
         }
     }
 
     Box(modifier = modifier.background(Color.Black)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                TextureView(ctx).apply {
+            factory = { viewCtx ->
+                TextureView(viewCtx).apply {
                     isOpaque = false
-                    var videoW = 0
-                    var videoH = 0
-
-                    fun applyScaleMatrix(viewW: Int, viewH: Int, mode: String) {
-                        if (viewW <= 0 || viewH <= 0 || videoW <= 0 || videoH <= 0) return
-                        val viewRatio = viewW.toFloat() / viewH.toFloat()
-                        val videoRatio = videoW.toFloat() / videoH.toFloat()
-                        val scaleX: Float
-                        val scaleY: Float
-                        if (mode == "fill") {
-                            if (videoRatio > viewRatio) {
-                                scaleX = videoRatio / viewRatio
-                                scaleY = 1f
-                            } else {
-                                scaleX = 1f
-                                scaleY = viewRatio / videoRatio
-                            }
-                        } else {
-                            if (videoRatio > viewRatio) {
-                                scaleX = 1f
-                                scaleY = viewRatio / videoRatio
-                            } else {
-                                scaleX = videoRatio / viewRatio
-                                scaleY = 1f
-                            }
-                        }
-                        val matrix = Matrix()
-                        matrix.setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
-                        setTransform(matrix)
+                    textureRef.value = this
+                    playerRef.value?.let { exo ->
+                        exo.setVideoTextureView(this)
+                        attachedTextureRef.value = this
                     }
-                    tag = { mode: String -> applyScaleMatrix(width, height, mode) }
-
-                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
-                            surfaceRef.value?.let { old -> runCatching { old.release() } }
-                            val surface = Surface(st)
-                            surfaceRef.value = surface
-                            val mp = MediaPlayer()
-                            mediaPlayerRef.value = mp
-                            KruzVideoPlayerPool.register(mp) {
-                                preparedRef.value = false
-                                if (mediaPlayerRef.value === mp) {
-                                    mediaPlayerRef.value = null
-                                }
-                            }
-                            runCatching {
-                                latestBuffering?.invoke(true)
-                                val cachedLocal = if (videoUrl.startsWith("http://") || videoUrl.startsWith("https://")) {
-                                    KruzVideoDiskCache.getCachedFile(ctx, videoUrl)
-                                } else null
-                                when {
-                                    cachedLocal != null -> {
-                                        FileInputStream(cachedLocal).use { fis ->
-                                            mp.setDataSource(fis.fd)
-                                        }
-                                    }
-                                    videoUrl.startsWith("content://") || videoUrl.startsWith("file://") -> {
-                                        mp.setDataSource(ctx, Uri.parse(videoUrl))
-                                    }
-                                    else -> {
-                                        mp.setDataSource(videoUrl)
-                                        KruzVideoDiskCache.prefetch(ctx, videoUrl)
-                                    }
-                                }
-                                mp.setSurface(surface)
-                                mp.isLooping = latestLooping
-                                mp.setOnInfoListener { _, what, _ ->
-                                    when (what) {
-                                        MediaPlayer.MEDIA_INFO_BUFFERING_START -> latestBuffering?.invoke(true)
-                                        MediaPlayer.MEDIA_INFO_BUFFERING_END,
-                                        MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> latestBuffering?.invoke(false)
-                                    }
-                                    false
-                                }
-                                mp.setOnVideoSizeChangedListener { _, w, h ->
-                                    videoW = w
-                                    videoH = h
-                                    latestSizeChanged?.invoke(w, h)
-                                    post { applyScaleMatrix(this@apply.width, this@apply.height, latestScaleMode) }
-                                }
-                                mp.setOnPreparedListener { player ->
-                                    preparedRef.value = true
-                                    latestBuffering?.invoke(false)
-                                    videoW = player.videoWidth
-                                    videoH = player.videoHeight
-                                    if (videoW > 0 && videoH > 0) latestSizeChanged?.invoke(videoW, videoH)
-                                    post { applyScaleMatrix(this@apply.width, this@apply.height, latestScaleMode) }
-                                    val vol = if (latestMuted) 0f else 1f
-                                    player.setVolume(vol, vol)
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && latestSpeed != 1f) {
-                                        runCatching { player.playbackParams = player.playbackParams.setSpeed(latestSpeed) }
-                                    }
-                                    onTimeUpdate?.invoke(player.currentPosition.toLong(), player.duration.toLong().coerceAtLeast(0L))
-                                    if (latestPlaying) player.start()
-                                }
-                                mp.setOnErrorListener { _, _, _ ->
-                                    latestBuffering?.invoke(false)
-                                    true
-                                }
-                                mp.prepareAsync()
-                            }.onFailure {
-                                latestBuffering?.invoke(false)
-                            }
-                        }
-
-                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
-                            applyScaleMatrix(width, height, latestScaleMode)
-                        }
-
-                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                            preparedRef.value = false
-                            KruzVideoPlayerPool.release(mediaPlayerRef.value)
-                            mediaPlayerRef.value = null
-                            surfaceRef.value?.let { s ->
-                                runCatching { s.release() }
-                            }
-                            surfaceRef.value = null
-                            return true
-                        }
-
-                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                    addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                        val tv = v as? TextureView ?: return@addOnLayoutChangeListener
+                        val vs = playerRef.value?.videoSize ?: return@addOnLayoutChangeListener
+                        applyVideoScaleMatrix(tv, vs.width, vs.height, latestScaleMode)
                     }
                 }
             },
             update = { tv ->
-                @Suppress("UNCHECKED_CAST")
-                (tv.tag as? (String) -> Unit)?.invoke(scaleMode)
+                textureRef.value = tv
+                val player = playerRef.value
+                if (player != null && attachedTextureRef.value !== tv) {
+                    player.setVideoTextureView(tv)
+                    attachedTextureRef.value = tv
+                }
+                val vs = player?.videoSize
+                if (vs != null && vs.width > 0 && vs.height > 0) {
+                    applyVideoScaleMatrix(tv, vs.width, vs.height, scaleMode)
+                }
             },
         )
+        if ((posterUrl != null || fallbackResId != null) && posterAlpha > 0.01f) {
+            KruzMediaImage(
+                resId = fallbackResId,
+                url = posterUrl,
+                contentDescription = null,
+                contentScale = if (scaleMode == "fill") ContentScale.Crop else ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().alpha(posterAlpha),
+            )
+        }
     }
+}
+
+private fun applyVideoScaleMatrix(tv: TextureView, videoW: Int, videoH: Int, mode: String) {
+    val viewW = tv.width
+    val viewH = tv.height
+    if (viewW <= 0 || viewH <= 0 || videoW <= 0 || videoH <= 0) return
+    val viewRatio = viewW.toFloat() / viewH.toFloat()
+    val videoRatio = videoW.toFloat() / videoH.toFloat()
+    val sx: Float
+    val sy: Float
+    if (mode == "fill") {
+        if (videoRatio > viewRatio) {
+            sx = videoRatio / viewRatio; sy = 1f
+        } else {
+            sx = 1f; sy = viewRatio / videoRatio
+        }
+    } else {
+        if (videoRatio > viewRatio) {
+            sx = 1f; sy = viewRatio / videoRatio
+        } else {
+            sx = videoRatio / viewRatio; sy = 1f
+        }
+    }
+    tv.setTransform(Matrix().apply { setScale(sx, sy, viewW / 2f, viewH / 2f) })
 }

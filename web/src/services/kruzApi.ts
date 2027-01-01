@@ -235,13 +235,21 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     }
   }
 
-  const [{ data: postRows }, { data: storyRows }, { data: spaceRows }, { data: marketRows }, { data: commIconRows }, joinedCommRes, reminderRes] = await Promise.all([
+  const [{ data: rawPostRows }, { data: dedicatedReelRows }, { data: storyRows }, { data: spaceRows }, { data: marketRows }, { data: commIconRows }, joinedCommRes, reminderRes] = await Promise.all([
     supabase
       .from('posts')
       .select('*, author:profiles!posts_author_id_fkey(*), space:audio_spaces!posts_space_id_fkey(*, host:profiles!audio_spaces_host_id_fkey(*))')
       .is('deleted_at', null)
       .order('created_at', { ascending: false })
       .limit(60),
+    supabase
+      .from('posts')
+      .select('*, author:profiles!posts_author_id_fkey(*), space:audio_spaces!posts_space_id_fkey(*, host:profiles!audio_spaces_host_id_fkey(*))')
+      .eq('kind', 'reel')
+      .eq('status', 'published')
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false })
+      .limit(25),
     supabase
       .from('v_active_stories')
       .select('*')
@@ -278,6 +286,14 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     }
   }
 
+  const seenPostIds = new Set<string>();
+  const postRows: any[] = [];
+  for (const r of [...(rawPostRows || []), ...(dedicatedReelRows || [])]) {
+    const rid = r?.id ? String(r.id) : '';
+    if (!rid || seenPostIds.has(rid)) continue;
+    seenPostIds.add(rid);
+    postRows.push(r);
+  }
   const rawPostsById = new Map<string, any>();
   for (const r of postRows || []) {
     if (r?.id) rawPostsById.set(String(r.id), r);
@@ -894,7 +910,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       supabase.from('wallet_transactions').select('*').eq('user_id', currentUserId).order('created_at', { ascending: false }).limit(40),
       supabase.from('notifications').select('*, actor:profiles!notifications_actor_id_fkey(*)').eq('user_id', currentUserId).order('created_at', { ascending: false }).limit(40),
       supabase.rpc('ensure_the_square_membership').then(() => null, () => null),
-      supabase.from('conversation_members').select('conversation_id, unread_count, role, pinned, muted_until').eq('user_id', currentUserId),
+      supabase.from('conversation_members').select('conversation_id, unread_count, role, pinned, muted_until, notify_member_joins').eq('user_id', currentUserId),
     ]);
 
     walletTxs = (txRows || []).map((t: any) => ({
@@ -1146,13 +1162,22 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           rules: isGroup && Array.isArray(conv?.rules) ? conv.rules.map(String) : undefined,
           inviteCode: isGroup ? (conv?.invite_code || undefined) : undefined,
           isPublic: isGroup ? Boolean(conv?.is_public) : undefined,
-          isAdmin: isGroup ? (['owner', 'admin', 'mod'].includes(String(m.role || '').toLowerCase()) || conv?.created_by === currentUserId) : false,
+          isAdmin: isGroup
+            ? (
+                (Boolean(conv?.is_global_square)
+                  ? ['owner', 'admin', 'mod']
+                  : ['owner', 'admin']
+                ).includes(String(m.role || '').toLowerCase()) ||
+                conv?.created_by === currentUserId
+              )
+            : false,
           creatorId: conv?.created_by || undefined,
           isGlobalSquare: Boolean(conv?.is_global_square),
           slowModeSeconds: Number(conv?.slow_mode_seconds || 0),
           isReadOnly: Boolean(conv?.is_read_only),
           myRole: String(m.role || 'member').toLowerCase(),
           mutedUntil: m.muted_until ? String(m.muted_until) : null,
+          notifyMemberJoins: m.notify_member_joins !== false,
           peerUserId: !isGroup && peerProfile?.id ? String(peerProfile.id) : undefined,
           peerHandle: !isGroup && peerProfile?.handle ? String(peerProfile.handle) : undefined,
           memberCount: isGroup ? Number(conv?.members_count || 1) : undefined,
@@ -2103,6 +2128,24 @@ export async function updateTheSquareSettings(patch: {
   });
   if (error || !data) return { ok: false, error: error?.message || 'Could not update The Square.' };
   return data as { ok: boolean; error?: string; square?: any };
+}
+
+export async function setGroupJoinNotifications(conversationId: string, enabled: boolean) {
+  const { data, error } = await supabase.rpc('set_group_join_notifications', {
+    p_conversation_id: conversationId,
+    p_enabled: enabled,
+  });
+  if (error || !data) return { ok: false, error: error?.message || 'Could not update notification preference.' };
+  return data as { ok: boolean; notify_member_joins?: boolean; error?: string };
+}
+
+export async function setGroupSlowMode(conversationId: string, seconds: number) {
+  const { data, error } = await supabase.rpc('set_group_slow_mode', {
+    p_conversation_id: conversationId,
+    p_seconds: seconds,
+  });
+  if (error || !data) return { ok: false, error: error?.message || 'Could not update slow mode.' };
+  return data as { ok: boolean; slow_mode_seconds?: number; error?: string };
 }
 
 export async function manageSquareMember(args: {

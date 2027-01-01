@@ -80,6 +80,59 @@ data class SquadRankInputV16(
     val ageHours: Double = 1.0,
 )
 
+@Immutable
+data class ForYouFusedInputV18(
+    val likes: Double,
+    val replies: Double,
+    val authorReplies: Double = 0.0,
+    val reposts: Double,
+    val quotes: Double = 0.0,
+    val bookmarks: Double = 0.0,
+    val views: Double,
+    val dwellSecs: Double = 3.0,
+    val kzVolume: Double = 0.0,
+    val ageHours: Double,
+    val negSignals: Double = 0.0,
+    val skips: Double = 0.0,
+    val isFreshExplore: Boolean = false,
+    val isFollowing: Boolean = false,
+    val campusMatch: Boolean = false,
+    val interestOverlap: Double = 0.0,
+    val authorDwellSecs: Double = 0.0,
+    val authorSkips: Double = 0.0,
+    val authorEngagements: Double = 0.0,
+    val topicWeight: Double = 0.0,
+)
+
+@Immutable
+data class ReelFusedInputV18(
+    val watchRatio: Double,
+    val rewatches: Double = 0.0,
+    val avgWatchSecs: Double = 0.0,
+    val likes: Double = 0.0,
+    val comments: Double = 0.0,
+    val shares: Double = 0.0,
+    val saves: Double = 0.0,
+    val skips: Double = 0.0,
+    val ageHours: Double = 1.0,
+    val isFollowing: Boolean = false,
+    val campusMatch: Boolean = false,
+    val interestOverlap: Double = 0.0,
+    val authorDwellSecs: Double = 0.0,
+    val authorSkips: Double = 0.0,
+    val authorEngagements: Double = 0.0,
+    val topicWeight: Double = 0.0,
+)
+
+@Immutable
+data class PrefetchItemInput(
+    val distanceFromCurrent: Double,
+    val isVideo: Boolean,
+    val cachedRatio: Double = 0.0,
+    val watchAffinity: Double = 1.0,
+    val dataSaver: Boolean = false,
+)
+
 /**
  * Native Rust Core Engine v1.6 bridge (`rust/kruz-core`).
  * Upgrades to NaN-safe Newton-Raphson bonding-curve solving, closed-loop affinity & dwell/skip
@@ -166,6 +219,12 @@ object KruzRustEngine {
     private external fun nativeApplyAuthorDiversityIndices(
         scores: DoubleArray, authorHashes: LongArray, decay: Double, floor: Double,
     ): IntArray
+    private external fun nativeKzLinearQuoteBundleArray(
+        supply: Double, buyBudgetKz: Double, sellShares: Double, holdShares: Double, avgEntryKz: Double, feeFrac: Double,
+    ): DoubleArray
+    private external fun nativeRankForYouV18FusedBatch(flatInputs: DoubleArray, count: Int): DoubleArray
+    private external fun nativeRankReelsV18FusedBatch(flatInputs: DoubleArray, count: Int): DoubleArray
+    private external fun nativeScorePrefetchPriorityBatch(flatInputs: DoubleArray, count: Int): DoubleArray
 
     private fun hashAuthorFnv1a(s: String): Long {
         var h = 0xcbf29ce484222325uL
@@ -219,7 +278,211 @@ object KruzRustEngine {
         return (x - s0).coerceAtLeast(0.0).coerceAtMost(netSpend / KZ_FLOOR)
     }
 
-    fun version(): Int = if (isNativeLoaded) nativeEngineVersion() else 170
+    fun version(): Int = if (isNativeLoaded) nativeEngineVersion() else 180
+
+    fun kzLinearQuoteBundle(
+        supply: Double,
+        buyBudgetKz: Double,
+        sellShares: Double,
+        holdShares: Double,
+        avgEntryKz: Double,
+        feeFrac: Double = DEFAULT_FEE_FRAC,
+    ): KzQuoteBundle {
+        if (isNativeLoaded) {
+            val out = runCatching {
+                nativeKzLinearQuoteBundleArray(supply, buyBudgetKz, sellShares, holdShares, avgEntryKz, feeFrac)
+            }.getOrNull()
+            if (out != null && out.size >= 8) {
+                return KzQuoteBundle(
+                    spot = out[0],
+                    buyShares = out[1],
+                    newSpotAfterBuy = out[2],
+                    sellProceeds = out[3],
+                    positionValue = out[4],
+                    unrealizedPnl = out[5],
+                    roiPct = out[6],
+                    marketCap = out[7],
+                )
+            }
+        }
+        val s0 = if (supply.isFinite() && supply > 0.0) supply else 0.0
+        val fee = (if (feeFrac.isFinite()) feeFrac else DEFAULT_FEE_FRAC).coerceIn(0.0, 1.0)
+        val spot = (1.0 + 0.04 * s0).coerceAtLeast(KZ_FLOOR)
+        val netSpend = (if (buyBudgetKz.isFinite() && buyBudgetKz > 0.0) buyBudgetKz else 0.0) * (1.0 - fee)
+        val b = 1.0 + 0.04 * s0
+        val buyShares = if (netSpend > 0.0) ((-b + sqrt(b * b + 0.08 * netSpend)) / 0.04).coerceAtLeast(0.0) else 0.0
+        val newSpotAfterBuy = (1.0 + 0.04 * (s0 + buyShares)).coerceAtLeast(KZ_FLOOR)
+        val qty = if (sellShares.isFinite()) sellShares.coerceIn(0.0, s0) else 0.0
+        val nextS = (s0 - qty).coerceAtLeast(0.0)
+        val grossSell = qty * (1.0 + 0.04 * nextS) + 0.02 * qty * qty
+        val sellProceeds = (grossSell * (1.0 - fee)).coerceAtLeast(0.0)
+        val hs = if (holdShares.isFinite() && holdShares > 0.0) holdShares else 0.0
+        val avg = if (avgEntryKz.isFinite() && avgEntryKz > 0.0) avgEntryKz else 0.0
+        val posVal = hs * spot
+        val basis = hs * avg
+        val pnl = posVal - basis
+        val roiPct = if (basis > 1e-6) (pnl / basis) * 100.0 else 0.0
+        return KzQuoteBundle(
+            spot = spot,
+            buyShares = buyShares,
+            newSpotAfterBuy = newSpotAfterBuy,
+            sellProceeds = sellProceeds,
+            positionValue = posVal,
+            unrealizedPnl = pnl,
+            roiPct = roiPct,
+            marketCap = s0 * spot,
+        )
+    }
+
+    fun rankForYouV18FusedBatch(items: List<ForYouFusedInputV18>): List<Double> {
+        if (items.isEmpty()) return emptyList()
+        if (isNativeLoaded) {
+            val n = items.size
+            val flat = DoubleArray(n * 20)
+            for (i in 0 until n) {
+                val x = items[i]
+                val b = i * 20
+                flat[b] = x.likes
+                flat[b + 1] = x.replies
+                flat[b + 2] = x.authorReplies
+                flat[b + 3] = x.reposts
+                flat[b + 4] = x.quotes
+                flat[b + 5] = x.bookmarks
+                flat[b + 6] = x.views
+                flat[b + 7] = x.dwellSecs
+                flat[b + 8] = x.kzVolume
+                flat[b + 9] = x.ageHours
+                flat[b + 10] = x.negSignals
+                flat[b + 11] = x.skips
+                flat[b + 12] = if (x.isFreshExplore) 1.0 else 0.0
+                flat[b + 13] = if (x.isFollowing) 1.0 else 0.0
+                flat[b + 14] = if (x.campusMatch) 1.0 else 0.0
+                flat[b + 15] = x.interestOverlap
+                flat[b + 16] = x.authorDwellSecs
+                flat[b + 17] = x.authorSkips
+                flat[b + 18] = x.authorEngagements
+                flat[b + 19] = x.topicWeight
+            }
+            val arr = runCatching { nativeRankForYouV18FusedBatch(flat, n) }.getOrNull()
+            if (arr != null && arr.size == n) return arr.toList()
+        }
+        return items.map { x ->
+            val aff = computeAffinityV16(
+                isFollowing = x.isFollowing,
+                campusMatch = x.campusMatch,
+                interestOverlap = x.interestOverlap,
+                authorDwellSecs = x.authorDwellSecs,
+                authorSkips = x.authorSkips,
+                authorEngagements = x.authorEngagements,
+                topicWeight = x.topicWeight,
+            )
+            rankForYouV16(
+                ForYouRankInputV16(
+                    likes = x.likes,
+                    replies = x.replies,
+                    authorReplies = x.authorReplies,
+                    reposts = x.reposts,
+                    quotes = x.quotes,
+                    bookmarks = x.bookmarks,
+                    views = x.views,
+                    dwellSecs = x.dwellSecs,
+                    kzVolume = x.kzVolume,
+                    ageHours = x.ageHours,
+                    affinity = aff,
+                    negSignals = x.negSignals,
+                    skips = x.skips,
+                    isFreshExplore = x.isFreshExplore,
+                ),
+            )
+        }
+    }
+
+    fun rankReelsV18FusedBatch(items: List<ReelFusedInputV18>): List<Double> {
+        if (items.isEmpty()) return emptyList()
+        if (isNativeLoaded) {
+            val n = items.size
+            val flat = DoubleArray(n * 16)
+            for (i in 0 until n) {
+                val x = items[i]
+                val b = i * 16
+                flat[b] = x.watchRatio
+                flat[b + 1] = x.rewatches
+                flat[b + 2] = x.avgWatchSecs
+                flat[b + 3] = x.likes
+                flat[b + 4] = x.comments
+                flat[b + 5] = x.shares
+                flat[b + 6] = x.saves
+                flat[b + 7] = x.skips
+                flat[b + 8] = x.ageHours
+                flat[b + 9] = if (x.isFollowing) 1.0 else 0.0
+                flat[b + 10] = if (x.campusMatch) 1.0 else 0.0
+                flat[b + 11] = x.interestOverlap
+                flat[b + 12] = x.authorDwellSecs
+                flat[b + 13] = x.authorSkips
+                flat[b + 14] = x.authorEngagements
+                flat[b + 15] = x.topicWeight
+            }
+            val arr = runCatching { nativeRankReelsV18FusedBatch(flat, n) }.getOrNull()
+            if (arr != null && arr.size == n) return arr.toList()
+        }
+        return items.map { x ->
+            val aff = computeAffinityV16(
+                isFollowing = x.isFollowing,
+                campusMatch = x.campusMatch,
+                interestOverlap = x.interestOverlap,
+                authorDwellSecs = x.authorDwellSecs,
+                authorSkips = x.authorSkips,
+                authorEngagements = x.authorEngagements,
+                topicWeight = x.topicWeight,
+            )
+            rankReelV16(
+                ReelRankInputV16(
+                    watchRatio = x.watchRatio,
+                    rewatches = x.rewatches,
+                    avgWatchSecs = x.avgWatchSecs,
+                    likes = x.likes,
+                    comments = x.comments,
+                    shares = x.shares,
+                    saves = x.saves,
+                    skips = x.skips,
+                    affinity = aff,
+                    ageHours = x.ageHours,
+                ),
+            )
+        }
+    }
+
+    fun scorePrefetchPriorityBatch(items: List<PrefetchItemInput>): DoubleArray {
+        if (items.isEmpty()) return DoubleArray(0)
+        val n = items.size
+        if (isNativeLoaded) {
+            val flat = DoubleArray(n * 5)
+            for (i in 0 until n) {
+                val x = items[i]
+                val b = i * 5
+                flat[b] = x.distanceFromCurrent
+                flat[b + 1] = if (x.isVideo) 1.0 else 0.0
+                flat[b + 2] = x.cachedRatio
+                flat[b + 3] = x.watchAffinity
+                flat[b + 4] = if (x.dataSaver) 1.0 else 0.0
+            }
+            val arr = runCatching { nativeScorePrefetchPriorityBatch(flat, n) }.getOrNull()
+            if (arr != null && arr.size == n) return arr
+        }
+        return DoubleArray(n) { i ->
+            val x = items[i]
+            val cached = if (x.cachedRatio.isFinite()) x.cachedRatio.coerceIn(0.0, 1.0) else 0.0
+            if (cached >= 0.99) 0.0
+            else {
+                val dist = if (x.distanceFromCurrent.isFinite() && x.distanceFromCurrent > 0.0) x.distanceFromCurrent else 0.0
+                val aff = (if (x.watchAffinity.isFinite()) x.watchAffinity else 1.0).coerceIn(0.15, 2.2)
+                val distW = 100.0 / (1.0 + dist * 1.65)
+                val videoBoost = if (x.isVideo) 1.45 else 0.85
+                val saverMult = if (x.dataSaver && dist > 1.5) 0.25 else 1.0
+                (distW * videoBoost * (1.0 - cached) * saverMult * (0.7 + aff * 0.3)).coerceAtLeast(0.0)
+            }
+        }
+    }
 
     fun kzSpotPrice(sharesSupply: Double, heatScore: Int, ageHours: Double): Double {
         val s = if (sharesSupply.isFinite() && sharesSupply > 0.0) sharesSupply else 0.0
@@ -568,7 +831,7 @@ object KruzRustEngine {
     ): List<T> {
         val n = items.size
         if (n <= 1) return items
-        if (isNativeLoaded && n <= 512) {
+        if (isNativeLoaded && n <= 1024) {
             val sArr = DoubleArray(n) { scores.getOrElse(it) { 0.0 } }
             val hArr = LongArray(n) { hashAuthorFnv1a(authorKey(items[it])) }
             val idxs = runCatching { nativeApplyAuthorDiversityIndices(sArr, hArr, decayFactor, floor) }.getOrNull()

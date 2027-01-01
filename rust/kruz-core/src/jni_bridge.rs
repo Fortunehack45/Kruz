@@ -620,14 +620,14 @@ pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeApplyAuthorDi
         }
         let s_len = jni_get_array_len(env, scores).max(0) as usize;
         let h_len = jni_get_array_len(env, author_hashes).max(0) as usize;
-        let n = s_len.min(h_len).min(512);
+        let n = s_len.min(h_len).min(1024);
         let out = jni_new_int_array(env, n as JSize);
         if out.is_null() || n == 0 {
             return out;
         }
-        let mut s_buf = [0.0_f64; 512];
-        let mut h_buf = [0_i64; 512];
-        let mut idx_buf = [0_i32; 512];
+        let mut s_buf = [0.0_f64; 1024];
+        let mut h_buf = [0_i64; 1024];
+        let mut idx_buf = [0_i32; 1024];
         jni_get_double_region(env, scores, 0, n as JSize, s_buf.as_mut_ptr());
         jni_get_long_region(env, author_hashes, 0, n as JSize, h_buf.as_mut_ptr());
         crate::with_scratch_mut(|scratch| {
@@ -644,6 +644,141 @@ pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeApplyAuthorDi
             }
         });
         jni_set_int_region(env, out, 0, written.min(n) as JSize, idx_buf.as_ptr());
+        out
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeKzLinearQuoteBundleArray(
+    env: JniEnv,
+    _cls: JClass,
+    supply: f64,
+    buy_budget_kz: f64,
+    sell_shares: f64,
+    hold_shares: f64,
+    avg_entry_kz: f64,
+    fee_frac: f64,
+) -> JDoubleArray {
+    unsafe {
+        if env.is_null() {
+            return core::ptr::null_mut();
+        }
+        let n = crate::kruz_kz_linear_quote_bundle(supply, buy_budget_kz, sell_shares, hold_shares, avg_entry_kz, fee_frac) as usize;
+        let len = n.min(8);
+        let mut buf = [0.0_f64; 8];
+        crate::with_scratch_mut(|scratch| buf[..len].copy_from_slice(&scratch[..len]));
+        let out = jni_new_double_array(env, len as JSize);
+        if !out.is_null() && len > 0 {
+            jni_set_double_region(env, out, 0, len as JSize, buf.as_ptr());
+        }
+        out
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeRankForYouV18FusedBatch(
+    env: JniEnv,
+    _cls: JClass,
+    flat_inputs: JDoubleArray,
+    count: i32,
+) -> JDoubleArray {
+    unsafe {
+        if env.is_null() || flat_inputs.is_null() || count <= 0 {
+            return jni_new_double_array(env, 0);
+        }
+        let arr_len = jni_get_array_len(env, flat_inputs).max(0) as usize;
+        let n = (count as usize).min(arr_len / 20);
+        let out = jni_new_double_array(env, n as JSize);
+        if out.is_null() || n == 0 {
+            return out;
+        }
+        let chunk_max = crate::SCRATCH_LEN / 20;
+        let mut scores = [0.0_f64; crate::SCRATCH_LEN / 20];
+        let mut offset = 0usize;
+        while offset < n {
+            let chunk = (n - offset).min(chunk_max);
+            crate::with_scratch_mut(|scratch| {
+                jni_get_double_region(env, flat_inputs, (offset * 20) as JSize, (chunk * 20) as JSize, scratch.as_mut_ptr());
+            });
+            crate::kruz_rank_for_you_v18_fused_batch(chunk as u32);
+            crate::with_scratch_mut(|scratch| {
+                scores[..chunk].copy_from_slice(&scratch[..chunk]);
+            });
+            jni_set_double_region(env, out, offset as JSize, chunk as JSize, scores.as_ptr());
+            offset += chunk;
+        }
+        out
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeRankReelsV18FusedBatch(
+    env: JniEnv,
+    _cls: JClass,
+    flat_inputs: JDoubleArray,
+    count: i32,
+) -> JDoubleArray {
+    unsafe {
+        if env.is_null() || flat_inputs.is_null() || count <= 0 {
+            return jni_new_double_array(env, 0);
+        }
+        let arr_len = jni_get_array_len(env, flat_inputs).max(0) as usize;
+        let n = (count as usize).min(arr_len / 16);
+        let out = jni_new_double_array(env, n as JSize);
+        if out.is_null() || n == 0 {
+            return out;
+        }
+        let chunk_max = crate::SCRATCH_LEN / 16;
+        let mut scores = [0.0_f64; crate::SCRATCH_LEN / 16];
+        let mut offset = 0usize;
+        while offset < n {
+            let chunk = (n - offset).min(chunk_max);
+            crate::with_scratch_mut(|scratch| {
+                jni_get_double_region(env, flat_inputs, (offset * 16) as JSize, (chunk * 16) as JSize, scratch.as_mut_ptr());
+            });
+            crate::kruz_rank_reels_v18_fused_batch(chunk as u32);
+            crate::with_scratch_mut(|scratch| {
+                scores[..chunk].copy_from_slice(&scratch[..chunk]);
+            });
+            jni_set_double_region(env, out, offset as JSize, chunk as JSize, scores.as_ptr());
+            offset += chunk;
+        }
+        out
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeScorePrefetchPriorityBatch(
+    env: JniEnv,
+    _cls: JClass,
+    flat_inputs: JDoubleArray,
+    count: i32,
+) -> JDoubleArray {
+    unsafe {
+        if env.is_null() || flat_inputs.is_null() || count <= 0 {
+            return jni_new_double_array(env, 0);
+        }
+        let arr_len = jni_get_array_len(env, flat_inputs).max(0) as usize;
+        let n = (count as usize).min(arr_len / 5);
+        let out = jni_new_double_array(env, n as JSize);
+        if out.is_null() || n == 0 {
+            return out;
+        }
+        let chunk_max = crate::SCRATCH_LEN / 5;
+        let mut scores = [0.0_f64; crate::SCRATCH_LEN / 5];
+        let mut offset = 0usize;
+        while offset < n {
+            let chunk = (n - offset).min(chunk_max);
+            crate::with_scratch_mut(|scratch| {
+                jni_get_double_region(env, flat_inputs, (offset * 5) as JSize, (chunk * 5) as JSize, scratch.as_mut_ptr());
+            });
+            crate::kruz_score_prefetch_priority_batch(chunk as u32);
+            crate::with_scratch_mut(|scratch| {
+                scores[..chunk].copy_from_slice(&scratch[..chunk]);
+            });
+            jni_set_double_region(env, out, offset as JSize, chunk as JSize, scores.as_ptr());
+            offset += chunk;
+        }
         out
     }
 }

@@ -2,6 +2,7 @@ import SwiftUI
 
 public struct KruzRootView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var activeTab: KruzTab = .pulse
     @State private var themeMode: KruzThemeMode = .dark
@@ -38,6 +39,7 @@ public struct KruzRootView: View {
     @State private var showColdLaunchSplash = true
     @State private var navBarHidden = false
     @State private var toastMsg: String? = nil
+    @State private var toastTask: Task<Void, Never>? = nil
 
     // Hydrated Live State
     @State private var profile: KruzUserProfile = KruzUserProfile()
@@ -135,12 +137,19 @@ public struct KruzRootView: View {
     private var showBottomBar: Bool { !isThreadOpen && !(activeTab == .chat && chatRoomOpen) }
 
     private func showToast(_ msg: String) {
+        let trimmed = msg.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let clean = KruzErrorFormatter.friendly(trimmed, fallback: trimmed).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        toastTask?.cancel()
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-            toastMsg = msg
+            toastMsg = clean
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
-            if toastMsg == msg {
-                withAnimation(.easeOut(duration: 0.18)) { toastMsg = nil }
+        toastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.18)) {
+                toastMsg = nil
             }
         }
     }
@@ -158,6 +167,11 @@ public struct KruzRootView: View {
             }
             .onOpenURL { url in
                 handleIncomingURL(url)
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .background {
+                    NotificationCenter.default.post(name: .kruzPauseBackgroundMedia, object: nil)
+                }
             }
             .task {
                 KruzMemoryManager.shared.configure()
@@ -375,10 +389,6 @@ public struct KruzRootView: View {
                                     }
                                 )
                                 .offset(y: navBarHidden ? 110 : 0)
-                            }
-
-                            if let msg = toastMsg {
-                                toastBanner(msg: msg, layoutMode: layoutMode)
                             }
                         }
                         .simultaneousGesture(
@@ -909,6 +919,11 @@ public struct KruzRootView: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if let msg = toastMsg, !msg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                toastBanner(msg: msg, layoutMode: layoutMode, isAuthVisible: authStage != nil)
+            }
+        }
         .overlay {
             if showColdLaunchSplash {
                 KruzSplashOverlay(palette: palette) { showColdLaunchSplash = false }
@@ -1424,7 +1439,7 @@ public struct KruzRootView: View {
         }
     }
 
-    private func toastBanner(msg: String, layoutMode: KruzLayoutMode) -> some View {
+    private func toastBanner(msg: String, layoutMode: KruzLayoutMode, isAuthVisible: Bool = false) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 17))
@@ -1444,8 +1459,11 @@ public struct KruzRootView: View {
         )
         .frame(maxWidth: layoutMode.isTabletOrWide ? 420 : .infinity)
         .padding(.horizontal, 16)
-        .padding(.bottom, (!layoutMode.isTabletOrWide && showBottomBar && !navBarHidden) ? (DesignTokens.bottomBarHeight + 12) : 14)
-        .onTapGesture { withAnimation(.easeOut(duration: 0.16)) { toastMsg = nil } }
+        .padding(.bottom, (!isAuthVisible && !layoutMode.isTabletOrWide && showBottomBar && !navBarHidden) ? (DesignTokens.bottomBarHeight + 12) : 14)
+        .onTapGesture {
+            toastTask?.cancel()
+            withAnimation(.easeOut(duration: 0.16)) { toastMsg = nil }
+        }
     }
 
     private func drawerRow(icon: String, title: String, trailing: String? = nil, trailingColor: Color? = nil, action: @escaping () -> Void) -> some View {
@@ -2131,4 +2149,8 @@ public struct KruzRootView: View {
             }
         }
     }
+}
+
+public extension Notification.Name {
+    static let kruzPauseBackgroundMedia = Notification.Name("kruz.pauseBackgroundMedia")
 }

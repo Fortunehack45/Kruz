@@ -551,7 +551,7 @@ export function ActiveCallOverlay({
       <div style={{ flex: 1, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, alignContent: 'center', maxWidth: 900, width: '100%', margin: '0 auto', padding: '20px 0' }}>
         <div style={{ borderRadius: 22, background: '#151519', overflow: 'hidden', position: 'relative', minHeight: 220, display: 'flex', alignItems: 'center', justifyContent: 'center', border: rtcState.speakingIds.length > 0 && !muted ? '2px solid #FF5A36' : '2px solid transparent' }}>
           {camOn && rtcState.localStream ? (
-            <video ref={localVideoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', background: '#000', transform: 'scaleX(-1)' }} />
+            <video ref={localVideoRef} data-kruz-call="true" autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', background: '#000', transform: 'scaleX(-1)' }} />
           ) : (
             <div style={{ textAlign: 'center', color: '#fff', padding: 16 }}>
               <Avatar
@@ -592,6 +592,7 @@ export function ActiveCallOverlay({
             >
               {hasRemoteVideo && remoteStream ? (
                 <video
+                  data-kruz-call="true"
                   autoPlay
                   playsInline
                   muted

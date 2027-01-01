@@ -804,6 +804,7 @@ export interface ChatThread {
   isReadOnly?: boolean;
   myRole?: string;
   mutedUntil?: string | null;
+  notifyMemberJoins?: boolean;
   messages: ChatMessage[];
 }
 

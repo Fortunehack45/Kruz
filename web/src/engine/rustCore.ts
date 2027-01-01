@@ -13,6 +13,7 @@ interface KruzWasmExports {
   kruz_kz_spot_price_f64: (supply: number, heatScore: number, ageHours: number) => number;
   kruz_kz_buy_shares_f64: (supply: number, spendKz: number, heatScore: number, ageHours: number, feeFrac: number) => number;
   kruz_kz_sell_proceeds_f64: (supply: number, sellShares: number, heatScore: number, ageHours: number, feeFrac: number) => number;
+  kruz_kz_linear_quote_bundle?: (supply: number, buyBudgetKz: number, sellShares: number, holdShares: number, avgEntryKz: number, feeFrac: number) => number;
   kruz_kz_quote_bundle: (supply: number, buyBudgetKz: number, sellShares: number, holdShares: number, avgEntryKz: number) => number;
   kruz_rank_pulse_batch: (count: number) => number;
   kruz_rank_for_you_v14: (
@@ -37,6 +38,10 @@ interface KruzWasmExports {
     isFollowing: number, campusMatch: number, interestOverlap: number,
     authorDwellSecs: number, authorSkips: number, authorEngagements: number, topicWeight: number,
   ) => number;
+  kruz_compute_affinity_v16_batch?: (count: number) => number;
+  kruz_rank_for_you_v18_fused_batch?: (count: number) => number;
+  kruz_rank_reels_v18_fused_batch?: (count: number) => number;
+  kruz_score_prefetch_priority_batch?: (count: number) => number;
   kruz_rank_for_you_v16: (
     likes: number, replies: number, authorReplies: number, reposts: number,
     quotes: number, bookmarks: number, views: number, dwellSecs: number,
@@ -128,8 +133,8 @@ const KZ_K = 0.045;
 const KZ_K_DIV_21 = KZ_K / 2.1;
 const KZ_FLOOR = 0.1;
 const NEG_LN2_DIV_24 = -Math.LN2 / 24;
-const WASM_URL = '/wasm/kruz_core.wasm?v=170';
-const SCRATCH_SLOTS = 8192;
+const WASM_URL = '/wasm/kruz_core.wasm?v=180';
+const SCRATCH_SLOTS = 16384;
 
 function sanitizeFinite(x: number): number {
   return Number.isFinite(x) ? x : 0;
@@ -381,7 +386,7 @@ export function benchmarkRustCore(iterations = 1000): { engine: 'WASM' | 'JS'; e
   return {
     engine: wasmExports ? 'WASM' : 'JS',
     elapsedUs: Math.max(1, Math.round((performance.now() - t0) * 1000)),
-    version: wasmExports ? wasmExports.kruz_engine_version() : 160,
+    version: wasmExports ? wasmExports.kruz_engine_version() : 180,
   };
 }
 
@@ -646,7 +651,183 @@ export function applyAuthorDiversity<T>(
   return adjusted.sort((a, b) => b.score - a.score || a.idx - b.idx).map((x) => items[x.idx]);
 }
 
-/** Zero-allocation WASM-accelerated author diversity re-ranker for feeds up to 512 items. */
+export interface ForYouFusedInputV18 {
+  likes: number;
+  replies: number;
+  authorReplies?: number;
+  reposts: number;
+  quotes?: number;
+  bookmarks?: number;
+  views: number;
+  dwellSecs?: number;
+  kzVolume?: number;
+  ageHours: number;
+  negSignals?: number;
+  skips?: number;
+  isFreshExplore?: boolean;
+  isFollowing?: boolean;
+  campusMatch?: boolean;
+  interestOverlap?: number;
+  authorDwellSecs?: number;
+  authorSkips?: number;
+  authorEngagements?: number;
+  topicWeight?: number;
+}
+
+export interface ReelFusedInputV18 {
+  watchRatio: number;
+  rewatches: number;
+  avgWatchSecs: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saves: number;
+  skips: number;
+  ageHours: number;
+  isFollowing?: boolean;
+  campusMatch?: boolean;
+  interestOverlap?: number;
+  authorDwellSecs?: number;
+  authorSkips?: number;
+  authorEngagements?: number;
+  topicWeight?: number;
+}
+
+export interface PrefetchItemInput {
+  distanceFromCurrent: number;
+  isVideo: boolean;
+  cachedRatio?: number;
+  watchAffinity?: number;
+  dataSaver?: boolean;
+}
+
+export function kzLinearQuoteBundle(
+  supply: number,
+  buyBudgetKz: number,
+  sellShares: number,
+  holdShares: number,
+  avgEntryKz: number,
+  feeFrac = 0.03,
+): KzQuoteBundle {
+  const view = getScratch();
+  if (wasmExports && view && view.length >= 8 && typeof wasmExports.kruz_kz_linear_quote_bundle === 'function') {
+    wasmExports.kruz_kz_linear_quote_bundle(supply, buyBudgetKz, sellShares, holdShares, avgEntryKz, feeFrac);
+    return {
+      spot: view[0], buyShares: view[1], newSpotAfterBuy: view[2], sellProceeds: view[3],
+      positionValue: view[4], unrealizedPnl: view[5], roiPct: view[6], marketCap: view[7],
+    };
+  }
+  const s0 = nonNeg(supply);
+  const fee = clamp(feeFrac, 0, 1);
+  const spot = Math.max(KZ_FLOOR, 1.0 + 0.04 * s0);
+  const net = nonNeg(buyBudgetKz) * (1 - fee);
+  const b = 1.0 + 0.04 * s0;
+  const buyShares = net > 0 ? Math.max(0, (-b + Math.sqrt(b * b + 0.08 * net)) / 0.04) : 0;
+  const newSpotAfterBuy = Math.max(KZ_FLOOR, 1.0 + 0.04 * (s0 + buyShares));
+  const qty = Math.min(nonNeg(sellShares), s0);
+  const nextS = Math.max(0, s0 - qty);
+  const sellProceeds = Math.max(0, (qty * (1.0 + 0.04 * nextS) + 0.02 * qty * qty) * (1 - fee));
+  const hs = nonNeg(holdShares);
+  const positionValue = hs * spot;
+  const basis = hs * nonNeg(avgEntryKz);
+  const unrealizedPnl = positionValue - basis;
+  const roiPct = basis > 1e-6 ? (unrealizedPnl / basis) * 100 : 0;
+  return { spot, buyShares, newSpotAfterBuy, sellProceeds, positionValue, unrealizedPnl, roiPct, marketCap: s0 * spot };
+}
+
+export function rankForYouV18FusedBatch(items: ForYouFusedInputV18[]): number[] {
+  const view = getScratch();
+  const n = view ? Math.min(items.length, Math.floor(view.length / 20)) : 0;
+  if (wasmExports && view && typeof wasmExports.kruz_rank_for_you_v18_fused_batch === 'function' && n > 0) {
+    for (let i = 0; i < n; i++) {
+      const it = items[i];
+      const b = i * 20;
+      view[b] = it.likes; view[b + 1] = it.replies; view[b + 2] = it.authorReplies ?? 0;
+      view[b + 3] = it.reposts; view[b + 4] = it.quotes ?? 0; view[b + 5] = it.bookmarks ?? 0;
+      view[b + 6] = it.views; view[b + 7] = it.dwellSecs ?? 3.0; view[b + 8] = it.kzVolume ?? 0;
+      view[b + 9] = it.ageHours; view[b + 10] = it.negSignals ?? 0; view[b + 11] = it.skips ?? 0;
+      view[b + 12] = it.isFreshExplore ? 1 : 0; view[b + 13] = it.isFollowing ? 1 : 0;
+      view[b + 14] = it.campusMatch ? 1 : 0; view[b + 15] = it.interestOverlap ?? 0;
+      view[b + 16] = it.authorDwellSecs ?? 0; view[b + 17] = it.authorSkips ?? 0;
+      view[b + 18] = it.authorEngagements ?? 0; view[b + 19] = it.topicWeight ?? 0;
+    }
+    wasmExports.kruz_rank_for_you_v18_fused_batch(n);
+    const out = new Array<number>(items.length);
+    for (let i = 0; i < n; i++) out[i] = view[i];
+    for (let i = n; i < items.length; i++) {
+      const it = items[i];
+      const aff = computeAffinityV16(!!it.isFollowing, !!it.campusMatch, it.interestOverlap ?? 0, it.authorDwellSecs ?? 0, it.authorSkips ?? 0, it.authorEngagements ?? 0, it.topicWeight ?? 0);
+      out[i] = rankForYouV16({ ...it, affinity: aff });
+    }
+    return out;
+  }
+  return items.map((it) => {
+    const aff = computeAffinityV16(!!it.isFollowing, !!it.campusMatch, it.interestOverlap ?? 0, it.authorDwellSecs ?? 0, it.authorSkips ?? 0, it.authorEngagements ?? 0, it.topicWeight ?? 0);
+    return rankForYouV16({ ...it, affinity: aff });
+  });
+}
+
+export function rankReelsV18FusedBatch(items: ReelFusedInputV18[]): number[] {
+  const view = getScratch();
+  const n = view ? Math.min(items.length, Math.floor(view.length / 16)) : 0;
+  if (wasmExports && view && typeof wasmExports.kruz_rank_reels_v18_fused_batch === 'function' && n > 0) {
+    for (let i = 0; i < n; i++) {
+      const it = items[i];
+      const b = i * 16;
+      view[b] = it.watchRatio; view[b + 1] = it.rewatches; view[b + 2] = it.avgWatchSecs;
+      view[b + 3] = it.likes; view[b + 4] = it.comments; view[b + 5] = it.shares;
+      view[b + 6] = it.saves; view[b + 7] = it.skips; view[b + 8] = it.ageHours;
+      view[b + 9] = it.isFollowing ? 1 : 0; view[b + 10] = it.campusMatch ? 1 : 0;
+      view[b + 11] = it.interestOverlap ?? 0; view[b + 12] = it.authorDwellSecs ?? 0;
+      view[b + 13] = it.authorSkips ?? 0; view[b + 14] = it.authorEngagements ?? 0;
+      view[b + 15] = it.topicWeight ?? 0;
+    }
+    wasmExports.kruz_rank_reels_v18_fused_batch(n);
+    const out = new Array<number>(items.length);
+    for (let i = 0; i < n; i++) out[i] = view[i];
+    for (let i = n; i < items.length; i++) {
+      const it = items[i];
+      const aff = computeAffinityV16(!!it.isFollowing, !!it.campusMatch, it.interestOverlap ?? 0, it.authorDwellSecs ?? 0, it.authorSkips ?? 0, it.authorEngagements ?? 0, it.topicWeight ?? 0);
+      out[i] = rankReelV16({ ...it, affinity: aff });
+    }
+    return out;
+  }
+  return items.map((it) => {
+    const aff = computeAffinityV16(!!it.isFollowing, !!it.campusMatch, it.interestOverlap ?? 0, it.authorDwellSecs ?? 0, it.authorSkips ?? 0, it.authorEngagements ?? 0, it.topicWeight ?? 0);
+    return rankReelV16({ ...it, affinity: aff });
+  });
+}
+
+export function scorePrefetchPriorityBatch(items: PrefetchItemInput[]): number[] {
+  const view = getScratch();
+  const n = view ? Math.min(items.length, Math.floor(view.length / 5)) : 0;
+  if (wasmExports && view && typeof wasmExports.kruz_score_prefetch_priority_batch === 'function' && n > 0) {
+    for (let i = 0; i < n; i++) {
+      const it = items[i];
+      const b = i * 5;
+      view[b] = it.distanceFromCurrent;
+      view[b + 1] = it.isVideo ? 1 : 0;
+      view[b + 2] = it.cachedRatio ?? 0;
+      view[b + 3] = it.watchAffinity ?? 1;
+      view[b + 4] = it.dataSaver ? 1 : 0;
+    }
+    wasmExports.kruz_score_prefetch_priority_batch(n);
+    const out = new Array<number>(items.length);
+    for (let i = 0; i < n; i++) out[i] = view[i];
+    for (let i = n; i < items.length; i++) {
+      const it = items[i];
+      const c = clamp(it.cachedRatio ?? 0, 0, 1);
+      out[i] = c >= 0.99 ? 0 : (100 / (1 + nonNeg(it.distanceFromCurrent) * 1.65)) * (it.isVideo ? 1.45 : 0.85) * (1 - c) * (it.dataSaver && it.distanceFromCurrent > 1.5 ? 0.25 : 1) * (0.7 + clamp(it.watchAffinity ?? 1, 0.15, 2.2) * 0.3);
+    }
+    return out;
+  }
+  return items.map((it) => {
+    const c = clamp(it.cachedRatio ?? 0, 0, 1);
+    return c >= 0.99 ? 0 : (100 / (1 + nonNeg(it.distanceFromCurrent) * 1.65)) * (it.isVideo ? 1.45 : 0.85) * (1 - c) * (it.dataSaver && it.distanceFromCurrent > 1.5 ? 0.25 : 1) * (0.7 + clamp(it.watchAffinity ?? 1, 0.15, 2.2) * 0.3);
+  });
+}
+
+/** Zero-allocation WASM-accelerated author diversity re-ranker for feeds up to 1024 items. */
 export function applyAuthorDiversityFast<T>(
   items: T[],
   scores: number[],
@@ -656,7 +837,7 @@ export function applyAuthorDiversityFast<T>(
 ): T[] {
   const n = items.length;
   const view = getScratch();
-  if (wasmExports && view && typeof wasmExports.kruz_apply_author_diversity_indices === 'function' && n > 0 && n <= Math.min(512, Math.floor(view.length / 2))) {
+  if (wasmExports && view && typeof wasmExports.kruz_apply_author_diversity_indices === 'function' && n > 0 && n <= Math.min(1024, Math.floor(view.length / 2))) {
     for (let i = 0; i < n; i++) {
       const b = i * 2;
       view[b] = Number.isFinite(scores[i]) ? scores[i] : 0;

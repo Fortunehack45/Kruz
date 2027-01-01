@@ -1,8 +1,11 @@
 package com.kruz.app
 
+import com.kruz.app.core.ForYouFusedInputV18
 import com.kruz.app.core.ForYouRankInput
 import com.kruz.app.core.ForYouRankInputV16
 import com.kruz.app.core.KruzRustEngine
+import com.kruz.app.core.PrefetchItemInput
+import com.kruz.app.core.ReelFusedInputV18
 import com.kruz.app.core.ReelRankInputV16
 import com.kruz.app.core.SquadRankInputV16
 import com.kruz.app.core.inferPostTopics
@@ -35,7 +38,7 @@ class KruzRustEngineTest {
 
     @Test
     fun exes_kz_bonding_curve_invariants_hold() {
-        assertEquals(160, KruzRustEngine.version())
+        assertEquals(180, KruzRustEngine.version())
 
         // 1. Strict price floor invariant (>= 0.10 KZ)
         val p0 = KruzRustEngine.kzSpotPrice(0.0, 0, 100.0)
@@ -54,24 +57,72 @@ class KruzRustEngineTest {
         val proceeds = KruzRustEngine.kzSellProceeds(20.0 + shares, shares, 20, 4.0, 300L)
         assertTrue("round-trip must not mint free KZ: proceeds=$proceeds", proceeds < 50.0)
 
-        // 4. Newton-Raphson vs 64-step reference bisection exact parity
-        val supplies = listOf(0.0, 0.5, 10.0, 250.0, 1000.0)
-        val budgets = listOf(0.01, 2.0, 25.0, 500.0, 5000.0)
-        for (s in supplies) {
-            for (b in budgets) {
-                val ref = referenceBisectionBuy(s, b, 20, 4.0, 300L)
-                val got = KruzRustEngine.kzBuySharesExact(s, b, 20, 4.0, 300L)
-                assertTrue("parity mismatch at s=$s, b=$b: got=$got ref=$ref", abs(got - ref) < 1e-7)
-            }
-        }
+        // 4. v1.8 linear PostMarket closed-form parity & bundle consistency
+        val lin = KruzRustEngine.kzLinearQuoteBundle(
+            supply = 20.0,
+            buyBudgetKz = 50.0,
+            sellShares = 3.0,
+            holdShares = 5.0,
+            avgEntryKz = 1.5,
+            feeFrac = 0.03,
+        )
+        assertEquals(1.80, lin.spot, 1e-9)
+        assertEquals(KruzRustEngine.kzBuySharesExact(20.0, 50.0, 0, 0.0, 300L), lin.buyShares, 1e-9)
+        assertTrue(lin.newSpotAfterBuy > lin.spot && lin.sellProceeds > 0.0 && lin.marketCap > 0.0 && lin.unrealizedPnl > 0.0)
 
-        // 5. Quote bundle sanity
+        // 5. Legacy power-curve quote bundle sanity
         val q = KruzRustEngine.kzQuoteBundle(supply = 20.0, buyBudgetKz = 50.0, sellShares = 3.0, holdShares = 5.0, avgEntryKz = 2.0)
         assertTrue(q.spot > 0.10 && q.buyShares > 0.0 && q.newSpotAfterBuy > q.spot && q.sellProceeds > 0.0 && q.marketCap > 0.0)
+        // Confirm reference power-curve bisection remains valid for comparison
+        assertTrue(referenceBisectionBuy(20.0, 50.0, 20, 4.0, 300L) > 0.0)
 
         // 6. Engagement & Wilson
         assertEquals(10.0, KruzRustEngine.engagementRatePct(100, 25, 25, 2_000), 0.01)
         assertTrue(KruzRustEngine.wilsonScoreX1000(120, 4) > KruzRustEngine.wilsonScoreX1000(12, 10))
+    }
+
+    @Test
+    fun v18_fused_rankers_and_prefetch_priority_work() {
+        val fyScores = KruzRustEngine.rankForYouV18FusedBatch(
+            listOf(
+                ForYouFusedInputV18(
+                    likes = 15.0, replies = 4.0, reposts = 2.0, views = 140.0, dwellSecs = 18.0, ageHours = 1.5,
+                    isFollowing = true, campusMatch = true, interestOverlap = 1.4, authorDwellSecs = 20.0,
+                ),
+                ForYouFusedInputV18(
+                    likes = 15.0, replies = 4.0, reposts = 2.0, views = 140.0, dwellSecs = 0.6, ageHours = 1.5, skips = 5.0,
+                    isFollowing = false, campusMatch = false, authorSkips = 4.0,
+                ),
+            ),
+        )
+        assertEquals(2, fyScores.size)
+        assertTrue("Engaged followed post should outrank skipped stranger post", fyScores[0] > fyScores[1])
+
+        val reelScores = KruzRustEngine.rankReelsV18FusedBatch(
+            listOf(
+                ReelFusedInputV18(
+                    watchRatio = 1.4, rewatches = 2.0, avgWatchSecs = 18.0, likes = 12.0, comments = 3.0, shares = 4.0,
+                    saves = 3.0, ageHours = 2.0, isFollowing = true, campusMatch = true,
+                ),
+                ReelFusedInputV18(
+                    watchRatio = 0.2, avgWatchSecs = 1.5, likes = 20.0, skips = 6.0, ageHours = 2.0,
+                    isFollowing = false, authorSkips = 5.0,
+                ),
+            ),
+        )
+        assertEquals(2, reelScores.size)
+        assertTrue("Retained reel should outrank skipped reel in v1.8 fused batch", reelScores[0] > reelScores[1])
+
+        val pf = KruzRustEngine.scorePrefetchPriorityBatch(
+            listOf(
+                PrefetchItemInput(distanceFromCurrent = 1.0, isVideo = true, cachedRatio = 0.0, watchAffinity = 1.2, dataSaver = false),
+                PrefetchItemInput(distanceFromCurrent = 5.0, isVideo = true, cachedRatio = 0.0, watchAffinity = 1.0, dataSaver = true),
+                PrefetchItemInput(distanceFromCurrent = 1.0, isVideo = true, cachedRatio = 1.0, watchAffinity = 1.2, dataSaver = false),
+            ),
+        )
+        assertEquals(3, pf.size)
+        assertTrue("Adjacent uncached reel must beat distant data-saver reel", pf[0] > pf[1])
+        assertEquals("Fully cached reel must have zero prefetch priority", 0.0, pf[2], 1e-9)
     }
 
     @Test

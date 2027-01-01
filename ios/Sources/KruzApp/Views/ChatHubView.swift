@@ -53,6 +53,9 @@ struct ChatHubView: View {
         replyTarget = nil
         editingMsgId = nil
         dragOffsets = [:]
+        slowModeLeft = 0
+        slowModeTimer?.invalidate()
+        slowModeTimer = nil
         onThreadOpenChange?(id != nil)
         if let id {
             Task { _ = await KruzBackendClient.shared.markConversationRead(conversationId: id) }
@@ -314,6 +317,85 @@ struct ChatHubView: View {
                         .padding(.horizontal, 16).padding(.vertical, 12)
                     }
                     .background(RoundedRectangle(cornerRadius: 18).fill(palette.bgSubtle))
+
+                    if t.type == "group" && !t.isGlobalSquare {
+                        VStack(spacing: 0) {
+                            Toggle(isOn: Binding(
+                                get: { t.notifyMemberJoins },
+                                set: { nextVal in
+                                    let prevVal = thread.wrappedValue.notifyMemberJoins
+                                    thread.wrappedValue.notifyMemberJoins = nextVal
+                                    Task {
+                                        let res = await KruzBackendClient.shared.setGroupJoinNotifications(conversationId: t.id, enabled: nextVal)
+                                        await MainActor.run {
+                                            if case .failure = res {
+                                                thread.wrappedValue.notifyMemberJoins = prevVal
+                                                onToast?("Could not update member alert setting.")
+                                            } else {
+                                                onToast?(nextVal ? "New member alerts enabled" : "New member alerts turned off")
+                                            }
+                                        }
+                                    }
+                                }
+                            )) {
+                                Label("New member alerts", systemImage: "person.badge.plus")
+                                    .font(.system(size: 14.5, weight: .medium))
+                                    .foregroundColor(palette.inkPrimary)
+                            }
+                            .tint(palette.brand)
+                            .padding(.horizontal, 16).padding(.vertical, 12)
+                        }
+                        .background(RoundedRectangle(cornerRadius: 18).fill(palette.bgSubtle))
+
+                        if t.isAdmin {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Slow mode").font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                        Text("Cooldown per member between messages (admins exempt)")
+                                            .font(.system(size: 11.5)).foregroundColor(palette.inkMuted)
+                                    }
+                                    Spacer()
+                                    Text(formatSlowModeLabel(t.slowModeSeconds))
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundColor(t.slowModeSeconds > 0 ? palette.brand : palette.inkMuted)
+                                        .padding(.horizontal, 9).padding(.vertical, 4)
+                                        .background(Capsule().fill(t.slowModeSeconds > 0 ? palette.brand.opacity(0.14) : palette.bgCard))
+                                }
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 6) {
+                                        ForEach([0, 10, 15, 30, 60, 120, 300], id: \.self) { sec in
+                                            let active = t.slowModeSeconds == sec
+                                            Button {
+                                                let prevVal = thread.wrappedValue.slowModeSeconds
+                                                thread.wrappedValue.slowModeSeconds = sec
+                                                Task {
+                                                    let res = await KruzBackendClient.shared.setGroupSlowMode(conversationId: t.id, seconds: sec)
+                                                    await MainActor.run {
+                                                        if case .failure = res {
+                                                            thread.wrappedValue.slowModeSeconds = prevVal
+                                                            onToast?("Could not update slow mode.")
+                                                        } else {
+                                                            onToast?(sec == 0 ? "Slow mode turned off" : "Slow mode set to \(formatSlowModeLabel(sec))")
+                                                        }
+                                                    }
+                                                }
+                                            } label: {
+                                                Text(formatSlowModeLabel(sec))
+                                                    .font(.system(size: 12, weight: .bold))
+                                                    .foregroundColor(active ? palette.btnSolidInk : palette.inkSecondary)
+                                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                                    .background(Capsule().fill(active ? palette.btnSolidBg : palette.bgCard))
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(14)
+                            .background(RoundedRectangle(cornerRadius: 18).fill(palette.bgSubtle))
+                        }
+                    }
 
                     if !t.description.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
@@ -740,8 +822,8 @@ struct ChatHubView: View {
                             }
                             Text(
                                 t.isGlobalSquare
-                                    ? "\(t.memberCount) members\(t.isReadOnly ? " · Read-only" : (t.slowModeSeconds > 0 ? " · Slow mode \(t.slowModeSeconds)s" : " · Global public chat"))"
-                                    : (t.type == "group" ? "\(t.memberCount) members" : (t.online ? "Active now · Encrypted" : "Encrypted · Kruz"))
+                                    ? "\(t.memberCount) members\(t.isReadOnly ? " · Read-only" : (t.slowModeSeconds > 0 ? " · Slow mode \(formatSlowModeLabel(t.slowModeSeconds))" : " · Global public chat"))"
+                                    : (t.type == "group" ? "\(t.memberCount) members\(t.slowModeSeconds > 0 ? " · Slow mode \(formatSlowModeLabel(t.slowModeSeconds))" : "")" : (t.online ? "Active now · Encrypted" : "Encrypted · Kruz"))
                             )
                                 .font(.system(size: 11.5))
                                 .foregroundColor(t.online ? palette.emerald : palette.inkMuted)
@@ -808,9 +890,13 @@ struct ChatHubView: View {
                         }
                         .buttonStyle(.plain)
 
-                        ForEach(t.messages) { m in
+                        let hideJoins = t.isGlobalSquare || !t.notifyMemberJoins
+                        let displayedMessages = hideJoins
+                            ? t.messages.filter { !($0.isSystem && $0.text.localizedCaseInsensitiveContains("joined")) }
+                            : t.messages
+                        ForEach(displayedMessages) { m in
                             let isMine = m.isMe
-                            let isLastMine = isMine && (t.messages.last(where: { $0.isMe })?.id == m.id)
+                            let isLastMine = isMine && (displayedMessages.last(where: { $0.isMe })?.id == m.id)
                             let offsetX = dragOffsets[m.id] ?? 0
                             if m.isSystem {
                                 Text(m.text)
@@ -1083,10 +1169,12 @@ struct ChatHubView: View {
                         .background(Circle().fill(palette.bgCard))
                 }
 
+                let slowExempt = isSlowModeExempt(isGroupAdmin: t.isAdmin, isGlobalSquare: t.isGlobalSquare, myRole: t.myRole)
+                let slowThrottled = t.type == "group" && !slowExempt && slowModeLeft > 0
                 TextField(
                     recordingVoice
                         ? "Recording voice \(voiceSeconds)s..."
-                        : (t.isGlobalSquare && !t.isAdmin && slowModeLeft > 0
+                        : (slowThrottled
                             ? "Slow mode: wait \(slowModeLeft)s..."
                             : "Message \(t.isGlobalSquare ? t.name : (t.name.split(separator: " ").first.map(String.init) ?? t.name))"),
                     text: $draft
@@ -1142,6 +1230,7 @@ struct ChatHubView: View {
                     }
                     .buttonStyle(.plain)
                 } else {
+                    let slowThrottledBtn = t.type == "group" && !isSlowModeExempt(isGroupAdmin: t.isAdmin, isGlobalSquare: t.isGlobalSquare, myRole: t.myRole) && slowModeLeft > 0
                     Button {
                         sendTextMessage(thread: thread)
                     } label: {
@@ -1149,9 +1238,9 @@ struct ChatHubView: View {
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundColor(.white)
                             .frame(width: 38, height: 38)
-                            .background(Circle().fill((t.isGlobalSquare && !t.isAdmin && slowModeLeft > 0) ? palette.inkMuted : palette.brand))
+                            .background(Circle().fill(slowThrottledBtn ? palette.inkMuted : palette.brand))
                     }
-                    .disabled(t.isGlobalSquare && !t.isAdmin && slowModeLeft > 0)
+                    .disabled(slowThrottledBtn)
                     .buttonStyle(.plain)
                 }
             }
@@ -1209,7 +1298,8 @@ struct ChatHubView: View {
             }
             return
         }
-        if t.isGlobalSquare && !t.isAdmin {
+        let slowExempt = isSlowModeExempt(isGroupAdmin: t.isAdmin, isGlobalSquare: t.isGlobalSquare, myRole: t.myRole)
+        if t.isGlobalSquare && !slowExempt {
             if t.isReadOnly {
                 onToast?("The Square is currently read-only.")
                 return
@@ -1220,6 +1310,8 @@ struct ChatHubView: View {
                 onToast?("You are currently timed out in The Square.")
                 return
             }
+        }
+        if t.type == "group" && !slowExempt {
             if slowModeLeft > 0 {
                 onToast?("Slow mode active. Wait \(slowModeLeft)s.")
                 return
@@ -1263,7 +1355,8 @@ struct ChatHubView: View {
                     thread.wrappedValue.messages.removeAll { $0.id == localMsgId }
                     let raw = err.localizedDescription
                     let msg: String
-                    if raw.contains("square_slow_mode") { msg = raw.replacingOccurrences(of: #"^.*square_slow_mode:\s*"#, with: "", options: .regularExpression) }
+                    if raw.contains("group_slow_mode") { msg = raw.replacingOccurrences(of: #"^.*group_slow_mode:\s*"#, with: "", options: .regularExpression) }
+                    else if raw.contains("square_slow_mode") { msg = raw.replacingOccurrences(of: #"^.*square_slow_mode:\s*"#, with: "", options: .regularExpression) }
                     else if raw.contains("square_muted") { msg = "You are currently timed out in The Square." }
                     else if raw.contains("square_read_only") { msg = "The Square is currently read-only." }
                     else if raw.contains("square_banned") { msg = "You have been removed from The Square." }

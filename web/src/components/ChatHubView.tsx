@@ -84,6 +84,18 @@ function resolveThreadHandle(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'kruz_user';
 }
 
+const GROUP_SLOW_MODES = [0, 10, 15, 30, 60, 120, 300];
+function formatSlowMode(sec = 0): string {
+  if (sec <= 0) return 'Off';
+  return sec >= 60 && sec % 60 === 0 ? `${sec / 60}m` : `${sec}s`;
+}
+function isSlowModeExempt(thread?: ChatThread | null): boolean {
+  if (!thread) return true;
+  if (thread.isAdmin) return true;
+  const r = (thread.myRole || '').toLowerCase();
+  return r === 'owner' || r === 'admin' || (Boolean(thread.isGlobalSquare) && r === 'mod');
+}
+
 const SNOOZE_CYCLE = ['Off', '1 hour', '8 hours', '24 hours'];
 const QUICK_REACTIONS = ['❤️', '😂', '🔥', '😮', '😢', '👍'];
 
@@ -206,6 +218,8 @@ interface ChatHubViewProps {
   onMarkUnread?: (threadId: string) => void;
   onDeleteThread?: (threadId: string) => void;
   onTogglePinThread?: (threadId: string) => void;
+  onToggleJoinAlerts?: (threadId: string, enabled: boolean) => void;
+  onSetGroupSlowMode?: (threadId: string, seconds: number) => void;
   onTogglePinMessage?: (threadId: string, msgId: string) => void;
   onOpenStoryReply?: (opts: { storyId?: string; authorHandle?: string; mediaUrl?: string; isVideo?: boolean; authorName?: string; caption?: string }) => void;
   onLoadMessageReaders?: (msgId: string) => Promise<{ totalMembers: number; readers: MessageReader[] }>;
@@ -268,6 +282,8 @@ export function ChatHubView({
   onMarkUnread,
   onDeleteThread,
   onTogglePinThread,
+  onToggleJoinAlerts,
+  onSetGroupSlowMode,
   onTogglePinMessage,
   onOpenStoryReply,
   onLoadMessageReaders,
@@ -323,6 +339,9 @@ export function ChatHubView({
   }, []);
   const [selectedServerId, setSelectedServerId] = useState<string>('dm');
   const [openThreadId, setOpenThreadId] = useState<string | null>(initialThreadId);
+  useEffect(() => {
+    setSlowModeLeft(0);
+  }, [openThreadId]);
   useEffect(() => {
     if (initialThreadId) setOpenThreadId(initialThreadId);
   }, [initialThreadId]);
@@ -406,6 +425,18 @@ export function ChatHubView({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recChunksRef = useRef<Blob[]>([]);
   const recStartedRef = useRef<number>(0);
+
+  useEffect(() => {
+    const onPauseBg = () => {
+      try {
+        audioPlayerRef.current?.pause();
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('kruz:pause-background-media', onPauseBg);
+    return () => window.removeEventListener('kruz:pause-background-media', onPauseBg);
+  }, []);
 
   useEffect(() => {
     if (!isRecordingVoice) {
@@ -718,7 +749,7 @@ export function ChatHubView({
     }
     if (openThread) {
       if (openThread.isGlobalSquare) {
-        const isSquareStaff = Boolean(openThread.isAdmin || ['owner', 'admin', 'mod'].includes((openThread.myRole || '').toLowerCase()));
+        const isSquareStaff = isSlowModeExempt(openThread);
         if (!isSquareStaff) {
           if (openThread.isReadOnly) {
             onToast?.('The Square is currently read-only.');
@@ -728,13 +759,15 @@ export function ChatHubView({
             onToast?.('You are currently timed out in The Square.');
             return;
           }
-          if (slowModeLeft > 0) {
-            onToast?.(`Slow mode active. Wait ${slowModeLeft}s.`);
-            return;
-          }
-          if ((openThread.slowModeSeconds || 0) > 0) {
-            setSlowModeLeft(openThread.slowModeSeconds || 0);
-          }
+        }
+      }
+      if (openThread.type === 'group' && !isSlowModeExempt(openThread)) {
+        if (slowModeLeft > 0) {
+          onToast?.(`Slow mode active. Wait ${slowModeLeft}s.`);
+          return;
+        }
+        if ((openThread.slowModeSeconds || 0) > 0) {
+          setSlowModeLeft(openThread.slowModeSeconds || 0);
         }
       }
       onSendMessage(openThread.id, txt, replyTarget || undefined, draftLinkPreview);
@@ -863,10 +896,39 @@ export function ChatHubView({
             </div>
           )}
 
+          {openThread?.type === 'group' && !openThread.isGlobalSquare && openThread.isAdmin && (
+            <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div>
+                  <strong style={{ fontSize: 14.5, display: 'block' }}>Slow mode</strong>
+                  <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Cooldown per member between messages (admins exempt)</span>
+                </div>
+                <span style={{ fontSize: 11.5, fontWeight: 700, color: (openThread.slowModeSeconds || 0) > 0 ? 'var(--brand)' : 'var(--ink-muted)', background: (openThread.slowModeSeconds || 0) > 0 ? 'rgba(255,79,4,0.12)' : 'var(--bg-input)', padding: '3px 9px', borderRadius: 99, flexShrink: 0 }}>
+                  {formatSlowMode(openThread.slowModeSeconds || 0)}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {GROUP_SLOW_MODES.map((sec) => {
+                  const active = (openThread.slowModeSeconds || 0) === sec;
+                  return (
+                    <button
+                      key={sec}
+                      type="button"
+                      className={`r-chip ${active ? 'active' : ''}`}
+                      onClick={() => onSetGroupSlowMode?.(openThread.id, sec)}
+                    >
+                      {formatSlowMode(sec)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {openThread?.type === 'group' && (
             <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: 14.5 }}>Members & roles</strong>
+                <strong style={{ fontSize: 14.5 }}>{openThread.isGlobalSquare ? 'Members' : 'Members & roles'}</strong>
                 <span style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>
                   {groupMembers.length || openThread.memberCount || 1}
                 </span>
@@ -880,6 +942,7 @@ export function ChatHubView({
               ) : (
                 groupMembers.map((m) => {
                   const canManage = Boolean(
+                    !openThread.isGlobalSquare &&
                     openThread.isAdmin &&
                     m.role !== 'owner' &&
                     m.userId &&
@@ -909,7 +972,7 @@ export function ChatHubView({
                         <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>@{m.handle}</div>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 5 }} onClick={(e) => e.stopPropagation()}>
-                        {m.role && m.role !== 'member' && (
+                        {!openThread.isGlobalSquare && m.role && m.role !== 'member' && (
                           <span style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'capitalize', color: 'var(--brand)', background: 'rgba(255,79,4,0.12)', padding: '2px 8px', borderRadius: 99 }}>
                             {m.role}
                           </span>
@@ -1028,6 +1091,25 @@ export function ChatHubView({
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}><Clock size={18} /> Snooze notifications</span>
               <span style={{ borderRadius: 99, background: 'var(--bg-input)', color: snoozeVal === 'Off' ? 'var(--ink-muted)' : 'var(--brand)', fontSize: 12, fontWeight: 600, padding: '3px 10px' }}>{snoozeVal}</span>
             </button>
+            {openThread?.type === 'group' && !openThread.isGlobalSquare && (
+              <div style={{ padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 14.5, color: 'var(--ink-primary)' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
+                  <Bell size={18} color={openThread.notifyMemberJoins !== false ? 'var(--brand)' : undefined} />
+                  <span style={{ display: 'flex', flexDirection: 'column' }}>
+                    <span>New member alerts</span>
+                    <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Notify when members join</span>
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className={`toggle-btn ${openThread.notifyMemberJoins !== false ? 'on' : ''}`}
+                  onClick={() => onToggleJoinAlerts?.(openThread.id, openThread.notifyMemberJoins === false)}
+                  aria-label="Toggle new member alerts"
+                >
+                  <span className="toggle-knob" />
+                </button>
+              </div>
+            )}
             {!openThread?.isGlobalSquare && (
             <div style={{ padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 14.5, color: 'var(--ink-primary)' }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
@@ -1113,10 +1195,17 @@ export function ChatHubView({
     const roomTitle = openThread ? openThread.name : `#${openChannel!.name}`;
     const roomSub = openThread
       ? (openThread.isGlobalSquare
-          ? `${openThread.memberCount || 0} members${openThread.isReadOnly ? ' · Read-only' : (openThread.slowModeSeconds || 0) > 0 ? ` · Slow mode ${openThread.slowModeSeconds}s` : ' · Global public chat'}`
-          : openThread.online ? 'Active now' : openThread.encrypted ? 'End-to-end encrypted' : `${openThread.memberCount || 0} online`)
+          ? `${openThread.memberCount || 0} members${openThread.isReadOnly ? ' · Read-only' : (openThread.slowModeSeconds || 0) > 0 ? ` · Slow mode ${formatSlowMode(openThread.slowModeSeconds)}` : ' · Global public chat'}`
+          : openThread.type === 'group'
+            ? `${openThread.memberCount || 0} members${(openThread.slowModeSeconds || 0) > 0 ? ` · Slow mode ${formatSlowMode(openThread.slowModeSeconds)}` : ''}`
+            : openThread.online ? 'Active now' : openThread.encrypted ? 'End-to-end encrypted' : `${openThread.memberCount || 0} online`)
       : openChannel!.topic;
-    const messages: ChatMessage[] = openThread ? openThread.messages : openChannel!.messages;
+    const rawMessages: ChatMessage[] = openThread ? openThread.messages : openChannel!.messages;
+    const hideJoinRows = Boolean(openThread?.isGlobalSquare || openThread?.notifyMemberJoins === false);
+    const messages: ChatMessage[] = hideJoinRows
+      ? rawMessages.filter((mm) => !(mm.sender === 'system' && /joined/i.test(mm.text || '')))
+      : rawMessages;
+    const slowModeActiveForMe = Boolean(openThread?.type === 'group' && !isSlowModeExempt(openThread) && slowModeLeft > 0);
     const pinnedIdSet = new Set(openThread?.pinnedMessageIds || []);
     const pinnedMsgs = openThread
       ? (openThread.pinnedMessageIds || []).map((pid) => messages.find((mm) => mm.id === pid && !mm.unsent)).filter(Boolean) as ChatMessage[]
@@ -1168,6 +1257,25 @@ export function ChatHubView({
               >
                 <ShieldCheck size={17} weight="bold" color="var(--brand)" />
               </button>
+            )}
+            {openThread?.type === 'group' && !openThread.isGlobalSquare && (
+              <div style={{ padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 14.5, color: 'var(--ink-primary)' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
+                  <Bell size={18} color={openThread.notifyMemberJoins !== false ? 'var(--brand)' : undefined} />
+                  <span style={{ display: 'flex', flexDirection: 'column' }}>
+                    <span>New member alerts</span>
+                    <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Notify when members join</span>
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className={`toggle-btn ${openThread.notifyMemberJoins !== false ? 'on' : ''}`}
+                  onClick={() => onToggleJoinAlerts?.(openThread.id, openThread.notifyMemberJoins === false)}
+                  aria-label="Toggle new member alerts"
+                >
+                  <span className="toggle-knob" />
+                </button>
+              </div>
             )}
             {!openThread?.isGlobalSquare && (
               <>
@@ -2397,7 +2505,7 @@ export function ChatHubView({
               placeholder={
                 stagedMedia
                   ? 'Add a caption...'
-                  : openThread?.isGlobalSquare && !openThread.isAdmin && slowModeLeft > 0
+                  : slowModeActiveForMe
                     ? `Slow mode: wait ${slowModeLeft}s...`
                     : openThread
                       ? `Message ${openThread.isGlobalSquare ? openThread.name : openThread.name.split(' ')[0]}`
@@ -2407,12 +2515,16 @@ export function ChatHubView({
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
+                  if (slowModeActiveForMe) {
+                    onToast?.(`Slow mode active. Wait ${slowModeLeft}s.`);
+                    return;
+                  }
                   if (stagedMedia) void sendStagedMedia();
                   else handleSend();
                 }
               }}
             />
-            {openThread?.isGlobalSquare && !openThread.isAdmin && slowModeLeft > 0 && (
+            {slowModeActiveForMe && (
               <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--brand)', paddingRight: 4, whiteSpace: 'nowrap' }}>
                 {slowModeLeft}s
               </span>
@@ -2429,7 +2541,7 @@ export function ChatHubView({
           <button
             type="button"
             className={`kchat-comp-circle ${draft.trim() || stagedMedia ? 'send' : ''}`}
-            disabled={Boolean(openThread?.isGlobalSquare && !openThread.isAdmin && slowModeLeft > 0)}
+            disabled={slowModeActiveForMe}
             onClick={() => {
               if (stagedMedia) void sendStagedMedia();
               else if (draft.trim()) handleSend();

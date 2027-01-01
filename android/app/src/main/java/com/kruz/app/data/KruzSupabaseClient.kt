@@ -683,6 +683,19 @@ object KruzSupabaseClient {
         }.getOrDefault(false)
     }
 
+    fun isAccessTokenFresh(minRemainingSec: Long = 60L): Boolean {
+        val token = accessToken ?: return false
+        return runCatching {
+            val parts = token.split(".")
+            if (parts.size < 2) return@runCatching false
+            val b64 = parts[1].replace('-', '+').replace('_', '/')
+            val padded = b64 + "=".repeat((4 - b64.length % 4) % 4)
+            val decoded = java.util.Base64.getDecoder().decode(padded)
+            val exp = JSONObject(String(decoded, Charsets.UTF_8)).optLong("exp", 0L)
+            if (exp <= 0L) false else (exp - System.currentTimeMillis() / 1000L) > minRemainingSec
+        }.getOrDefault(false)
+    }
+
     suspend fun validateSession(context: Context): Boolean = withContext(Dispatchers.IO) {
         appContextRef = context.applicationContext
         val token = accessToken
@@ -2460,7 +2473,7 @@ object KruzSupabaseClient {
         val uid = currentUserId ?: return@withContext ConversationHydration(JSONArray(), JSONArray(), JSONArray(), emptyMap())
         runCatching {
             runCatching { rpc("ensure_the_square_membership", JSONObject()) }
-            val memberships = fetchTable("conversation_members", "select=conversation_id,unread_count,role,pinned,muted,snoozed_until,muted_until&user_id=eq.$uid")
+            val memberships = fetchTable("conversation_members", "select=conversation_id,unread_count,role,pinned,muted,snoozed_until,muted_until,notify_member_joins&user_id=eq.$uid")
             val ids = buildList {
                 for (i in 0 until memberships.length()) {
                     memberships.optJSONObject(i)?.optString("conversation_id")?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -2585,6 +2598,20 @@ object KruzSupabaseClient {
             put("p_message_id", messageId)
             put("p_pin", pin ?: JSONObject.NULL)
         },
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun setGroupJoinNotifications(conversationId: String, enabled: Boolean): Result<JSONObject> = rpc(
+        "set_group_join_notifications",
+        JSONObject()
+            .put("p_conversation_id", conversationId)
+            .put("p_enabled", enabled),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun setGroupSlowMode(conversationId: String, seconds: Int): Result<JSONObject> = rpc(
+        "set_group_slow_mode",
+        JSONObject()
+            .put("p_conversation_id", conversationId)
+            .put("p_seconds", seconds),
     ).mapCatching { JSONObject(it) }
 
     suspend fun sendMessageDetailed(

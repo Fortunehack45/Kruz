@@ -1125,7 +1125,20 @@ public struct ChatThreadItem: Identifiable, Hashable {
     public var isReadOnly: Bool = false
     public var myRole: String = "member"
     public var mutedUntilIso: String? = nil
+    public var notifyMemberJoins: Bool = true
     public var messages: [ChatMessageItem] = []
+}
+
+public func formatSlowModeLabel(_ seconds: Int) -> String {
+    if seconds <= 0 { return "Off" }
+    if seconds >= 60 && seconds % 60 == 0 { return "\(seconds / 60)m" }
+    return "\(seconds)s"
+}
+
+public func isSlowModeExempt(isGroupAdmin: Bool, isGlobalSquare: Bool, myRole: String) -> Bool {
+    if isGroupAdmin { return true }
+    let r = myRole.lowercased()
+    return r == "owner" || r == "admin" || (isGlobalSquare && r == "mod")
 }
 
 // MARK: - Calls
