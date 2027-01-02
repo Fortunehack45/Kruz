@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookmarkSimple, Flame, PaperPlaneRight, Play, X } from '@phosphor-icons/react';
+import { ArrowLeft, BookmarkSimple, Flame, PaperPlaneRight, Play, X } from '@phosphor-icons/react';
 import { formatKz } from '../engine/rustCore';
 
 // Exact linear bonding-curve math matching Postgres `execute_kz_trade_v2`:
@@ -57,7 +57,6 @@ import type { PostMarketAsset } from '../types';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, KzCoinMark, VerifiedSeal } from './Icons';
 import { PersonRowSkeleton } from './KruzSkeleton';
-import { useDraggableSheet } from './useDraggableSheet';
 
 function formatViewsShort(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -313,13 +312,6 @@ export function PostMarketSheet({
     return () => { active = false; };
   }, [rawPostId, isRealPost, refreshNonce]);
 
-  const sheet = useDraggableSheet({
-    allowExpand: true,
-    defaultHeight: 'min(85%, 720px)',
-    expandedHeight: '94%',
-    onDismiss: onClose,
-  });
-
   const spot = curveSpotPrice(liveSupply);
   const marketCapKz = spot * liveSupply;
 
@@ -362,27 +354,56 @@ export function PostMarketSheet({
   const breakEvenKz = asset.ownedShares > 0 && asset.avgEntryKz > 0 ? asset.avgEntryKz / (1 - TOTAL_FEE_RATE) : 0;
 
   return (
-    <div className="sheet-backdrop" onClick={onClose} style={{ ...sheet.backdropStyle, zIndex: 96 }}>
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 270,
+        background: 'var(--bg-canvas)',
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+      }}
+    >
       <div
-        className="sheet-panel"
         style={{
-          ...sheet.panelStyle,
+          width: '100%',
+          maxWidth: 680,
+          margin: '0 auto',
+          height: '100%',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
-          background: 'var(--bg-subtle)',
-          borderRadius: '26px 26px 0 0',
+          background: 'var(--bg-canvas)',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         }}
-        onClick={(e) => e.stopPropagation()}
       >
-        <div {...sheet.handleProps} style={{ flexShrink: 0 }}>
-          <div className="sheet-handle" />
-
-          {/* Minimalist Header */}
-          <div style={{ padding: '8px 18px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ flexShrink: 0 }}>
+          {/* Sticky Standalone Top Header */}
+          <div
+            style={{
+              height: 56,
+              padding: '0 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              borderBottom: '1px solid var(--border-hairline)',
+              background: 'var(--bg-canvas)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button
+                type="button"
+                className="top-circle-btn"
+                style={{ width: 34, height: 34 }}
+                onClick={onClose}
+                aria-label="Back"
+              >
+                <ArrowLeft size={18} weight="bold" />
+              </button>
               <KzCoinMark size={18} />
-              <strong style={{ fontSize: 17, fontWeight: 800, letterSpacing: '-0.02em' }}>Post Market</strong>
+              <strong style={{ fontSize: 18, fontWeight: 800, letterSpacing: '-0.03em' }}>Post Market</strong>
               {asset.campus && (
                 <span
                   style={{
@@ -398,35 +419,32 @@ export function PostMarketSheet({
                 </span>
               )}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <button
-                className="top-circle-btn"
-                style={{
-                  width: 32,
-                  height: 32,
-                  background: watchlisted ? 'rgba(255,79,4,0.14)' : 'var(--bg-input)',
-                  color: watchlisted ? 'var(--brand)' : 'var(--ink-secondary)',
-                }}
-                onClick={() => {
-                  setWatchlisted((v) => {
-                    const next = !v;
-                    const wl = readWatchlist();
-                    if (next) wl.add(asset.id);
-                    else wl.delete(asset.id);
-                    writeWatchlist(wl);
-                    onToast(next ? `Watching ${asset.authorName || `@${asset.authorHandle}`}` : `Removed ${asset.authorName || `@${asset.authorHandle}`} from watchlist`);
-                    return next;
-                  });
-                }}
-                aria-label="Watchlist"
-              >
-                <BookmarkSimple size={15} weight={watchlisted ? 'fill' : 'regular'} />
-              </button>
-              <button className="top-circle-btn" style={{ width: 32, height: 32 }} onClick={onClose} aria-label="Close">
-                <X size={14} weight="bold" />
-              </button>
-            </div>
+            <button
+              type="button"
+              className="top-circle-btn"
+              style={{
+                width: 34,
+                height: 34,
+                background: watchlisted ? 'rgba(255,79,4,0.14)' : 'var(--bg-input)',
+                color: watchlisted ? 'var(--brand)' : 'var(--ink-secondary)',
+              }}
+              onClick={() => {
+                setWatchlisted((v) => {
+                  const next = !v;
+                  const wl = readWatchlist();
+                  if (next) wl.add(asset.id);
+                  else wl.delete(asset.id);
+                  writeWatchlist(wl);
+                  onToast(next ? `Watching ${asset.authorName || `@${asset.authorHandle}`}` : `Removed ${asset.authorName || `@${asset.authorHandle}`} from watchlist`);
+                  return next;
+                });
+              }}
+              aria-label="Watchlist"
+            >
+              <BookmarkSimple size={16} weight={watchlisted ? 'fill' : 'regular'} />
+            </button>
           </div>
+          <div style={{ height: 10 }} />
 
           {/* Borderless Kruz Editorial Post Preview Card */}
           <div

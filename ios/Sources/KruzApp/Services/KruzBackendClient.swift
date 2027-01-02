@@ -1977,13 +1977,18 @@ public final class KruzBackendClient {
         await callRPCResult("join_call_by_code", body: ["p_invite_code": code])
     }
 
-    // VibeMatch RPCs (v61 canonical 4-arg join + heartbeat + leave + end + report + whisper)
-    public func joinVibeQueue(mode: String, campus: String, topic: String, verifiedOnly: Bool) async -> Result<[String: Any], Error> {
+    public func markCallMissed(callId: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("mark_call_missed", body: ["p_call_id": callId])
+    }
+
+    // VibeMatch RPCs (v107 5-arg join with anonymous mode + heartbeat + leave + end + report + whisper)
+    public func joinVibeQueue(mode: String, campus: String, topic: String, verifiedOnly: Bool, anonymous: Bool = false) async -> Result<[String: Any], Error> {
         await callRPCResult("join_vibe_queue", body: [
             "p_mode": mode,
             "p_campus": campus,
             "p_topic": topic,
             "p_verified_only": verifiedOnly,
+            "p_anonymous": anonymous,
         ])
     }
 

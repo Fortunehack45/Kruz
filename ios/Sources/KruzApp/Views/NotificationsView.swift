@@ -643,6 +643,8 @@ struct NotificationsView: View {
         case "mention": return "at"
         case "message", "message_reaction", "pinned_message", "group_join": return "bubble.left.and.bubble.right.fill"
         case "vibe", "call": return "video.fill"
+        case "missed_call": return "phone.down.fill"
+        case "game": return "gamecontroller.fill"
         case "space", "live": return "dot.radiowaves.left.and.right"
         case "suggested_post", "suggested": return "sparkles"
         case "community_post": return "person.3.fill"
@@ -660,6 +662,8 @@ struct NotificationsView: View {
         case "like", "story_like", "comment_like": return Color(hex: 0xF91880)
         case "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward", "repost", "quote", "scheduled_published": return palette.emerald
         case "vibe", "call": return palette.downvote
+        case "missed_call": return Color(hex: 0xEF4444)
+        case "game": return palette.brand
         case "follow": return Color(hex: 0x1D9BF0)
         case "contact_joined": return Color(hex: 0x10B981)
         case "profile_visit": return Color(hex: 0x8B5CF6)

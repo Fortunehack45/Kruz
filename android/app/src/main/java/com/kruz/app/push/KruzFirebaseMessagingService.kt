@@ -105,6 +105,8 @@ class KruzFirebaseMessagingService : FirebaseMessagingService() {
                 KruzIncomingCallService.startIncomingCall(applicationContext, mergedData)
                 return
             }
+        } else if (kind == "missed_call") {
+            KruzIncomingCallService.stop(applicationContext)
         }
 
         val notificationId = mergedData["notification_id"].orEmpty()

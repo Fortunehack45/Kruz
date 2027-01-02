@@ -47,6 +47,7 @@ struct PulseFeedView: View {
 
     @State private var subTab = 0
     @State private var replyDraft = ""
+    @State private var replyAnon = false
     @State private var replySort = "Top"
     @State private var replyTargetId: String? = nil
     @State private var replyTargetHandle: String? = nil
@@ -905,9 +906,29 @@ struct PulseFeedView: View {
                 .font(.system(size: 12.5))
                 .padding(.leading, 44)
 
+                if replyAnon {
+                    HStack(spacing: 6) {
+                        Label("Replying anonymously", systemImage: "eye.slash.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(palette.brand)
+                        Spacer()
+                        Button("Turn off") { replyAnon = false }
+                            .font(.system(size: 12))
+                            .foregroundColor(palette.inkMuted)
+                    }
+                    .padding(.horizontal, 4)
+                }
                 HStack(spacing: 9) {
-                    KruzAvatar(initials: "K", colorHex: 0x2E323B, avatarUrl: userAvatarUrl, size: 34, isSquare: isSelfSquare)
-                    TextField("Reply to @\(p.handle)", text: $replyDraft)
+                    Button { replyAnon.toggle() } label: {
+                        Image(systemName: replyAnon ? "eye.slash.fill" : "eye.slash")
+                            .font(.system(size: 15))
+                            .foregroundColor(replyAnon ? palette.brand : palette.inkSecondary)
+                            .frame(width: 34, height: 34)
+                            .background(replyAnon ? palette.brand.opacity(0.16) : palette.bgCard)
+                            .overlay(Circle().stroke(replyAnon ? palette.brand.opacity(0.45) : .clear, lineWidth: 1))
+                            .clipShape(Circle())
+                    }
+                    TextField(replyAnon ? "Add anonymous reply..." : "Reply to @\(p.handle)", text: $replyDraft)
                         .font(.system(size: 14))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
@@ -917,19 +938,21 @@ struct PulseFeedView: View {
                     Button {
                         let trimmed = replyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
+                        let useAnon = replyAnon
                         let tempId = UUID().uuidString
                         let newReply = PulseReplyItem(
                             id: tempId,
-                            authorId: KruzBackendClient.shared.currentUserId ?? "",
-                            authorName: "You",
-                            handle: userHandle.isEmpty ? "you" : userHandle,
-                            initials: String((userHandle.isEmpty ? "K" : userHandle).prefix(2)).uppercased(),
-                            avatarUrl: userAvatarUrl,
-                            accentHex: 0x2E323B,
+                            authorId: useAnon ? "" : (KruzBackendClient.shared.currentUserId ?? ""),
+                            authorName: useAnon ? "Anonymous" : "You",
+                            handle: useAnon ? "anonymous" : (userHandle.isEmpty ? "you" : userHandle),
+                            initials: useAnon ? "?" : String((userHandle.isEmpty ? "K" : userHandle).prefix(2)).uppercased(),
+                            avatarUrl: useAnon ? nil : userAvatarUrl,
+                            accentHex: useAnon ? 0x2C2C32 : 0x2E323B,
                             verified: false,
                             timeAgo: "now",
                             body: trimmed,
-                            likes: 0
+                            likes: 0,
+                            anonymousMask: useAnon
                         )
                         if let pid = replyTargetId {
                             expandedReplyIds.insert(pid)
@@ -946,7 +969,7 @@ struct PulseFeedView: View {
                         replyTargetId = nil
                         replyTargetHandle = nil
                         Task {
-                            if let row = await KruzBackendClient.shared.insertComment(postId: p.id, body: trimmed, parentId: resolvedParent),
+                            if let row = await KruzBackendClient.shared.insertComment(postId: p.id, body: trimmed, parentId: resolvedParent, anonymousMask: useAnon),
                                let realId = row["id"] as? String, !realId.isEmpty {
                                 await MainActor.run {
                                     tempToRealReplyIds[tempId] = realId
@@ -1002,10 +1025,20 @@ struct PulseFeedView: View {
         isExpanded: Bool = false,
         onToggleExpand: (() -> Void)? = nil
     ) -> some View {
-        let isRootAuthor = reply.handle == rootHandle
+        let isAnon = reply.anonymousMask
+        let isRootAuthor = !isAnon && reply.handle == rootHandle
         return HStack(alignment: .top, spacing: 12) {
             VStack(spacing: 4) {
-                KruzAvatar(initials: reply.initials, colorHex: reply.accentHex, imageName: reply.avatarImage, avatarUrl: reply.avatarUrl, size: 36, isSquare: reply.isSquareAvatar)
+                if isAnon {
+                    Image(systemName: "eye.slash.fill")
+                        .font(.system(size: 15))
+                        .foregroundColor(Color(hex: 0xA1A1AA))
+                        .frame(width: 36, height: 36)
+                        .background(Color(hex: 0x2C2C32))
+                        .clipShape(Circle())
+                } else {
+                    KruzAvatar(initials: reply.initials, colorHex: reply.accentHex, imageName: reply.avatarImage, avatarUrl: reply.avatarUrl, size: 36, isSquare: reply.isSquareAvatar)
+                }
                 if hasChild {
                     ZStack {
                         RoundedRectangle(cornerRadius: 2).fill(palette.borderStrong).frame(width: 2).frame(minHeight: 24)
@@ -1022,8 +1055,8 @@ struct PulseFeedView: View {
             .frame(width: 38)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
-                    Text(reply.authorName).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
-                    if reply.verified { KruzVerifiedBadge(size: 11.5, isOrg: reply.isOrg, isGov: reply.isGov, palette: palette) }
+                    Text(isAnon ? "Anonymous" : reply.authorName).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
+                    if !isAnon && reply.verified { KruzVerifiedBadge(size: 11.5, isOrg: reply.isOrg, isGov: reply.isGov, palette: palette) }
                     if isRootAuthor {
                         Text("Author")
                             .font(.system(size: 10.5, weight: .bold))
@@ -1033,7 +1066,7 @@ struct PulseFeedView: View {
                             .background(palette.brand.opacity(0.14))
                             .clipShape(Capsule())
                     }
-                    Text("@\(reply.handle) · \(reply.timeAgo)").font(.system(size: 12.5)).foregroundColor(palette.inkMuted).lineLimit(1)
+                    Text(isAnon ? "· \(reply.timeAgo)" : "@\(reply.handle) · \(reply.timeAgo)").font(.system(size: 12.5)).foregroundColor(palette.inkMuted).lineLimit(1)
                 }
                 let replyBodyText = reply.linkPreview != nil ? kruzStripPreviewURL(from: reply.body, previewUrl: reply.linkPreview?.url) : reply.body
                 if !replyBodyText.isEmpty {

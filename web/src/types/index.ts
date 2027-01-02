@@ -201,6 +201,7 @@ export interface PostReply {
   views?: number;
   editedAt?: string;
   editCount?: number;
+  anonymousMask?: boolean;
   replies?: PostReply[];
 }
 
@@ -383,6 +384,7 @@ export interface VibePeer {
   interests: string[];
   icebreakers: string[];
   vibeTag: string;
+  isAnonymous?: boolean;
 }
 
 export interface ReelComment {
@@ -411,6 +413,7 @@ export interface ReelComment {
   likedByCreator?: boolean;
   editedAt?: string;
   editCount?: number;
+  anonymousMask?: boolean;
   replies?: Omit<ReelComment, 'replies'>[];
 }
 
@@ -999,6 +1002,8 @@ export interface NotificationItem {
     | 'withdrawal'
     | 'kz_reward'
     | 'call'
+    | 'missed_call'
+    | 'game'
     | 'vibe'
     | 'space'
     | 'live'
@@ -1031,7 +1036,7 @@ export interface NotificationItem {
   timeAgo: string;
   read: boolean;
   actorId?: string;
-  targetTab?: AppTab | 'wallet';
+  targetTab?: AppTab | 'wallet' | 'games';
   targetPostId?: string;
   targetCommentId?: string;
   targetConversationId?: string;

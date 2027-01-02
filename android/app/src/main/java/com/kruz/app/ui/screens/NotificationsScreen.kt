@@ -395,6 +395,8 @@ private fun notificationCategoryStyle(type: String): Pair<Color, ImageVector> {
         "message", "message_reaction", "group_join" -> Color(0xFF0EA5E9) to KruzIcons.ChatCircleDotsFill
         "pinned_message" -> p.brand to KruzIcons.PushPinFill
         "vibe", "call" -> p.downvote to KruzIcons.VideoCameraFill
+        "missed_call" -> Color(0xFFEF4444) to KruzIcons.PhoneDisconnectFill
+        "game" -> p.brand to KruzIcons.SparkleFill
         "space", "live" -> p.brand to KruzIcons.Broadcast
         "post" -> p.brand to KruzIcons.BellFill
         "suggested_post", "suggested" -> p.amber to KruzIcons.SparkleFill

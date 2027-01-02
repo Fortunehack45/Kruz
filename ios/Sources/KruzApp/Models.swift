@@ -416,6 +416,7 @@ public struct PulseReplyItem: Identifiable, Hashable {
     public var replies: [PulseReplyItem] = []
     public var editedAt: String? = nil
     public var editCount: Int = 0
+    public var anonymousMask: Bool = false
 }
 
 public struct QuotedPostSnapshot: Identifiable, Hashable {
@@ -763,6 +764,7 @@ public struct VibePeerItem: Identifiable, Hashable {
     public var isGov: Bool = false
     public var affiliatedOrg: String? = nil
     public var affiliatedOrgAvatarUrl: String? = nil
+    public var isAnonymous: Bool = false
 
     public init(
         id: String,
@@ -784,7 +786,8 @@ public struct VibePeerItem: Identifiable, Hashable {
         isOrg: Bool = false,
         isGov: Bool = false,
         affiliatedOrg: String? = nil,
-        affiliatedOrgAvatarUrl: String? = nil
+        affiliatedOrgAvatarUrl: String? = nil,
+        isAnonymous: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -806,6 +809,7 @@ public struct VibePeerItem: Identifiable, Hashable {
         self.isGov = isGov
         self.affiliatedOrg = affiliatedOrg
         self.affiliatedOrgAvatarUrl = affiliatedOrgAvatarUrl
+        self.isAnonymous = isAnonymous
     }
 }
 
@@ -858,6 +862,7 @@ public struct ReelCommentItem: Identifiable, Hashable {
     public var replies: [ReelCommentItem] = []
     public var editedAt: String? = nil
     public var editCount: Int = 0
+    public var anonymousMask: Bool = false
 }
 
 public struct RepostedCommentItem: Identifiable, Hashable {
@@ -1501,7 +1506,7 @@ public struct NotificationPrefs: Codable, Hashable {
         case "follow": return newFollowers
         case "contact_joined": return contactJoined
         case "message", "message_reaction", "pinned_message", "group_join": return directMessages
-        case "vibe", "call": return vibeCalls
+        case "vibe", "call", "missed_call": return vibeCalls
         case "live", "space": return liveSpaces
         case "post", "scheduled_published": return posts
         case "suggested_post", "suggested": return suggestedPosts

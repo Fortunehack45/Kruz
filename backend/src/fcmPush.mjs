@@ -269,6 +269,11 @@ function enforceDataBudget(stringData, rawData) {
     'actor_avatar_url',
     'contact_name',
     'target_tab',
+    'session_id',
+    'game_session_id',
+    'game_type',
+    'game_event',
+    'missed',
   ]);
   const trimOrder = Object.keys(stringData)
     .filter((k) => !protectedKeys.has(k))

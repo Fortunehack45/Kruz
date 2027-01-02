@@ -30,6 +30,7 @@ struct VibeMatchView: View {
     @State private var activeTopic = "Any"
     @State private var filterRegion = "All Regions"
     @State private var verifiedOnly = true
+    @State private var anonymousMode = false
     @State private var showFilterSheet = false
 
     @State private var micMuted = false
@@ -75,7 +76,8 @@ struct VibeMatchView: View {
                 mode: mode,
                 campus: targetCampus,
                 topic: activeTopic,
-                verifiedOnly: verifiedOnly
+                verifiedOnly: verifiedOnly,
+                anonymous: anonymousMode
             )
             await MainActor.run {
                 guard attemptToken == matchAttemptToken, phase == "matching" else {
@@ -183,28 +185,30 @@ struct VibeMatchView: View {
 
     private func parsePeer(_ d: [String: Any]) -> VibePeerItem {
         let id = (d["id"] as? String) ?? UUID().uuidString
-        let handle = (d["handle"] as? String) ?? "kruz_user"
-        let name = (d["display_name"] as? String) ?? handle
-        let tier = SubscriptionTier.parse(d["account_tier"] as? String)
-        let shape = ((d["avatar_shape"] as? String) ?? (tier.isOrg ? "square" : "circle")).lowercased()
+        let isAnon = (d["is_anonymous"] as? Bool) ?? false
+        let handle = isAnon ? "anonymous" : ((d["handle"] as? String) ?? "kruz_user")
+        let name = isAnon ? "Anonymous" : ((d["display_name"] as? String) ?? handle)
+        let tier = isAnon ? SubscriptionTier.free : SubscriptionTier.parse(d["account_tier"] as? String)
+        let shape = isAnon ? "circle" : (((d["avatar_shape"] as? String) ?? (tier.isOrg ? "square" : "circle")).lowercased())
         return VibePeerItem(
             id: id,
             name: name,
             handle: handle,
             campus: (d["campus"] as? String) ?? campus,
-            course: (d["department"] as? String) ?? "",
-            level: (d["academic_level"] as? String) ?? "",
-            initials: KruzSupabaseDataService.initials(from: name),
-            avatarUrl: d["avatar_url"] as? String,
-            isSquareAvatar: tier.isOrg && shape == "square",
-            accentHex: 0x2E323B,
+            course: isAnon ? "" : ((d["department"] as? String) ?? ""),
+            level: isAnon ? "" : ((d["academic_level"] as? String) ?? ""),
+            initials: isAnon ? "?" : KruzSupabaseDataService.initials(from: name),
+            avatarUrl: isAnon ? nil : (d["avatar_url"] as? String),
+            isSquareAvatar: !isAnon && tier.isOrg && shape == "square",
+            accentHex: isAnon ? 0x2C2C32 : 0x2E323B,
             interest: activeTopic,
             icebreakers: ["What's the move on \(d["campus"] as? String ?? campus) today?"],
-            verified: tier.isVerified,
-            isOrg: tier.isOrg,
-            isGov: tier.isGov,
-            affiliatedOrg: d["affiliated_org"] as? String,
-            affiliatedOrgAvatarUrl: d["affiliated_org_avatar_url"] as? String
+            verified: !isAnon && tier.isVerified,
+            isOrg: !isAnon && tier.isOrg,
+            isGov: !isAnon && tier.isGov,
+            affiliatedOrg: isAnon ? nil : (d["affiliated_org"] as? String),
+            affiliatedOrgAvatarUrl: isAnon ? nil : (d["affiliated_org_avatar_url"] as? String),
+            isAnonymous: isAnon
         )
     }
 
@@ -294,6 +298,8 @@ struct VibeMatchView: View {
                         ForEach(topics, id: \.self) { t in Text(t).tag(t) }
                     }
                     Toggle("Verified accounts only", isOn: $verifiedOnly)
+                        .tint(palette.brand)
+                    Toggle("Join Anonymously", isOn: $anonymousMode)
                         .tint(palette.brand)
                 }
                 .navigationTitle("Match Filters")
@@ -525,17 +531,26 @@ struct VibeMatchView: View {
             // Dedicated non-overlapping top header bar
             HStack {
                 HStack(spacing: 9) {
-                    KruzAvatar(initials: peer.initials, colorHex: peer.accentHex, avatarUrl: peer.avatarUrl, size: 34, isSquare: peer.isSquareAvatar)
+                    if peer.isAnonymous {
+                        Image(systemName: "eye.slash.fill")
+                            .font(.system(size: 14))
+                            .foregroundColor(Color(hex: 0xA1A1AA))
+                            .frame(width: 34, height: 34)
+                            .background(Color(hex: 0x2C2C32))
+                            .clipShape(Circle())
+                    } else {
+                        KruzAvatar(initials: peer.initials, colorHex: peer.accentHex, avatarUrl: peer.avatarUrl, size: 34, isSquare: peer.isSquareAvatar)
+                    }
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 4) {
-                            Text(peer.name)
+                            Text(peer.isAnonymous ? "Anonymous" : peer.name)
                                 .font(.system(size: 14, weight: .heavy))
                                 .foregroundColor(.white)
                                 .lineLimit(1)
-                            if peer.verified || peer.isOrg || peer.isGov {
+                            if !peer.isAnonymous && (peer.verified || peer.isOrg || peer.isGov) {
                                 KruzVerifiedBadge(size: 12, isOrg: peer.isOrg, isGov: peer.isGov, palette: palette)
                             }
-                            if let org = peer.affiliatedOrg, !org.isEmpty {
+                            if !peer.isAnonymous, let org = peer.affiliatedOrg, !org.isEmpty {
                                 KruzAffiliateBadge(orgName: org, avatarUrl: peer.affiliatedOrgAvatarUrl, size: 13, palette: palette)
                             }
                         }
@@ -550,18 +565,20 @@ struct VibeMatchView: View {
                 }
                 Spacer()
                 HStack(spacing: 8) {
-                    Button {
-                        if !alreadyAdded {
-                            addedIds.insert(peer.id)
-                            onAddFriend(peer)
+                    if !peer.isAnonymous {
+                        Button {
+                            if !alreadyAdded {
+                                addedIds.insert(peer.id)
+                                onAddFriend(peer)
+                            }
+                        } label: {
+                            Text(alreadyAdded ? "Added" : "+ Add")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(alreadyAdded ? .white : .black)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(alreadyAdded ? Color.white.opacity(0.14) : Color.white))
                         }
-                    } label: {
-                        Text(alreadyAdded ? "Added" : "+ Add")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(alreadyAdded ? .white : .black)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Capsule().fill(alreadyAdded ? Color.white.opacity(0.14) : Color.white))
                     }
                     Button(action: reportSession) {
                         Image(systemName: "flag.fill")
@@ -664,18 +681,18 @@ struct VibeMatchView: View {
                             .allowsHitTesting(false)
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 3.5) {
-                                Text(peer.name)
+                                Text(peer.isAnonymous ? "Anonymous" : peer.name)
                                     .font(.system(size: 12.5, weight: .bold))
                                     .foregroundColor(.white)
                                     .lineLimit(1)
-                                if peer.verified || peer.isOrg || peer.isGov {
+                                if !peer.isAnonymous && (peer.verified || peer.isOrg || peer.isGov) {
                                     KruzVerifiedBadge(size: 11.5, isOrg: peer.isOrg, isGov: peer.isGov, palette: palette)
                                 }
-                                if let org = peer.affiliatedOrg, !org.isEmpty {
+                                if !peer.isAnonymous, let org = peer.affiliatedOrg, !org.isEmpty {
                                     KruzAffiliateBadge(orgName: org, avatarUrl: peer.affiliatedOrgAvatarUrl, size: 12, palette: palette)
                                 }
                             }
-                            Text("\(peer.handle.isEmpty ? "" : "@\(peer.handle) · ")\(peer.campus)")
+                            Text(peer.isAnonymous ? peer.campus : "\(peer.handle.isEmpty ? "" : "@\(peer.handle) · ")\(peer.campus)")
                                 .font(.system(size: 10))
                                 .foregroundColor(.white.opacity(0.72))
                                 .lineLimit(1)

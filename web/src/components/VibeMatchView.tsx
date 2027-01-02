@@ -107,6 +107,7 @@ export function VibeMatchView({
   const [selectedTopic, setSelectedTopic] = useState('Any');
   const [filterRegion, setFilterRegion] = useState('All Regions');
   const [verifiedOnly, setVerifiedOnly] = useState(true);
+  const [anonymousMode, setAnonymousMode] = useState(false);
   const [lobbyCameraError, setLobbyCameraError] = useState(false);
 
   const [rtcState, setRtcState] = useState<KruzRtcState>({
@@ -322,7 +323,8 @@ export function VibeMatchView({
         p_mode: voiceOnly ? 'voice' : 'video',
         p_campus: filterRegion === 'All Regions' ? campus : filterRegion,
         p_topic: selectedTopic,
-        p_verified_only: verifiedOnly,
+        p_verified_only: verifiedOnly && !anonymousMode,
+        p_anonymous: anonymousMode,
       });
 
       if (!mountedRef.current || queueAttemptRef.current !== attemptId) {
@@ -352,7 +354,7 @@ export function VibeMatchView({
         setPhase('connected');
       }
     },
-    [campus, currentUserId, filterRegion, onToast, selectedTopic, stopLobbyCamera, verifiedOnly, voiceOnly],
+    [anonymousMode, campus, currentUserId, filterRegion, onToast, selectedTopic, stopLobbyCamera, verifiedOnly, voiceOnly],
   );
 
   useEffect(() => {
@@ -498,7 +500,7 @@ export function VibeMatchView({
 
   const peer = activeSession?.peer || null;
   const fmt = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-  const hasFilter = filterRegion !== 'All Regions' || !verifiedOnly;
+  const hasFilter = filterRegion !== 'All Regions' || !verifiedOnly || anonymousMode;
   const regions = Array.from(new Set([...REGION_OPTIONS, campus]));
   const selfBadgeVariant = resolveBadgeVariant(currentUserIsGov, currentUserIsOrg, currentUserAvatarShape);
   const selfInitials = (currentUserName || 'Y').slice(0, 2).toUpperCase();
@@ -784,7 +786,14 @@ export function VibeMatchView({
                   <div style={{ fontSize: 14.5, fontWeight: 700 }}>Verified accounts only</div>
                   <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Match with confirmed profiles first</div>
                 </div>
-                <button type="button" className={`toggle-btn ${verifiedOnly ? 'on' : ''}`} onClick={() => setVerifiedOnly((v) => !v)}><span className="toggle-knob" /></button>
+                <button type="button" className={`toggle-btn ${verifiedOnly && !anonymousMode ? 'on' : ''}`} onClick={() => setVerifiedOnly((v) => !v)}><span className="toggle-knob" /></button>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div style={{ fontSize: 14.5, fontWeight: 700 }}>Join Anonymously</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Hide your name, handle &amp; photo during match</div>
+                </div>
+                <button type="button" className={`toggle-btn ${anonymousMode ? 'on' : ''}`} onClick={() => setAnonymousMode((v) => !v)}><span className="toggle-knob" /></button>
               </div>
               <button type="button" onClick={() => setShowFilterSheet(false)} style={{ height: 46, borderRadius: 99, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)', fontSize: 14.5, fontWeight: 700 }}>
                 Done
@@ -813,7 +822,7 @@ export function VibeMatchView({
         <div>
           <div style={{ fontSize: 17, fontWeight: 800 }}>Finding someone live...</div>
           <div style={{ fontSize: 13, color: '#9CA3AF', marginTop: 4 }}>
-            {voiceOnly ? 'Voice' : 'Video'} · {filterRegion} · {selectedTopic}. You will pair automatically as soon as someone compatible joins.
+            {voiceOnly ? 'Voice' : 'Video'} · {filterRegion} · {selectedTopic}{anonymousMode ? ' · Anonymous' : ''}. You will pair automatically as soon as someone compatible joins.
           </div>
         </div>
         <button type="button" onClick={cancelQueue} style={{ borderRadius: 99, border: '1px solid rgba(255,255,255,0.22)', color: '#fff', padding: '10px 24px', fontSize: 13.5, fontWeight: 600 }}>
@@ -833,14 +842,14 @@ export function VibeMatchView({
       {/* Dedicated non-overlapping top header */}
       <header className="vibe-duet-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} shape={peer.avatarShape} size={34} />
+          <Avatar initials={peer.isAnonymous ? '?' : peer.initials} color={peer.isAnonymous ? '#2C2C32' : peer.accentColor} src={peer.isAnonymous ? undefined : peer.avatarUrl} shape={peer.isAnonymous ? 'circle' : peer.avatarShape} size={34} />
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
               <strong style={{ fontSize: 14, color: '#FFFFFF', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {peer.name}
+                {peer.isAnonymous ? 'Anonymous' : peer.name}
               </strong>
-              {peer.verifiedEdu && <VerifiedSeal size={13} variant={peerBadgeVariant} />}
-              {peer.affiliatedOrg && (
+              {!peer.isAnonymous && peer.verifiedEdu && <VerifiedSeal size={13} variant={peerBadgeVariant} />}
+              {!peer.isAnonymous && peer.affiliatedOrg && (
                 <AffiliateBadge orgName={peer.affiliatedOrg} avatarUrl={peer.affiliatedOrgAvatarUrl} size={13.5} />
               )}
             </div>
@@ -856,18 +865,20 @@ export function VibeMatchView({
         </div>
 
         <div style={{ display: 'flex', gap: 7, alignItems: 'center', flexShrink: 0 }}>
-          <button
-            type="button"
-            onClick={() => {
-              if (!alreadyAdded) {
-                setAddedIds((p) => [...p, peer.id]);
-                onAddFriend(peer);
-              }
-            }}
-            style={{ borderRadius: 99, background: alreadyAdded ? 'rgba(255,255,255,0.12)' : '#FFFFFF', color: alreadyAdded ? '#fff' : '#0A0B0E', padding: '7px 13px', fontSize: 12, fontWeight: 700 }}
-          >
-            {alreadyAdded ? 'Added' : '+ Add'}
-          </button>
+          {!peer.isAnonymous && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!alreadyAdded) {
+                  setAddedIds((p) => [...p, peer.id]);
+                  onAddFriend(peer);
+                }
+              }}
+              style={{ borderRadius: 99, background: alreadyAdded ? 'rgba(255,255,255,0.12)' : '#FFFFFF', color: alreadyAdded ? '#fff' : '#0A0B0E', padding: '7px 13px', fontSize: 12, fontWeight: 700 }}
+            >
+              {alreadyAdded ? 'Added' : '+ Add'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void reportCurrentSession()}
@@ -897,12 +908,12 @@ export function VibeMatchView({
               />
             ) : (
               <div className="vibe-duet-fallback">
-                <div className={`vibe-avatar-ring ${peerSpeaking ? 'is-speaking' : ''} ${peer.avatarShape === 'square' ? 'is-square' : ''}`}>
+                <div className={`vibe-avatar-ring ${peerSpeaking ? 'is-speaking' : ''} ${!peer.isAnonymous && peer.avatarShape === 'square' ? 'is-square' : ''}`}>
                   <Avatar
-                    initials={peer.initials}
-                    color={peer.accentColor}
-                    src={peer.avatarUrl}
-                    shape={peer.avatarShape}
+                    initials={peer.isAnonymous ? '?' : peer.initials}
+                    color={peer.isAnonymous ? '#2C2C32' : peer.accentColor}
+                    src={peer.isAnonymous ? undefined : peer.avatarUrl}
+                    shape={peer.isAnonymous ? 'circle' : peer.avatarShape}
                     size={92}
                   />
                 </div>
@@ -915,15 +926,15 @@ export function VibeMatchView({
             <div className="vibe-duet-id-pill">
               <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
                 <strong style={{ fontSize: 13, color: '#FFFFFF', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {peer.name}
+                  {peer.isAnonymous ? 'Anonymous' : peer.name}
                 </strong>
-                {peer.verifiedEdu && <VerifiedSeal size={12.5} variant={peerBadgeVariant} />}
-                {peer.affiliatedOrg && (
+                {!peer.isAnonymous && peer.verifiedEdu && <VerifiedSeal size={12.5} variant={peerBadgeVariant} />}
+                {!peer.isAnonymous && peer.affiliatedOrg && (
                   <AffiliateBadge orgName={peer.affiliatedOrg} avatarUrl={peer.affiliatedOrgAvatarUrl} size={13} />
                 )}
               </div>
               <div className="vibe-duet-subline">
-                @{peer.handle || 'member'} · {peer.campus}
+                {peer.isAnonymous ? `Anonymous · ${peer.campus}` : `@${peer.handle || 'member'} · ${peer.campus}`}
               </div>
             </div>
           </div>

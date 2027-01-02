@@ -208,6 +208,7 @@ data class PulseReplyItem(
     val replies: List<PulseReplyItem> = emptyList(),
     val editedAt: String? = null,
     val editCount: Int = 0,
+    val anonymousMask: Boolean = false,
 )
 
 @Immutable
@@ -396,6 +397,7 @@ data class VibePeerItem(
     val isGov: Boolean = false,
     val affiliatedOrg: String? = null,
     val affiliatedOrgAvatarUrl: String? = null,
+    val isAnonymous: Boolean = false,
 )
 
 @Immutable
@@ -426,6 +428,7 @@ data class ReelCommentItem(
     val replies: List<ReelCommentItem> = emptyList(),
     val editedAt: String? = null,
     val editCount: Int = 0,
+    val anonymousMask: Boolean = false,
 )
 
 @Immutable
@@ -1184,7 +1187,7 @@ data class NotificationPrefs(
         "follow" -> newFollowers
         "contact_joined" -> contactJoined
         "message", "message_reaction", "pinned_message", "group_join" -> directMessages
-        "vibe", "call" -> vibeCalls
+        "vibe", "call", "missed_call" -> vibeCalls
         "live", "space" -> liveSpaces
         "post", "scheduled_published" -> posts
         "suggested_post", "suggested" -> suggestedPosts

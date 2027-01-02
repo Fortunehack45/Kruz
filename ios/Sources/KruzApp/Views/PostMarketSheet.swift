@@ -230,9 +230,17 @@ struct PostMarketSheet: View {
                 .padding(16)
             }
             .background(palette.bgCanvas)
-            .navigationTitle("Post Market (KZ)")
+            .navigationTitle("Post Market")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(palette.inkPrimary)
+                    }
+                }
+            }
             .task { await loadMarketData() }
         }
     }

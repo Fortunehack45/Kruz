@@ -532,25 +532,26 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     if (r.kind === 'pulse') {
       const replyItems = assemblePulseReplyTree(
         rawComments.map((c: any) => {
-          const ca = c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, id: c.author_id, name: 'Kruz User', handle: 'kruz_user' };
+          const isAnonC = Boolean(c.anonymous_mask);
+          const ca = !isAnonC && c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, id: c.author_id, name: 'Anonymous', handle: 'anonymous', initials: '?', accentColor: '#2C2C32', avatarUrl: undefined, avatarShape: 'circle' as const, verified: false, isGov: false, affiliatedOrg: undefined, affiliatedOrgAvatarUrl: undefined };
           const cid = String(c.id);
           return {
             parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
             item: {
               id: cid,
-              authorId: String(c.author_id || ''),
+              authorId: isAnonC ? '' : String(c.author_id || ''),
               author: {
-                name: ca.name,
-                handle: ca.handle,
+                name: isAnonC ? 'Anonymous' : ca.name,
+                handle: isAnonC ? 'anonymous' : ca.handle,
                 campus: ca.campus,
-                initials: ca.initials,
-                avatarUrl: ca.avatarUrl,
-                accentColor: ca.accentColor,
-                avatarShape: ca.avatarShape,
-                verified: ca.verified,
-                isGov: ca.isGov,
-                affiliatedOrg: ca.affiliatedOrg,
-                affiliatedOrgAvatarUrl: ca.affiliatedOrgAvatarUrl,
+                initials: isAnonC ? '?' : ca.initials,
+                avatarUrl: isAnonC ? undefined : ca.avatarUrl,
+                accentColor: isAnonC ? '#2C2C32' : ca.accentColor,
+                avatarShape: isAnonC ? 'circle' : ca.avatarShape,
+                verified: !isAnonC && ca.verified,
+                isGov: !isAnonC && ca.isGov,
+                affiliatedOrg: isAnonC ? undefined : ca.affiliatedOrg,
+                affiliatedOrgAvatarUrl: isAnonC ? undefined : ca.affiliatedOrgAvatarUrl,
               },
               body: String(c.body || ''),
               timeAgo: relativeTime(c.created_at),
@@ -567,6 +568,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               bookmarked: bookmarkedComments.has(cid),
               editedAt: c.edited_at || undefined,
               editCount: Number(c.edit_count || 0),
+              anonymousMask: isAnonC,
               replies: [],
             },
           };
@@ -713,20 +715,21 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       const reelAuthorId = String(r.author_id || '');
       const rlComments = assembleReelCommentTree(
         rawComments.map((c: any) => {
-          const ca = c.author ? mapProfileRow(c.author) : null;
-          const cTier = String(c.author?.account_tier || 'free');
+          const isAnonC = Boolean(c.anonymous_mask);
+          const ca = !isAnonC && c.author ? mapProfileRow(c.author) : null;
+          const cTier = isAnonC ? 'free' : String(c.author?.account_tier || 'free');
           const cid = String(c.id);
           const cAuthorId = String(c.author_id || '');
           return {
             parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
             item: {
               id: cid,
-              authorId: cAuthorId,
-              user: ca?.handle || 'kruz_user',
-              avatarUrl: ca?.avatarUrl,
-              avatarShape: ca?.avatarShape,
-              initials: ca?.initials || 'K',
-              color: ca?.accentColor || '#2E323B',
+              authorId: isAnonC ? '' : cAuthorId,
+              user: isAnonC ? 'Anonymous' : (ca?.handle || 'kruz_user'),
+              avatarUrl: isAnonC ? undefined : ca?.avatarUrl,
+              avatarShape: isAnonC ? 'circle' : ca?.avatarShape,
+              initials: isAnonC ? '?' : (ca?.initials || 'K'),
+              color: isAnonC ? '#2C2C32' : (ca?.accentColor || '#2E323B'),
               text: String(c.body || ''),
               timeAgo: relativeTime(c.created_at),
               likes: Number(c.likes_count || 0),
@@ -736,14 +739,15 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               bookmarks: Number(c.bookmarks_count || 0),
               bookmarked: bookmarkedComments.has(cid),
               quotes: Number(c.quotes_count || 0),
-              verified: cTier !== 'free' && cTier !== '',
-              isOrg: cTier.startsWith('org_'),
-              isGov: cTier === 'gov' || cTier === 'gov_school',
-              isCreator: Boolean(reelAuthorId && cAuthorId === reelAuthorId),
-              affiliatedOrg: ca?.affiliatedOrg,
-              affiliatedOrgAvatarUrl: ca?.affiliatedOrgAvatarUrl,
+              verified: !isAnonC && cTier !== 'free' && cTier !== '',
+              isOrg: !isAnonC && cTier.startsWith('org_'),
+              isGov: !isAnonC && (cTier === 'gov' || cTier === 'gov_school'),
+              isCreator: !isAnonC && Boolean(reelAuthorId && cAuthorId === reelAuthorId),
+              affiliatedOrg: isAnonC ? undefined : ca?.affiliatedOrg,
+              affiliatedOrgAvatarUrl: isAnonC ? undefined : ca?.affiliatedOrgAvatarUrl,
               editedAt: c.edited_at || undefined,
               editCount: Number(c.edit_count || 0),
+              anonymousMask: isAnonC,
               replies: [],
             },
           };
@@ -1630,7 +1634,7 @@ export function allowsNotificationKind(kind: string, prefs: NotificationPrefs): 
   if (k === 'contact_joined') return prefs.contact_joined;
   if (k === 'draft_reminder' || k === 'scheduled_published') return prefs.draft_reminders;
   if (['message', 'message_reaction', 'pinned_message', 'group_join'].includes(k)) return prefs.direct_messages;
-  if (k === 'vibe' || k === 'call') return prefs.vibe_calls;
+  if (k === 'vibe' || k === 'call' || k === 'missed_call') return prefs.vibe_calls;
   if (k === 'live' || k === 'space') return prefs.live_spaces;
   if (k === 'post') return prefs.posts && prefs.campus_highlights;
   if (k === 'suggested_post' || k === 'suggested') return prefs.suggested_posts;
@@ -1677,7 +1681,7 @@ export function mapNotificationRows(rows: any[]): NotificationItem[] {
     'follow', 'contact_joined', 'profile_visit', 'story_like', 'message', 'message_reaction', 'pinned_message',
     'community_join', 'group_join', 'tip', 'transfer', 'subscribe', 'market_trade',
     'withdrawal', 'kz_reward',
-    'call', 'vibe', 'space', 'live', 'repost', 'post', 'suggested_post', 'suggested',
+    'call', 'missed_call', 'game', 'vibe', 'space', 'live', 'repost', 'post', 'suggested_post', 'suggested',
     'community_post', 'campus', 'verification', 'affiliate', 'achievement', 'draft_reminder', 'scheduled_published', 'login_alert', 'system',
   ];
   return (rows || [])
@@ -1703,15 +1707,19 @@ export function mapNotificationRows(rows: any[]): NotificationItem[] {
                       ? 'wallet'
                       : kind === 'verification' || kind === 'affiliate' || kind === 'login_alert' || kind === 'system'
                         ? 'account'
-                        : kind === 'message' || kind === 'message_reaction' || kind === 'pinned_message' || kind === 'group_join' || kind === 'call' || kind === 'vibe'
-                          ? 'chat'
-                          : 'like';
+                        : kind === 'game'
+                          ? 'social'
+                          : kind === 'message' || kind === 'message_reaction' || kind === 'pinned_message' || kind === 'group_join' || kind === 'call' || kind === 'missed_call' || kind === 'vibe'
+                            ? 'chat'
+                            : 'like';
       const defaultTab: NotificationItem['targetTab'] =
-        kind === 'message' || kind === 'call'
+        kind === 'message' || kind === 'call' || kind === 'missed_call'
           ? 'chat'
-          : kind === 'withdrawal' || kind === 'kz_reward' || kind === 'tip' || kind === 'transfer' || kind === 'subscribe'
-            ? 'wallet'
-            : 'pulse';
+          : kind === 'game'
+            ? 'games'
+            : kind === 'withdrawal' || kind === 'kz_reward' || kind === 'tip' || kind === 'transfer' || kind === 'subscribe'
+              ? 'wallet'
+              : 'pulse';
       const meta = n.metadata && typeof n.metadata === 'object' ? n.metadata : undefined;
       return {
         id: String(n.id || `n-${Math.random()}`),
@@ -1756,6 +1764,14 @@ export async function fetchNotificationsWeb(userId: string, limit = 60): Promise
 export async function markNotificationsReadWeb(notificationId: string | null = null): Promise<boolean> {
   const { error } = await supabase.rpc('mark_notifications_read', {
     p_notification_id: notificationId,
+  });
+  return !error;
+}
+
+export async function markCallMissedWeb(callId: string): Promise<boolean> {
+  if (!callId) return false;
+  const { error } = await supabase.rpc('mark_call_missed', {
+    p_call_id: callId,
   });
   return !error;
 }
@@ -2578,27 +2594,29 @@ export async function fetchSinglePostByIdWithComments(
     const reelAuthorId = String(r.author_id || '');
     const comments = assembleReelCommentTree(
       cRows.map((c) => {
-        const ca = c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, name: 'Kruz User', handle: 'kruz_user' };
+        const isAnon = Boolean(c.anonymous_mask);
+        const ca = !isAnon && c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, name: 'Anonymous', handle: 'Anonymous' };
         const cAuthorId = String(c.author_id || '');
         return {
           parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
           item: {
             id: String(c.id),
-            authorId: cAuthorId,
-            user: ca.handle,
-            initials: ca.initials,
-            color: ca.accentColor,
-            avatarUrl: ca.avatarUrl,
-            verified: ca.verified,
-            isOrg: Boolean(ca.subscriptionTier?.startsWith('org_')),
-            isGov: ca.isGov,
-            isCreator: Boolean(reelAuthorId && cAuthorId === reelAuthorId),
-            affiliatedOrg: ca.affiliatedOrg,
-            affiliatedOrgAvatarUrl: ca.affiliatedOrgAvatarUrl,
+            authorId: isAnon ? '' : cAuthorId,
+            user: isAnon ? 'Anonymous' : ca.handle,
+            initials: isAnon ? '?' : ca.initials,
+            color: isAnon ? '#2C2C32' : ca.accentColor,
+            avatarUrl: isAnon ? undefined : ca.avatarUrl,
+            verified: !isAnon && ca.verified,
+            isOrg: !isAnon && Boolean(ca.subscriptionTier?.startsWith('org_')),
+            isGov: !isAnon && ca.isGov,
+            isCreator: !isAnon && Boolean(reelAuthorId && cAuthorId === reelAuthorId),
+            affiliatedOrg: isAnon ? undefined : ca.affiliatedOrg,
+            affiliatedOrgAvatarUrl: isAnon ? undefined : ca.affiliatedOrgAvatarUrl,
             text: String(c.body || ''),
             timeAgo: relativeTime(c.created_at),
             likes: Number(c.likes_count || 0),
             reposts: Number(c.reposts_count || 0),
+            anonymousMask: isAnon,
             replies: [],
           },
         };
@@ -2697,12 +2715,15 @@ export async function fetchSinglePostByIdWithComments(
 
   const pReplies = assemblePulseReplyTree(
     cRows.map((c) => {
-      const ca = c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, name: 'Kruz User', handle: 'kruz_user' };
+      const isAnon = Boolean(c.anonymous_mask);
+      const ca = !isAnon && c.author
+        ? mapProfileRow(c.author)
+        : { ...EMPTY_PROFILE, name: 'Anonymous', handle: 'anonymous', initials: '?', accentColor: '#2C2C32', avatarUrl: undefined, avatarShape: 'circle' as const, verified: false, isGov: false, affiliatedOrg: undefined, affiliatedOrgAvatarUrl: undefined };
       return {
         parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
         item: {
           id: String(c.id),
-          authorId: String(c.author_id || ''),
+          authorId: isAnon ? '' : String(c.author_id || ''),
           author: ca,
           body: String(c.body || ''),
           timeAgo: relativeTime(c.created_at),
@@ -2713,6 +2734,7 @@ export async function fetchSinglePostByIdWithComments(
           imageUrl: c.media_url ? String(c.media_url) : undefined,
           mediaItems: c.media_url ? [{ url: String(c.media_url), type: 'image' }] : undefined,
           linkPreview: normalizeLinkPreview(c.link_preview_json),
+          anonymousMask: isAnon,
           replies: [],
         },
       };
@@ -3180,46 +3202,47 @@ export function mapVibePeerPayload(raw: unknown): VibePeer | null {
   const r = raw as Record<string, any>;
   const id = String(r.id || '').trim();
   if (!id) return null;
-  const handle = String(r.handle || 'kruz_user').replace(/^@+/, '');
-  const name = String(r.display_name || r.name || handle || 'Kruz User');
-  const initials =
-    name
-      .split(/\s+/)
-      .map((w) => w[0] || '')
-      .join('')
-      .slice(0, 2)
-      .toUpperCase() || 'K';
-  const tier = String(r.account_tier || 'free').toLowerCase();
-  const affOrg =
-    r.affiliated_org && String(r.affiliated_org).trim().toLowerCase() !== 'null'
-      ? String(r.affiliated_org)
-      : undefined;
-  const affUrl =
-    r.affiliated_org_avatar_url && String(r.affiliated_org_avatar_url).trim().toLowerCase() !== 'null'
-      ? String(r.affiliated_org_avatar_url)
-      : undefined;
+  const isAnon = Boolean(r.is_anonymous);
+  const handle = isAnon ? 'anonymous' : String(r.handle || 'kruz_user').replace(/^@+/, '');
+  const name = isAnon ? 'Anonymous' : String(r.display_name || r.name || handle || 'Kruz User');
+  const initials = isAnon
+    ? '?'
+    : name
+        .split(/\s+/)
+        .map((w) => w[0] || '')
+        .join('')
+        .slice(0, 2)
+        .toUpperCase() || 'K';
+  const tier = isAnon ? 'free' : String(r.account_tier || 'free').toLowerCase();
+  const affOrg = !isAnon && r.affiliated_org && String(r.affiliated_org).trim().toLowerCase() !== 'null'
+    ? String(r.affiliated_org)
+    : undefined;
+  const affUrl = !isAnon && r.affiliated_org_avatar_url && String(r.affiliated_org_avatar_url).trim().toLowerCase() !== 'null'
+    ? String(r.affiliated_org_avatar_url)
+    : undefined;
   return {
     id,
     name,
     handle,
     campus: String(r.campus || 'ALL'),
-    course: String(r.department || r.course || ''),
-    level: String(r.academic_level || r.level || ''),
+    course: isAnon ? '' : String(r.department || r.course || ''),
+    level: isAnon ? '' : String(r.academic_level || r.level || ''),
     initials,
-    videoPosterUrl: String(r.avatar_url || ''),
-    avatarUrl: String(r.avatar_url || ''),
-    avatarShape: resolveAvatarShape(tier, r.avatar_shape),
-    accentColor: '#FF4F04',
-    verifiedEdu: Boolean(r.verified_edu || (tier !== 'free' && tier !== '')),
-    kycVerified: tier !== 'free' && tier !== '',
-    isOrg: tier.startsWith('org_'),
-    isGov: tier.startsWith('gov_'),
+    videoPosterUrl: isAnon ? '' : String(r.avatar_url || ''),
+    avatarUrl: isAnon ? '' : String(r.avatar_url || ''),
+    avatarShape: isAnon ? 'circle' : resolveAvatarShape(tier, r.avatar_shape),
+    accentColor: isAnon ? '#2C2C32' : '#FF4F04',
+    verifiedEdu: !isAnon && Boolean(r.verified_edu || (tier !== 'free' && tier !== '')),
+    kycVerified: !isAnon && tier !== 'free' && tier !== '',
+    isOrg: !isAnon && tier.startsWith('org_'),
+    isGov: !isAnon && tier.startsWith('gov_'),
     affiliatedOrg: affOrg,
     affiliatedOrgAvatarUrl: affUrl,
     onlineStatus: 'Live now',
     interests: Array.isArray(r.interests) ? r.interests.map(String) : [],
     icebreakers: DEFAULT_VIBE_ICEBREAKERS,
     vibeTag: String(r.topic || 'VibeMatch'),
+    isAnonymous: isAnon,
   };
 }
 

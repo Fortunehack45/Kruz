@@ -146,6 +146,10 @@ class KruzIncomingCallService : Service() {
         timeoutJob?.cancel()
         timeoutJob = serviceScope.launch {
             delay(RING_TIMEOUT_MS)
+            val timedOutCallId = currentCallId
+            if (!timedOutCallId.isNullOrBlank()) {
+                runCatching { com.kruz.app.data.KruzSupabaseClient.markCallMissed(timedOutCallId) }
+            }
             stopAudioAndVibration()
             runCatching {
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager

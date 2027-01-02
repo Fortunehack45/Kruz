@@ -3250,18 +3250,24 @@ object KruzSupabaseClient {
             .mapCatching { JSONObject(it) }
             .recoverCatching { respondToCall(callId, "end").getOrThrow() }
 
+    suspend fun markCallMissed(callId: String): Result<JSONObject> =
+        rpc("mark_call_missed", JSONObject().put("p_call_id", callId))
+            .mapCatching { if (it.isBlank()) JSONObject().put("ok", true) else JSONObject(it) }
+
     suspend fun joinVibeQueue(
         mode: String,
         campus: String = "ALL",
         topic: String = "Any",
         verifiedOnly: Boolean = false,
+        anonymous: Boolean = false,
     ): Result<JSONObject> = rpc(
         "join_vibe_queue",
         JSONObject()
             .put("p_mode", mode)
             .put("p_campus", campus)
             .put("p_topic", topic)
-            .put("p_verified_only", verifiedOnly),
+            .put("p_verified_only", verifiedOnly)
+            .put("p_anonymous", anonymous),
     ).mapCatching { JSONObject(it) }
 
     suspend fun heartbeatVibeQueue(): Result<JSONObject> =

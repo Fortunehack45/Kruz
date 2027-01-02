@@ -1,10 +1,12 @@
 package com.kruz.app.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -476,83 +479,95 @@ fun PostMarketSheet(
     val impactPct = if (spot > 0.0) ((postTradeSpot - spot) / spot) * 100.0 else 0.0
     val pnlKz = if (asset.ownedShares > 0.0) (spot - asset.avgEntryKz) * asset.ownedShares else 0.0
 
-    KruzDraggableSheet(
-        defaultHeightFraction = 0.85f,
-        maxDefaultHeightDp = 720.dp,
-        expandedHeightFraction = 0.94f,
-        allowExpand = true,
-        sheetBg = p.sheetBg,
-        topCornerRadius = 26.dp,
-        onDismiss = onClose,
-        headerContent = {
-            // Minimalist clean top bar: Post Market + campus pill | Watchlist & Close
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    KzCoinMark(size = 18.dp)
-                    Text(
-                        "Post Market",
-                        color = p.inkPrimary,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.3).sp,
-                    )
-                    if (asset.campus.isNotBlank()) {
-                        Text(
-                            asset.campus,
-                            color = p.inkSecondary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(p.bgCard)
-                                .padding(horizontal = 8.dp, vertical = 2.5.dp),
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(if (watchlisted) p.brand.copy(alpha = 0.14f) else p.bgCard)
-                            .clickable {
-                                watchlisted = !watchlisted
-                                watchlistPrefs.edit().putBoolean(asset.id, watchlisted).apply()
-                                onToast(if (watchlisted) "Watching ${asset.authorName.ifBlank { "@${asset.authorHandle}" }}" else "Removed ${asset.authorName.ifBlank { "@${asset.authorHandle}" }} from watchlist")
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            if (watchlisted) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
-                            contentDescription = "Watchlist",
-                            tint = if (watchlisted) p.brand else p.inkSecondary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(p.bgCard)
-                            .clickable(onClick = onClose),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkPrimary, modifier = Modifier.size(14.dp))
-                    }
-                }
-            }
-
-            // Borderless Kruz Editorial Post Preview Card (true avatar frame + verified + affiliate badges)
+    BackHandler(onBack = onClose)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.bgCanvas)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
+    ) {
+        KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize()) {
             Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+            ) {
+                // Sticky full-screen top bar with Back button + Post Market + campus pill | Watchlist
+                Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(p.bgCard)
+                                    .clickable(onClick = onClose),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
+                            }
+                            KzCoinMark(size = 18.dp)
+                            Text(
+                                "Post Market",
+                                color = p.inkPrimary,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.4).sp,
+                            )
+                            if (asset.campus.isNotBlank()) {
+                                Text(
+                                    asset.campus,
+                                    color = p.inkSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(p.bgCard)
+                                        .padding(horizontal = 8.dp, vertical = 2.5.dp),
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(if (watchlisted) p.brand.copy(alpha = 0.14f) else p.bgCard)
+                                .clickable {
+                                    watchlisted = !watchlisted
+                                    watchlistPrefs.edit().putBoolean(asset.id, watchlisted).apply()
+                                    onToast(if (watchlisted) "Watching ${asset.authorName.ifBlank { "@${asset.authorHandle}" }}" else "Removed ${asset.authorName.ifBlank { "@${asset.authorHandle}" }} from watchlist")
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (watchlisted) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
+                                contentDescription = "Watchlist",
+                                tint = if (watchlisted) p.brand else p.inkSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Borderless Kruz Editorial Post Preview Card (true avatar frame + verified + affiliate badges)
+                Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp)
@@ -678,8 +693,6 @@ fun PostMarketSheet(
                     }
                 }
             }
-        },
-    ) {
         if ((asset.mediaRes != null || !asset.mediaUrl.isNullOrBlank() || !asset.thumbnailUrl.isNullOrBlank()) && expandPreviewMedia) {
             Box(
                 modifier = Modifier
@@ -1363,7 +1376,7 @@ fun PostMarketSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(p.sheetBg)
+                            .background(p.bgCanvas)
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1401,6 +1414,8 @@ fun PostMarketSheet(
                         }
                     }
                 }
+            }
+        }
             }
         }
     }

@@ -79,38 +79,43 @@ data class VibeMatchResponse(
     val sessionId: String = "",
     val roomKey: String = "",
     val peer: VibePeerItem? = null,
+    val selfAnonymous: Boolean = false,
 )
 
 fun parseVibePeerJson(obj: JSONObject?): VibePeerItem? {
     if (obj == null) return null
     val id = KruzSupabaseClient.optClean(obj, "id") ?: return null
-    val handle = KruzSupabaseClient.optClean(obj, "handle").orEmpty()
-    val name = KruzSupabaseClient.optClean(obj, "display_name")
-        ?: KruzSupabaseClient.optClean(obj, "name")
-        ?: handle.ifBlank { "Kruz Member" }
-    val tier = (KruzSupabaseClient.optClean(obj, "account_tier") ?: "free").lowercase()
-    val shape = (KruzSupabaseClient.optClean(obj, "avatar_shape") ?: "square").lowercase()
-    val avatarUrl = KruzSupabaseClient.optClean(obj, "avatar_url")
-    val initials = name.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").take(2).ifBlank { "KV" }
+    val isAnon = obj.optBoolean("is_anonymous", false)
+    val handle = if (isAnon) "anonymous" else KruzSupabaseClient.optClean(obj, "handle").orEmpty()
+    val name = if (isAnon) "Anonymous" else (
+        KruzSupabaseClient.optClean(obj, "display_name")
+            ?: KruzSupabaseClient.optClean(obj, "name")
+            ?: handle.ifBlank { "Kruz Member" }
+        )
+    val tier = if (isAnon) "free" else (KruzSupabaseClient.optClean(obj, "account_tier") ?: "free").lowercase()
+    val shape = if (isAnon) "circle" else (KruzSupabaseClient.optClean(obj, "avatar_shape") ?: "square").lowercase()
+    val avatarUrl = if (isAnon) null else KruzSupabaseClient.optClean(obj, "avatar_url")
+    val initials = if (isAnon) "?" else name.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").take(2).ifBlank { "KV" }
     return VibePeerItem(
         id = id,
         name = name,
         handle = handle,
         campus = KruzSupabaseClient.optClean(obj, "campus") ?: "Nigeria",
-        course = KruzSupabaseClient.optClean(obj, "department") ?: "Campus",
-        level = KruzSupabaseClient.optClean(obj, "academic_level").orEmpty(),
+        course = if (isAnon) "" else (KruzSupabaseClient.optClean(obj, "department") ?: "Campus"),
+        level = if (isAnon) "" else KruzSupabaseClient.optClean(obj, "academic_level").orEmpty(),
         initials = initials,
-        accentHex = 0xFF2E323B,
+        accentHex = if (isAnon) 0xFF2C2C32 else 0xFF2E323B,
         avatarUrl = avatarUrl,
-        isSquareAvatar = tier.startsWith("org_") && shape == "square",
+        isSquareAvatar = !isAnon && tier.startsWith("org_") && shape == "square",
         posterUrl = avatarUrl,
         interest = KruzSupabaseClient.optClean(obj, "topic") ?: "Any",
         icebreaker = "What's keeping you up tonight?",
-        verified = tier != "free" && tier.isNotBlank(),
-        isOrg = tier.startsWith("org_"),
-        isGov = tier.startsWith("gov_"),
-        affiliatedOrg = KruzSupabaseClient.optClean(obj, "affiliated_org"),
-        affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(obj, "affiliated_org_avatar_url"),
+        verified = !isAnon && tier != "free" && tier.isNotBlank(),
+        isOrg = !isAnon && tier.startsWith("org_"),
+        isGov = !isAnon && tier.startsWith("gov_"),
+        affiliatedOrg = if (isAnon) null else KruzSupabaseClient.optClean(obj, "affiliated_org"),
+        affiliatedOrgAvatarUrl = if (isAnon) null else KruzSupabaseClient.optClean(obj, "affiliated_org_avatar_url"),
+        isAnonymous = isAnon,
     )
 }
 
@@ -132,6 +137,7 @@ fun parseVibeMatchResponse(obj: JSONObject?): VibeMatchResponse {
         sessionId = sessionId,
         roomKey = roomKey,
         peer = peer,
+        selfAnonymous = obj.optBoolean("self_anonymous", false),
     )
 }
 
@@ -198,11 +204,12 @@ fun VibeMatchScreen(
     var selectedTopic by remember { mutableStateOf("Any") }
     var filterRegion by remember { mutableStateOf("All Regions") }
     var verifiedOnly by remember { mutableStateOf(true) }
+    var anonymousMode by rememberSaveable { mutableStateOf(false) }
     var callSeconds by remember(phase, peerIdx, activeSessionId) { mutableIntStateOf(if (initialPhase == "connected") 84 else 0) }
 
     val peer = liveMatchedPeer ?: if (peers.isEmpty()) null else peers[peerIdx % peers.size]
     val alreadyAdded = peer != null && addedIds.contains(peer.id)
-    val hasCustomFilter = filterRegion != "All Regions" || !verifiedOnly
+    val hasCustomFilter = filterRegion != "All Regions" || !verifiedOnly || anonymousMode
     val vibeCapsuleId = activeSessionId?.takeIf { it.isNotBlank() }?.let { "vibe_$it" }
         ?: peer?.id?.takeIf { it.isNotBlank() }?.let { "vibe_$it" }
         ?: "vibe_active"
@@ -331,7 +338,8 @@ fun VibeMatchScreen(
                     mode = if (voiceOnly) "voice" else "video",
                     campus = regionArg,
                     topic = selectedTopic,
-                    verifiedOnly = verifiedOnly,
+                    verifiedOnly = verifiedOnly && !anonymousMode,
+                    anonymous = anonymousMode,
                 ).onSuccess { obj ->
                     val parsed = parseVibeMatchResponse(obj)
                     if (!shouldApplyVibeMatchAttempt(attempt, matchAttemptId)) {
@@ -1076,7 +1084,7 @@ fun VibeMatchScreen(
                                     horizontalArrangement = Arrangement.spacedBy(3.5.dp),
                                 ) {
                                     Text(
-                                        peer.name,
+                                        if (peer.isAnonymous) "Anonymous" else peer.name,
                                         color = Color.White,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
@@ -1084,10 +1092,10 @@ fun VibeMatchScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false),
                                     )
-                                    if (peer.verified) {
+                                    if (!peer.isAnonymous && peer.verified) {
                                         VerifiedBadge(size = 12.dp, isOrg = peer.isOrg, isGov = peer.isGov)
                                     }
-                                    if (!peer.affiliatedOrg.isNullOrBlank()) {
+                                    if (!peer.isAnonymous && !peer.affiliatedOrg.isNullOrBlank()) {
                                         KruzAffiliateBadge(
                                             orgName = peer.affiliatedOrg,
                                             avatarUrl = peer.affiliatedOrgAvatarUrl,
@@ -1096,7 +1104,7 @@ fun VibeMatchScreen(
                                     }
                                 }
                                 Text(
-                                    "${if (peer.handle.isNotBlank()) "@${peer.handle} · " else ""}${peer.campus}",
+                                    if (peer.isAnonymous) peer.campus else "${if (peer.handle.isNotBlank()) "@${peer.handle} · " else ""}${peer.campus}",
                                     color = Color.White.copy(alpha = 0.72f),
                                     fontSize = 10.sp,
                                     maxLines = 1,
@@ -1203,12 +1211,21 @@ fun VibeMatchScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            KruzAvatar(peer.initials, peer.accentHex, peer.avatarRes, avatarUrl = peer.avatarUrl, isSquare = peer.isSquareAvatar, size = 34.dp)
+                            if (peer.isAnonymous) {
+                                Box(
+                                    modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF2C2C32)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(KruzIcons.EyeSlashFill, contentDescription = "Anonymous", tint = Color(0xFFA1A1AA), modifier = Modifier.size(16.dp))
+                                }
+                            } else {
+                                KruzAvatar(peer.initials, peer.accentHex, peer.avatarRes, avatarUrl = peer.avatarUrl, isSquare = peer.isSquareAvatar, size = 34.dp)
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(peer.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                    if (peer.verified) VerifiedBadge(size = 12.5.dp, isOrg = peer.isOrg, isGov = peer.isGov)
-                                    if (!peer.affiliatedOrg.isNullOrBlank()) {
+                                    Text(if (peer.isAnonymous) "Anonymous" else peer.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                    if (!peer.isAnonymous && peer.verified) VerifiedBadge(size = 12.5.dp, isOrg = peer.isOrg, isGov = peer.isGov)
+                                    if (!peer.isAnonymous && !peer.affiliatedOrg.isNullOrBlank()) {
                                         KruzAffiliateBadge(orgName = peer.affiliatedOrg, avatarUrl = peer.affiliatedOrgAvatarUrl, size = 13.5.dp)
                                     }
                                 }
@@ -1225,22 +1242,24 @@ fun VibeMatchScreen(
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                if (alreadyAdded) "Added" else "+ Add",
-                                color = if (alreadyAdded) Color.White else VIBE_BG,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (alreadyAdded) Color(0xFF1F2330) else Color.White)
-                                    .clickable {
-                                        if (!alreadyAdded) {
-                                            addedIds = addedIds + peer.id
-                                            onAddFriend(peer)
+                            if (!peer.isAnonymous) {
+                                Text(
+                                    if (alreadyAdded) "Added" else "+ Add",
+                                    color = if (alreadyAdded) Color.White else VIBE_BG,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (alreadyAdded) Color(0xFF1F2330) else Color.White)
+                                        .clickable {
+                                            if (!alreadyAdded) {
+                                                addedIds = addedIds + peer.id
+                                                onAddFriend(peer)
+                                            }
                                         }
-                                    }
-                                    .padding(horizontal = 13.dp, vertical = 7.dp),
-                            )
+                                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
@@ -1483,7 +1502,18 @@ fun VibeMatchScreen(
                             Text("Verified accounts only", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                             Text("Match with confirmed profiles first", color = p.inkMuted, fontSize = 12.sp)
                         }
-                        KruzSwitch(checked = verifiedOnly, onCheckedChange = { verifiedOnly = it })
+                        KruzSwitch(checked = verifiedOnly && !anonymousMode, onCheckedChange = { verifiedOnly = it })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                            Text("Join Anonymously", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                            Text("Hide your name, handle & photo during match", color = p.inkMuted, fontSize = 12.sp)
+                        }
+                        KruzSwitch(checked = anonymousMode, onCheckedChange = { anonymousMode = it })
                     }
                     Box(
                         modifier = Modifier

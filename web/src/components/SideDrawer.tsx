@@ -138,7 +138,6 @@ export function SideDrawer({
 
           <button className="drawer-item" onClick={() => { onClose(); onOpenBookmarks(); }}>
             <span className="drawer-item-left"><BookmarkSimple size={22} weight="regular" /> Bookmarks</span>
-            {bookmarkedCount > 0 && <span className="drawer-item-meta">{bookmarkedCount}</span>}
           </button>
 
           {onOpenDraftsScheduled && (

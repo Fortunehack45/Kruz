@@ -84,6 +84,8 @@ object KruzNotificationHelper {
     const val EXTRA_NOTIF_INT_ID = "kruz_notif_int_id"
     const val EXTRA_DRAFT_ID = "kruz_draft_id"
     const val EXTRA_DRAFT_KIND = "kruz_draft_kind"
+    const val EXTRA_GAME_SESSION_ID = "kruz_game_session_id"
+    const val EXTRA_GAME_TYPE = "kruz_game_type"
 
     const val ACTION_CALL_ACCEPT = "com.kruz.app.action.CALL_ACCEPT"
     const val ACTION_CALL_DECLINE = "com.kruz.app.action.CALL_DECLINE"
@@ -615,6 +617,8 @@ object KruzNotificationHelper {
         val postKind = firstNonBlank(data["post_kind"], data["draft_kind"])
         val draftId = firstNonBlank(data["draft_id"], data["target_draft_id"])
         val draftKind = firstNonBlank(data["draft_kind"], data["post_kind"])
+        val gameSessionId = firstNonBlank(data["game_session_id"], data["session_id"])
+        val gameType = data["game_type"].orEmpty()
         val txType = data["tx_type"].orEmpty()
         val recipientUid = firstNonBlank(data["recipient_user_id"], data["user_id"])
         val recipientHandle = firstNonBlank(data["recipient_handle"]).removePrefix("@")
@@ -653,6 +657,8 @@ object KruzNotificationHelper {
             recipientHandle = recipientHandle,
             draftId = draftId,
             draftKind = draftKind,
+            gameSessionId = gameSessionId,
+            gameType = gameType,
         )
 
         val builder = NotificationCompat.Builder(context, resolvedChannel)
@@ -1075,6 +1081,65 @@ object KruzNotificationHelper {
                 )
             }
 
+            "game" -> {
+                builder.setPriority(NotificationCompat.PRIORITY_HIGH)
+                builder.setCategory(NotificationCompat.CATEGORY_SOCIAL)
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(rawBody))
+                val playPi = buildMainActivityPendingIntent(
+                    context = context,
+                    requestCode = ("play_game_${notifId}$acctSuffix").hashCode(),
+                    kind = "game",
+                    targetTab = "games",
+                    postId = postId,
+                    commentId = commentId,
+                    convId = convId,
+                    commSlug = commSlug,
+                    actorHandle = actorHandle,
+                    postKind = postKind,
+                    txType = txType,
+                    recipientUserId = recipientUid,
+                    recipientHandle = recipientHandle,
+                    gameSessionId = gameSessionId,
+                    gameType = gameType,
+                )
+                builder.addAction(
+                    NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_media_play,
+                        "Play Now",
+                        playPi,
+                    ).build(),
+                )
+            }
+
+            "missed_call" -> {
+                builder.setPriority(NotificationCompat.PRIORITY_HIGH)
+                builder.setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+                builder.setDefaults(NotificationCompat.DEFAULT_ALL)
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(rawBody.ifBlank { "You missed a call on Kruz." }))
+                val callsPi = buildMainActivityPendingIntent(
+                    context = context,
+                    requestCode = ("open_missed_call_${notifId}$acctSuffix").hashCode(),
+                    kind = "missed_call",
+                    targetTab = "calls",
+                    postId = postId,
+                    commentId = commentId,
+                    convId = convId,
+                    commSlug = commSlug,
+                    actorHandle = actorHandle,
+                    postKind = postKind,
+                    txType = txType,
+                    recipientUserId = recipientUid,
+                    recipientHandle = recipientHandle,
+                )
+                builder.addAction(
+                    NotificationCompat.Action.Builder(
+                        android.R.drawable.sym_call_missed,
+                        "Open Calls",
+                        callsPi,
+                    ).build(),
+                )
+            }
+
             "login_alert" -> {
                 builder.setPriority(NotificationCompat.PRIORITY_MAX)
                 builder.setCategory(NotificationCompat.CATEGORY_STATUS)
@@ -1128,6 +1193,8 @@ object KruzNotificationHelper {
         recipientHandle: String,
         draftId: String = "",
         draftKind: String = "",
+        gameSessionId: String = "",
+        gameType: String = "",
     ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -1144,6 +1211,8 @@ object KruzNotificationHelper {
             if (recipientHandle.isNotBlank()) putExtra(EXTRA_RECIPIENT_HANDLE, recipientHandle)
             if (draftId.isNotBlank()) putExtra(EXTRA_DRAFT_ID, draftId)
             if (draftKind.isNotBlank()) putExtra(EXTRA_DRAFT_KIND, draftKind)
+            if (gameSessionId.isNotBlank()) putExtra(EXTRA_GAME_SESSION_ID, gameSessionId)
+            if (gameType.isNotBlank()) putExtra(EXTRA_GAME_TYPE, gameType)
         }
         return PendingIntent.getActivity(
             context,

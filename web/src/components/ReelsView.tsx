@@ -16,6 +16,7 @@ import {
   Check,
   Coins,
   Export,
+  EyeSlash,
   Heart,
   MusicNotes,
   PencilSimple,
@@ -52,7 +53,7 @@ interface ReelsViewProps {
   onToggleLike: (id: string) => void;
   onToggleBookmark: (id: string) => void;
   onToggleFollow: (id: string) => void;
-  onAddComment: (id: string, text: string, parentCommentId?: string) => void;
+  onAddComment: (id: string, text: string, parentCommentId?: string, anonymousMask?: boolean) => void;
   onDeleteComment?: (reelId: string, commentId: string, body?: string) => void;
   onToggleCommentLike?: (reelId: string, commentId: string) => void;
   onToggleCommentRepost?: (reelId: string, commentId: string) => void;
@@ -127,6 +128,7 @@ export function ReelsView({
   );
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [commentDraft, setCommentDraft] = useState('');
+  const [commentAnon, setCommentAnon] = useState(false);
   const [replyTo, setReplyTo] = useState<{ id: string; user: string } | null>(null);
   const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
   const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(null);
@@ -337,7 +339,7 @@ export function ReelsView({
 
   const submitCommentFor = (target: ReelItem | null) => {
     if (!target || !commentDraft.trim()) return;
-    onAddComment(target.id, commentDraft.trim(), replyTo?.id);
+    onAddComment(target.id, commentDraft.trim(), replyTo?.id, commentAnon);
     if (replyTo) {
       setExpandedReplies((prev) => ({ ...prev, [replyTo.id]: true }));
     }
@@ -363,13 +365,14 @@ export function ReelsView({
           const cLikes = c.likes;
           const replies = c.replies ?? [];
           const isExpanded = Boolean(expandedReplies[c.id]);
-          const isSelfComment = Boolean(
+          const isAnonC = Boolean(c.anonymousMask);
+          const isSelfComment = !isAnonC && Boolean(
             (currentUserId && c.authorId && c.authorId === currentUserId) ||
               (currentUser.handle && c.user.toLowerCase() === currentUser.handle.toLowerCase()),
           );
-          const showVerified = isSelfComment ? Boolean(currentUser.verified) : Boolean(c.verified);
-          const cBadgeIsOrg = isSelfComment ? currentUser.avatarShape === 'square' : Boolean(c.isOrg);
-          const cBadgeIsGov = isSelfComment ? Boolean(currentUser.isGov) : Boolean(c.isGov);
+          const showVerified = !isAnonC && (isSelfComment ? Boolean(currentUser.verified) : Boolean(c.verified));
+          const cBadgeIsOrg = !isAnonC && (isSelfComment ? currentUser.avatarShape === 'square' : Boolean(c.isOrg));
+          const cBadgeIsGov = !isAnonC && (isSelfComment ? Boolean(currentUser.isGov) : Boolean(c.isGov));
 
           return (
             <div key={c.id}>
@@ -387,17 +390,23 @@ export function ReelsView({
                     : undefined
                 }
               >
-                <Avatar initials={c.initials} color={c.color} src={c.avatarUrl} shape={c.avatarShape || (cBadgeIsOrg ? 'square' : 'circle')} size={34} />
+                {isAnonC ? (
+                  <div style={{ width: 34, height: 34, borderRadius: '50%', background: '#2C2C32', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#A1A1AA', flexShrink: 0 }}>
+                    <EyeSlash size={16} weight="fill" />
+                  </div>
+                ) : (
+                  <Avatar initials={c.initials} color={c.color} src={c.avatarUrl} shape={c.avatarShape || (cBadgeIsOrg ? 'square' : 'circle')} size={34} />
+                )}
                 <div style={{ minWidth: 0 }}>
                   <div className="tt-comment-user" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <span>{c.user}</span>
+                    <span>{isAnonC ? 'Anonymous' : c.user}</span>
                     {showVerified && (
                       <VerifiedSeal size={12} variant={cBadgeIsGov ? 'gov' : cBadgeIsOrg ? 'org' : 'premium'} />
                     )}
-                    {c.affiliatedOrg && (
+                    {!isAnonC && c.affiliatedOrg && (
                       <AffiliateBadge orgName={c.affiliatedOrg} avatarUrl={c.affiliatedOrgAvatarUrl} size={12.5} />
                     )}
-                    {c.isCreator && <span className="tt-creator-tag">· Creator</span>}
+                    {!isAnonC && c.isCreator && <span className="tt-creator-tag">· Creator</span>}
                   </div>
                   <div className="tt-comment-text">
                     <RichText text={c.text} onHashtagClick={(t) => onToast(`#${t}`)} />
@@ -662,17 +671,39 @@ export function ReelsView({
           ))}
         </div>
 
+        {commentAnon && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, paddingBottom: 6 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--brand)', fontWeight: 600 }}>
+              <EyeSlash size={13} weight="fill" />
+              Commenting anonymously
+            </span>
+            <button type="button" style={{ color: 'var(--ink-muted)', fontSize: 12 }} onClick={() => setCommentAnon(false)}>
+              Turn off
+            </button>
+          </div>
+        )}
         <div className="tt-comment-input-row">
-          <Avatar
-            initials={currentUser.initials}
-            color={currentUser.accentColor}
-            src={currentUser.avatarUrl}
-            shape={currentUser.avatarShape}
-            size={30}
-          />
+          <button
+            type="button"
+            className="icon-btn"
+            style={{
+              width: 30,
+              height: 30,
+              borderRadius: '50%',
+              background: commentAnon ? 'rgba(255, 90, 54, 0.16)' : 'var(--bg-card)',
+              color: commentAnon ? 'var(--brand)' : 'var(--ink-secondary)',
+              border: commentAnon ? '1px solid rgba(255, 90, 54, 0.45)' : 'none',
+              flexShrink: 0,
+            }}
+            onClick={() => setCommentAnon((v) => !v)}
+            aria-label="Toggle anonymous comment"
+            title={commentAnon ? 'Anonymous ON' : 'Anonymous OFF'}
+          >
+            <EyeSlash size={16} weight={commentAnon ? 'fill' : 'regular'} />
+          </button>
           <div className="tt-input-pill">
             <input
-              placeholder={replyTo ? `Reply to @${replyTo.user}...` : 'Add comment...'}
+              placeholder={commentAnon ? 'Add anonymous comment...' : (replyTo ? `Reply to @${replyTo.user}...` : 'Add comment...')}
               value={commentDraft}
               onChange={(e) => setCommentDraft(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && submitCommentFor(targetReel)}

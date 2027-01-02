@@ -707,7 +707,6 @@ fun KruzPermanentNavigationRail(
                     icon = KruzIcons.BookmarkSimple,
                     label = "Bookmarks",
                     active = activeSheet == "bookmarks",
-                    badgeCount = bookmarkedCount,
                     onClick = onOpenBookmarks,
                 )
                 PermRailNavItem(

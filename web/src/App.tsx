@@ -1936,9 +1936,18 @@ export function App() {
         setProfileInitialTab('posts');
         setProfileViewUser(user);
       }
-    } else if (n.type === 'call') {
+    } else if (n.type === 'call' || n.type === 'missed_call') {
       void refreshCallsAndFriends();
       setShowCallsHub(true);
+    } else if (n.type === 'game' || n.targetTab === 'games') {
+      const meta = (n.metadata && typeof n.metadata === 'object') ? n.metadata : {};
+      const sid = String((meta as Record<string, unknown>).game_session_id || (meta as Record<string, unknown>).session_id || '').trim();
+      if (sid) {
+        setShowGamesHub(false);
+        setActiveGlobalGameId(sid);
+      } else {
+        setShowGamesHub(true);
+      }
     } else if (n.type === 'achievement') {
       const targetHandle = user.handle || '';
       if (targetHandle) {
@@ -3950,20 +3959,21 @@ export function App() {
                       }),
                     );
                   }}
-                  onAddReply={(postId, body, parentReplyId, imageUrl, linkPreview) => {
+                  onAddReply={(postId, body, parentReplyId, imageUrl, linkPreview, anonymousMask) => {
+                    const useAnon = Boolean(anonymousMask);
                     const tempId = `r-${Date.now()}`;
                     const newEntry: PostReply = {
                       id: tempId,
-                      authorId: authUserId || undefined,
+                      authorId: useAnon ? undefined : (authUserId || undefined),
                       author: {
-                        name: user.name,
-                        handle: user.handle,
+                        name: useAnon ? 'Anonymous' : user.name,
+                        handle: useAnon ? 'anonymous' : user.handle,
                         campus,
-                        initials: user.initials,
-                        avatarUrl: user.avatarUrl,
-                        accentColor: user.accentColor,
-                        avatarShape: user.avatarShape,
-                        verified: user.verified,
+                        initials: useAnon ? '?' : user.initials,
+                        avatarUrl: useAnon ? undefined : user.avatarUrl,
+                        accentColor: useAnon ? '#2C2C32' : user.accentColor,
+                        avatarShape: useAnon ? 'circle' : user.avatarShape,
+                        verified: !useAnon && user.verified,
                       },
                       body,
                       imageUrl,
@@ -3972,6 +3982,7 @@ export function App() {
                       likes: 0,
                       reposts: 0,
                       views: 1,
+                      anonymousMask: useAnon,
                       replies: [],
                     };
                     setPosts((prev) =>
@@ -3985,7 +3996,7 @@ export function App() {
                     if (authUserId && isUuid(postId)) {
                       const mappedParent = parentReplyId ? (tempToRealCommentIdRef.current.get(parentReplyId) || parentReplyId) : null;
                       const resolvedParent = mappedParent && isUuid(mappedParent) ? mappedParent : null;
-                      void insertComment(postId, authUserId, body, resolvedParent, false, imageUrl || null, linkPreview).then((res) => {
+                      void insertComment(postId, authUserId, body, resolvedParent, useAnon, imageUrl || null, linkPreview).then((res) => {
                         if (res?.id) {
                           tempToRealCommentIdRef.current.set(tempId, res.id);
                           setPosts((prev) =>
@@ -4590,7 +4601,8 @@ export function App() {
                       }
                     }
                   }}
-                  onAddComment={(id, text, parentCommentId) => {
+                  onAddComment={(id, text, parentCommentId, anonymousMask) => {
+                    const useAnon = Boolean(anonymousMask);
                     const tempId = `rc-${Date.now()}`;
                     const targetReel = reels.find((r) => r.id === id);
                     const normalizedParentId = parentCommentId
@@ -4601,21 +4613,22 @@ export function App() {
                         if (r.id !== id) return r;
                         const entry = {
                           id: tempId,
-                          authorId: authUserId || undefined,
-                          user: user.handle,
-                          avatarUrl: user.avatarUrl,
-                          avatarShape: user.avatarShape,
-                          initials: user.initials,
-                          color: user.accentColor,
-                          verified: Boolean(user.verified),
-                          isOrg: Boolean(user.subscriptionTier?.startsWith('org_')),
-                          isGov: user.subscriptionTier === 'gov_school' || Boolean(user.isGov),
-                          affiliatedOrg: user.affiliatedOrg,
-                          affiliatedOrgAvatarUrl: user.affiliatedOrgAvatarUrl,
+                          authorId: useAnon ? undefined : (authUserId || undefined),
+                          user: useAnon ? 'Anonymous' : user.handle,
+                          avatarUrl: useAnon ? undefined : user.avatarUrl,
+                          avatarShape: useAnon ? ('circle' as const) : user.avatarShape,
+                          initials: useAnon ? '?' : user.initials,
+                          color: useAnon ? '#2C2C32' : user.accentColor,
+                          verified: !useAnon && Boolean(user.verified),
+                          isOrg: !useAnon && Boolean(user.subscriptionTier?.startsWith('org_')),
+                          isGov: !useAnon && (user.subscriptionTier === 'gov_school' || Boolean(user.isGov)),
+                          affiliatedOrg: useAnon ? undefined : user.affiliatedOrg,
+                          affiliatedOrgAvatarUrl: useAnon ? undefined : user.affiliatedOrgAvatarUrl,
                           text,
                           timeAgo: 'now',
                           likes: 0,
-                          isCreator: r.creator.handle === user.handle,
+                          isCreator: !useAnon && r.creator.handle === user.handle,
+                          anonymousMask: useAnon,
                         };
                         return {
                           ...r,
@@ -4629,7 +4642,7 @@ export function App() {
                     if (authUserId && isUuid(id)) {
                       const mappedParent = normalizedParentId ? (tempToRealCommentIdRef.current.get(normalizedParentId) || normalizedParentId) : null;
                       const resolvedParent = mappedParent && isUuid(mappedParent) ? mappedParent : null;
-                      void insertComment(id, authUserId, text, resolvedParent, false).then((res) => {
+                      void insertComment(id, authUserId, text, resolvedParent, useAnon).then((res) => {
                         if (res?.id) {
                           tempToRealCommentIdRef.current.set(tempId, res.id);
                           setReels((prev) =>

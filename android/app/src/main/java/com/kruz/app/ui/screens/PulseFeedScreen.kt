@@ -162,7 +162,7 @@ fun PulseFeedScreen(
     onQuoteReply: (PulsePostItem, PulseReplyItem) -> Unit = { _, _ -> },
     onShareReply: (PulsePostItem, PulseReplyItem) -> Unit = { _, _ -> },
     onVotePoll: (String, String) -> Unit,
-    onAddReply: (String, String, String?, String?, com.kruz.app.ui.components.KruzLinkPreview?) -> Unit,
+    onAddReply: (String, String, String?, String?, com.kruz.app.ui.components.KruzLinkPreview?, Boolean) -> Unit,
     onDeleteReply: (String, String, String) -> Unit = { _, _, _ -> },
     onAppendToThread: (rootPostId: String, lastPostId: String, nextPosition: Int, body: String) -> Unit = { _, _, _, _ -> },
     topContentPadding: Dp = 0.dp,
@@ -184,6 +184,7 @@ fun PulseFeedScreen(
     var showSpaces by remember { mutableStateOf(false) }
     var replyDraftField by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
     val replyDraft = replyDraftField.text
+    var replyAnon by remember { mutableStateOf(false) }
     var replyLinkPreview by remember { mutableStateOf<com.kruz.app.ui.components.KruzLinkPreview?>(null) }
     var replyFetchingPreview by remember { mutableStateOf(false) }
     var replyDismissedUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -1294,9 +1295,37 @@ fun PulseFeedScreen(
                         },
                     )
                 }
+                if (replyAnon) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(KruzIcons.EyeSlashFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(13.dp))
+                            Text("Replying anonymously", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Text("Turn off", color = p.inkMuted, fontSize = 12.sp, modifier = Modifier.clickable { replyAnon = false })
+                    }
+                }
                 val canSend = replyDraft.isNotBlank() || replyImageUri != null
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    KruzAvatar(currentUserHandle.take(2).uppercase().ifBlank { "K" }, 0xFF2E323B, userAvatarRes, isSelfAvatar = true, size = 34.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(if (replyAnon) p.brand.copy(alpha = 0.16f) else p.bgCard)
+                            .border(if (replyAnon) 1.dp else 0.dp, if (replyAnon) p.brand.copy(alpha = 0.45f) else Color.Transparent, CircleShape)
+                            .clickable { replyAnon = !replyAnon },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (replyAnon) KruzIcons.EyeSlashFill else KruzIcons.EyeSlash,
+                            contentDescription = "Toggle anonymous reply",
+                            tint = if (replyAnon) p.brand else p.inkSecondary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .weight(1f)
@@ -1316,7 +1345,7 @@ fun PulseFeedScreen(
                             decorationBox = { inner ->
                                 if (replyDraft.isEmpty()) {
                                     Text(
-                                        "Reply to @${replyTarget?.second ?: focalHandle}",
+                                        if (replyAnon) "Add anonymous reply..." else "Reply to @${replyTarget?.second ?: focalHandle}",
                                         color = p.inkMuted,
                                         fontSize = 14.sp,
                                         maxLines = 1,
@@ -1372,7 +1401,7 @@ fun PulseFeedScreen(
                                     val ancestorChainIds = findReplyChain(activePost.replies, targetPid)?.map { it.id }.orEmpty()
                                     expandedReplyIds = expandedReplyIds + ancestorChainIds + targetPid
                                 }
-                                onAddReply(activePost.id, replyDraft.trim(), targetPid ?: focalReply?.id, replyImageUri?.toString(), replyLinkPreview)
+                                onAddReply(activePost.id, replyDraft.trim(), targetPid ?: focalReply?.id, replyImageUri?.toString(), replyLinkPreview, replyAnon)
                                 replyDraftField = androidx.compose.ui.text.input.TextFieldValue("")
                                 replyImageUri = null
                                 replyLinkPreview = null
@@ -2057,7 +2086,16 @@ private fun ReplyRow(
             modifier = Modifier.width(38.dp).fillMaxHeight(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            KruzAvatar(reply.initials, reply.accentHex, reply.avatarRes, avatarUrl = reply.avatarUrl, size = 36.dp, isSquare = reply.isSquareAvatar)
+            if (reply.anonymousMask) {
+                Box(
+                    modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFF2C2C32)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.EyeSlashFill, contentDescription = "Anonymous", tint = Color(0xFFA1A1AA), modifier = Modifier.size(17.dp))
+                }
+            } else {
+                KruzAvatar(reply.initials, reply.accentHex, reply.avatarRes, avatarUrl = reply.avatarUrl, size = 36.dp, isSquare = reply.isSquareAvatar)
+            }
             if (connectDown) {
                 Box(
                     modifier = Modifier
@@ -2086,12 +2124,12 @@ private fun ReplyRow(
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
-                    Text(reply.authorName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
-                    if (reply.verified) VerifiedBadge(size = 13.dp, isOrg = reply.isSquareAvatar, isGov = reply.isGov)
-                    if (!reply.affiliatedOrg.isNullOrBlank()) {
+                    Text(if (reply.anonymousMask) "Anonymous" else reply.authorName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                    if (!reply.anonymousMask && reply.verified) VerifiedBadge(size = 13.dp, isOrg = reply.isSquareAvatar, isGov = reply.isGov)
+                    if (!reply.anonymousMask && !reply.affiliatedOrg.isNullOrBlank()) {
                         KruzAffiliateBadge(orgName = reply.affiliatedOrg, avatarUrl = reply.affiliatedOrgAvatarUrl, size = 13.dp)
                     }
-                    if (isRootAuthor) {
+                    if (!reply.anonymousMask && isRootAuthor) {
                         Text(
                             "Author",
                             color = p.brand,
@@ -2103,7 +2141,13 @@ private fun ReplyRow(
                                 .padding(horizontal = 6.dp, vertical = 1.5.dp),
                         )
                     }
-                    Text("@${reply.handle} · ${reply.timeAgo}", color = p.inkMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (reply.anonymousMask) "· ${reply.timeAgo}" else "@${reply.handle} · ${reply.timeAgo}",
+                        color = p.inkMuted,
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 KruzMoreMenu(items = menuActions, iconSize = 18.dp)
             }

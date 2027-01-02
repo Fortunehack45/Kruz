@@ -148,6 +148,7 @@ struct ReelsView: View {
     @State private var shareReelId: String? = nil
     @State private var noteDraft = ""
     @State private var commentDraft = ""
+    @State private var commentAnon = false
     @State private var replyToCommentId: String? = nil
     @State private var replyToHandle: String? = nil
     @State private var tempToRealCommentIds: [String: String] = [:]
@@ -779,32 +780,48 @@ struct ReelsView: View {
                                 .frame(maxWidth: .infinity)
                             }
                         }
+                        if commentAnon {
+                            HStack(spacing: 6) {
+                                Label("Commenting anonymously", systemImage: "eye.slash.fill")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(palette.brand)
+                                Spacer()
+                                Button("Turn off") { commentAnon = false }
+                                    .font(.system(size: 12))
+                                    .foregroundColor(palette.inkMuted)
+                            }
+                            .padding(.horizontal, 4)
+                        }
                         HStack(spacing: 8) {
-                            KruzAvatar(
-                                initials: String((userHandle.isEmpty ? "K" : userHandle).prefix(2)).uppercased(),
-                                colorHex: 0x2E323B,
-                                avatarUrl: userAvatarUrl,
-                                size: 30,
-                                isSquare: isSelfSquare
-                            )
+                            Button { commentAnon.toggle() } label: {
+                                Image(systemName: commentAnon ? "eye.slash.fill" : "eye.slash")
+                                    .font(.system(size: 14))
+                                    .foregroundColor(commentAnon ? palette.brand : palette.inkSecondary)
+                                    .frame(width: 30, height: 30)
+                                    .background(commentAnon ? palette.brand.opacity(0.16) : palette.bgCard)
+                                    .overlay(Circle().stroke(commentAnon ? palette.brand.opacity(0.45) : .clear, lineWidth: 1))
+                                    .clipShape(Circle())
+                            }
                             HStack {
-                                TextField(replyToCommentId == nil ? "Add comment..." : "Reply to comment...", text: $commentDraft)
+                                TextField(commentAnon ? "Add anonymous comment..." : (replyToCommentId == nil ? "Add comment..." : "Reply to comment..."), text: $commentDraft)
                                     .font(.system(size: 13.5))
                                 Button {
                                     let trimmed = commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                                     guard !trimmed.isEmpty else { return }
+                                    let useAnon = commentAnon
                                     let tempId = UUID().uuidString
                                     let newC = ReelCommentItem(
                                         id: tempId,
-                                        authorId: KruzBackendClient.shared.currentUserId ?? "",
-                                        user: userHandle.isEmpty ? "you" : userHandle,
-                                        initials: String((userHandle.isEmpty ? "K" : userHandle).prefix(2)).uppercased(),
-                                        avatarUrl: userAvatarUrl,
-                                        isSquareAvatar: isSelfSquare,
-                                        accentHex: 0x2E323B,
+                                        authorId: useAnon ? "" : (KruzBackendClient.shared.currentUserId ?? ""),
+                                        user: useAnon ? "Anonymous" : (userHandle.isEmpty ? "you" : userHandle),
+                                        initials: useAnon ? "?" : String((userHandle.isEmpty ? "K" : userHandle).prefix(2)).uppercased(),
+                                        avatarUrl: useAnon ? nil : userAvatarUrl,
+                                        isSquareAvatar: !useAnon && isSelfSquare,
+                                        accentHex: useAnon ? 0x2C2C32 : 0x2E323B,
                                         text: trimmed,
                                         timeAgo: "now",
-                                        likes: 0
+                                        likes: 0,
+                                        anonymousMask: useAnon
                                     )
                                     var normalizedParent: String? = replyToCommentId
                                     if let pid = replyToCommentId,
@@ -822,7 +839,7 @@ struct ReelsView: View {
                                     replyToCommentId = nil
                                     replyToHandle = nil
                                     Task {
-                                        if let row = await KruzBackendClient.shared.insertComment(postId: postId, body: trimmed, parentId: resolvedParent),
+                                        if let row = await KruzBackendClient.shared.insertComment(postId: postId, body: trimmed, parentId: resolvedParent, anonymousMask: useAnon),
                                            let realId = row["id"] as? String, !realId.isEmpty {
                                             await MainActor.run {
                                                 tempToRealCommentIds[tempId] = realId
@@ -870,20 +887,30 @@ struct ReelsView: View {
 
     private func commentRow(_ c: ReelCommentItem, parentTopId: String?, rIdx: Int, isReply: Bool) -> some View {
         let isLiked = likedComments.contains(c.id) || c.liked
-        let isSelfComment = !c.authorId.isEmpty && c.authorId == KruzBackendClient.shared.currentUserId
+        let isAnonC = c.anonymousMask
+        let isSelfComment = !isAnonC && !c.authorId.isEmpty && c.authorId == KruzBackendClient.shared.currentUserId
         return HStack(alignment: .top, spacing: 10) {
-            KruzAvatar(initials: c.initials, colorHex: c.accentHex, imageName: c.avatarImage, avatarUrl: c.avatarUrl, size: isReply ? 26 : 34, isSquare: c.isSquareAvatar)
+            if isAnonC {
+                Image(systemName: "eye.slash.fill")
+                    .font(.system(size: isReply ? 12 : 14))
+                    .foregroundColor(Color(hex: 0xA1A1AA))
+                    .frame(width: isReply ? 26 : 34, height: isReply ? 26 : 34)
+                    .background(Color(hex: 0x2C2C32))
+                    .clipShape(Circle())
+            } else {
+                KruzAvatar(initials: c.initials, colorHex: c.accentHex, imageName: c.avatarImage, avatarUrl: c.avatarUrl, size: isReply ? 26 : 34, isSquare: c.isSquareAvatar)
+            }
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
-                    Text(c.user).font(.system(size: 12.5, weight: .semibold)).foregroundColor(palette.inkSecondary)
-                    if c.verified {
+                    Text(isAnonC ? "Anonymous" : c.user).font(.system(size: 12.5, weight: .semibold)).foregroundColor(palette.inkSecondary)
+                    if !isAnonC && c.verified {
                         KruzVerifiedBadge(size: 11.5, isOrg: c.isOrg, isGov: c.isGov, palette: palette)
                     }
-                    if let org = c.affiliatedOrg, !org.isEmpty {
+                    if !isAnonC, let org = c.affiliatedOrg, !org.isEmpty {
                         KruzAffiliateBadge(orgName: org, avatarUrl: c.affiliatedOrgAvatarUrl, size: 12, palette: palette)
                     }
-                    if c.isCreator {
+                    if !isAnonC && c.isCreator {
                         Text("· Creator").font(.system(size: 11, weight: .semibold)).foregroundColor(palette.coral)
                     }
                 }

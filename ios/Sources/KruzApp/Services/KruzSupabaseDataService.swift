@@ -659,31 +659,33 @@ public enum KruzSupabaseDataService {
     private static func buildPulseReplyTree(_ rows: [[String: Any]]) -> [PulseReplyItem] {
         let flat: [(parentId: String?, item: PulseReplyItem)] = rows.compactMap { row in
             guard let cid = optStr(row, "id") else { return nil }
+            let cAnon = optBool(row, "anonymous_mask")
             let author = row["author"] as? [String: Any]
-            let handle = optStr(author, "handle") ?? "user"
-            let name = optStr(author, "display_name") ?? handle
-            let tier = SubscriptionTier.parse(optStr(author, "account_tier"))
+            let handle = cAnon ? "anonymous" : (optStr(author, "handle") ?? "user")
+            let name = cAnon ? "Anonymous" : (optStr(author, "display_name") ?? handle)
+            let tier = cAnon ? SubscriptionTier.free : SubscriptionTier.parse(optStr(author, "account_tier"))
             let item = PulseReplyItem(
                 id: cid,
-                authorId: optStr(row, "author_id") ?? "",
+                authorId: cAnon ? "" : (optStr(row, "author_id") ?? ""),
                 authorName: name,
                 handle: handle,
-                initials: initials(from: name),
-                avatarUrl: optStr(author, "avatar_url"),
-                isSquareAvatar: tier.isOrg && (optStr(author, "avatar_shape") ?? "square").lowercased() == "square",
-                accentHex: 0x2E323B,
-                verified: tier.isVerified,
-                isOrg: tier.isOrg,
-                isGov: tier.isGov,
-                affiliatedOrg: optStr(author, "affiliated_org"),
-                affiliatedOrgAvatarUrl: optStr(author, "affiliated_org_avatar_url"),
+                initials: cAnon ? "?" : initials(from: name),
+                avatarUrl: cAnon ? nil : optStr(author, "avatar_url"),
+                isSquareAvatar: !cAnon && tier.isOrg && (optStr(author, "avatar_shape") ?? "square").lowercased() == "square",
+                accentHex: cAnon ? 0x2C2C32 : 0x2E323B,
+                verified: !cAnon && tier.isVerified,
+                isOrg: !cAnon && tier.isOrg,
+                isGov: !cAnon && tier.isGov,
+                affiliatedOrg: cAnon ? nil : optStr(author, "affiliated_org"),
+                affiliatedOrgAvatarUrl: cAnon ? nil : optStr(author, "affiliated_org_avatar_url"),
                 timeAgo: relativeTime(from: optStr(row, "created_at")),
                 body: optStr(row, "body") ?? "",
                 likes: optInt(row, "likes_count"),
                 reposts: optInt(row, "reposts_count"),
                 quotes: optInt(row, "quotes_count"),
                 bookmarks: optInt(row, "bookmarks_count"),
-                linkPreview: KruzLinkPreviewData.fromJSON(row["link_preview_json"] as? [String: Any])
+                linkPreview: KruzLinkPreviewData.fromJSON(row["link_preview_json"] as? [String: Any]),
+                anonymousMask: cAnon
             )
             return (optStr(row, "parent_comment_id"), item)
         }
@@ -782,30 +784,32 @@ public enum KruzSupabaseDataService {
     ) -> [ReelCommentItem] {
         let flat: [(parentId: String?, item: ReelCommentItem)] = rows.compactMap { c in
             guard let cid = optStr(c, "id") else { return nil }
+            let cAnon = optBool(c, "anonymous_mask")
             let ca = c["author"] as? [String: Any]
-            let ch = optStr(ca, "handle") ?? "user"
-            let cTier = SubscriptionTier.parse(optStr(ca, "account_tier"))
-            let cAuthorId = optStr(c, "author_id") ?? ""
+            let ch = cAnon ? "Anonymous" : (optStr(ca, "handle") ?? "user")
+            let cTier = cAnon ? SubscriptionTier.free : SubscriptionTier.parse(optStr(ca, "account_tier"))
+            let cAuthorId = cAnon ? "" : (optStr(c, "author_id") ?? "")
             let item = ReelCommentItem(
                 id: cid,
                 authorId: cAuthorId,
                 user: ch,
-                initials: initials(from: ch),
-                avatarUrl: optStr(ca, "avatar_url"),
-                isSquareAvatar: cTier.isOrg && (optStr(ca, "avatar_shape") ?? "square").lowercased() == "square",
-                accentHex: 0x2E323B,
+                initials: cAnon ? "?" : initials(from: ch),
+                avatarUrl: cAnon ? nil : optStr(ca, "avatar_url"),
+                isSquareAvatar: !cAnon && cTier.isOrg && (optStr(ca, "avatar_shape") ?? "square").lowercased() == "square",
+                accentHex: cAnon ? 0x2C2C32 : 0x2E323B,
                 text: optStr(c, "body") ?? "",
                 timeAgo: relativeTime(from: optStr(c, "created_at")),
                 likes: optInt(c, "likes_count"),
                 reposts: optInt(c, "reposts_count"),
                 quotes: optInt(c, "quotes_count"),
-                verified: cTier.isVerified,
-                isOrg: cTier.isOrg,
-                isGov: cTier.isGov,
-                affiliatedOrg: optStr(ca, "affiliated_org"),
-                affiliatedOrgAvatarUrl: optStr(ca, "affiliated_org_avatar_url"),
-                isCreator: !postAuthorId.isEmpty && cAuthorId == postAuthorId,
-                likedByCreator: optBool(c, "liked_by_creator")
+                verified: !cAnon && cTier.isVerified,
+                isOrg: !cAnon && cTier.isOrg,
+                isGov: !cAnon && cTier.isGov,
+                affiliatedOrg: cAnon ? nil : optStr(ca, "affiliated_org"),
+                affiliatedOrgAvatarUrl: cAnon ? nil : optStr(ca, "affiliated_org_avatar_url"),
+                isCreator: !cAnon && !postAuthorId.isEmpty && cAuthorId == postAuthorId,
+                likedByCreator: optBool(c, "liked_by_creator"),
+                anonymousMask: cAnon
             )
             return (optStr(c, "parent_comment_id"), item)
         }

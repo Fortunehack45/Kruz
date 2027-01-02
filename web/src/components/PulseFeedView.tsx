@@ -103,7 +103,7 @@ interface PulseFeedViewProps {
   onQuoteReply?: (post: PulsePost, reply: PostReply) => void;
   onShareReply?: (post: PulsePost, reply: PostReply) => void;
   onVotePoll: (postId: string, optionId: string) => void;
-  onAddReply: (postId: string, body: string, parentReplyId?: string, imageUrl?: string, linkPreview?: LinkPreviewData | null) => void;
+  onAddReply: (postId: string, body: string, parentReplyId?: string, imageUrl?: string, linkPreview?: LinkPreviewData | null, anonymousMask?: boolean) => void;
   onDeleteReply?: (postId: string, replyId: string, body: string) => void;
   onAppendToThread?: (rootPostId: string, lastPostId: string, nextPosition: number, body: string) => void;
   onOpenPostMarket?: (post: PulsePost) => void;
@@ -221,6 +221,7 @@ export function PulseFeedView({
   const [quickDraft, setQuickDraft] = useState('');
   const [replyText, setReplyText] = useState('');
   const [replyImage, setReplyImage] = useState<string | null>(null);
+  const [replyAnon, setReplyAnon] = useState(false);
   const [replyLinkPreview, setReplyLinkPreview] = useState<LinkPreviewData | null>(null);
   const [replyFetchingPreview, setReplyFetchingPreview] = useState(false);
   const [replyDismissedUrls, setReplyDismissedUrls] = useState<Set<string>>(() => new Set());
@@ -702,7 +703,7 @@ export function PulseFeedView({
           return next;
         });
       }
-      onAddReply(activePost.id, replyText.trim(), parentId, replyImage || undefined, replyLinkPreview);
+      onAddReply(activePost.id, replyText.trim(), parentId, replyImage || undefined, replyLinkPreview, replyAnon);
       setReplyText('');
       setReplyImage(null);
       setReplyLinkPreview(null);
@@ -777,7 +778,8 @@ export function PulseFeedView({
       expandOpts?: { isExpanded: boolean; onToggleExpand: () => void },
     ) => {
       const childCount = totalRepliesCount(reply.replies ?? []);
-      const isRootAuthor = reply.author.handle === activePost.author.handle;
+      const isAnonReply = Boolean(reply.anonymousMask);
+      const isRootAuthor = !isAnonReply && reply.author.handle === activePost.author.handle;
       return (
         <div
           key={reply.id}
@@ -790,13 +792,19 @@ export function PulseFeedView({
           onClick={() => { setFocusedReplyId(reply.id); setReplyTarget(null); }}
         >
           <div className="t-avatar-col" style={{ width: 38 }}>
-            <Avatar
-              initials={reply.author.initials}
-              color={reply.author.accentColor}
-              src={reply.author.avatarUrl}
-              shape={reply.author.avatarShape}
-              size={36}
-            />
+            {isAnonReply ? (
+              <div style={{ width: 36, height: 36, borderRadius: '50%', background: '#2C2C32', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#A1A1AA', flexShrink: 0 }}>
+                <EyeSlash size={17} weight="fill" />
+              </div>
+            ) : (
+              <Avatar
+                initials={reply.author.initials}
+                color={reply.author.accentColor}
+                src={reply.author.avatarUrl}
+                shape={reply.author.avatarShape}
+                size={36}
+              />
+            )}
             {connectDown && (
               expandOpts?.isExpanded ? (
                 <button
@@ -830,16 +838,16 @@ export function PulseFeedView({
           <div style={{ minWidth: 0, paddingBottom: connectDown ? 10 : 4 }}>
             <div className="t-header">
               <span className="t-author-line">
-                <span className="t-author" style={{ fontSize: 14 }}>{reply.author.name}</span>
-                {reply.author.verified && (
+                <span className="t-author" style={{ fontSize: 14 }}>{isAnonReply ? 'Anonymous' : reply.author.name}</span>
+                {!isAnonReply && reply.author.verified && (
                   <VerifiedSeal
                     size={13}
                     variant={reply.author.isGov ? 'gov' : reply.author.avatarShape === 'square' ? 'org' : 'premium'}
                   />
                 )}
-                {reply.author.affiliatedOrg && <AffiliateBadge orgName={reply.author.affiliatedOrg} avatarUrl={reply.author.affiliatedOrgAvatarUrl} size={13} />}
+                {!isAnonReply && reply.author.affiliatedOrg && <AffiliateBadge orgName={reply.author.affiliatedOrg} avatarUrl={reply.author.affiliatedOrgAvatarUrl} size={13} />}
                 {isRootAuthor && <span className="k-author-pill">Author</span>}
-                <span className="t-topic">@{reply.author.handle}</span>
+                {!isAnonReply && <span className="t-topic">@{reply.author.handle}</span>}
                 <span className="t-time">· {reply.timeAgo}</span>
                 {(reply.editedAt || (reply.editCount ?? 0) > 0) && (
                   <button
@@ -1790,18 +1798,40 @@ export function PulseFeedView({
               </button>
             </div>
           )}
+          {replyAnon && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, padding: '0 4px 4px' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--brand)', fontWeight: 600 }}>
+                <EyeSlash size={13} weight="fill" />
+                Replying anonymously
+              </span>
+              <button type="button" style={{ color: 'var(--ink-muted)', fontSize: 12 }} onClick={() => setReplyAnon(false)}>
+                Turn off
+              </button>
+            </div>
+          )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <Avatar
-              initials={currentUser.initials}
-              color={currentUser.accentColor}
-              src={currentUser.avatarUrl}
-              shape={currentUser.avatarShape}
-              size={34}
-            />
+            <button
+              type="button"
+              className="icon-btn"
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: '50%',
+                background: replyAnon ? 'rgba(255, 90, 54, 0.16)' : 'var(--bg-card)',
+                color: replyAnon ? 'var(--brand)' : 'var(--ink-secondary)',
+                border: replyAnon ? '1px solid rgba(255, 90, 54, 0.45)' : 'none',
+                flexShrink: 0,
+              }}
+              onClick={() => setReplyAnon((v) => !v)}
+              aria-label="Toggle anonymous reply"
+              title={replyAnon ? 'Anonymous ON' : 'Anonymous OFF'}
+            >
+              <EyeSlash size={17} weight={replyAnon ? 'fill' : 'regular'} />
+            </button>
             <div style={{ flex: 1, minHeight: 38, borderRadius: 20, background: 'var(--bg-input)', display: 'flex', alignItems: 'center', padding: '0 8px 0 14px', gap: 6 }}>
               <input
                 style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', outline: 'none', fontSize: 14, color: 'var(--ink-primary)' }}
-                placeholder={`Reply to @${replyTarget?.handle || focalAuthor.handle}`}
+                placeholder={replyAnon ? 'Add anonymous reply...' : `Reply to @${replyTarget?.handle || focalAuthor.handle}`}
                 value={replyText}
                 onChange={(e) => setReplyText(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && submitReply()}

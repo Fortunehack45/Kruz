@@ -101,7 +101,7 @@ fun ReelsScreen(
     repostedReelNotes: Map<String, String> = emptyMap(),
     rankingSignals: com.kruz.app.core.KruzRankingSignals = com.kruz.app.core.KruzRankingSignals(),
     rankingEpoch: Int = 0,
-    onAddComment: (String, String, String?) -> Unit = { _, _, _ -> },
+    onAddComment: (String, String, String?, Boolean) -> Unit = { _, _, _, _ -> },
     onEditComment: (String, String, String) -> Unit = { _, _, _ -> },
     onDeleteComment: (String, String, String) -> Unit = { _, _, _ -> },
     onToggleCommentLike: (String, String) -> Unit = { _, _ -> },
@@ -138,6 +138,7 @@ fun ReelsScreen(
     var pausedReels by remember { mutableStateOf(setOf<String>()) }
     var commentDraftField by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
     val commentDraft = commentDraftField.text
+    var commentAnon by remember { mutableStateOf(false) }
     var editingCommentId by remember { mutableStateOf<String?>(null) }
     var editedCommentBodies by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val commentScope = rememberCoroutineScope()
@@ -1301,8 +1302,36 @@ fun ReelsScreen(
                                 )
                             }
                         }
+                        if (commentAnon) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Icon(KruzIcons.EyeSlashFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(13.dp))
+                                    Text("Commenting anonymously", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Text("Turn off", color = p.inkMuted, fontSize = 12.sp, modifier = Modifier.clickable { commentAnon = false })
+                            }
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            KruzAvatar("K", 0xFF2E323B, userAvatarRes, isSelfAvatar = true, size = 30.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(if (commentAnon) p.brand.copy(alpha = 0.16f) else p.bgCard)
+                                    .border(if (commentAnon) 1.dp else 0.dp, if (commentAnon) p.brand.copy(alpha = 0.45f) else Color.Transparent, CircleShape)
+                                    .clickable { commentAnon = !commentAnon },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    if (commentAnon) KruzIcons.EyeSlashFill else KruzIcons.EyeSlash,
+                                    contentDescription = "Toggle anonymous comment",
+                                    tint = if (commentAnon) p.brand else p.inkSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                             Row(
                                 modifier = Modifier.weight(1f).height(38.dp).clip(CircleShape).background(p.bgCard).padding(start = 14.dp, end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1313,7 +1342,7 @@ fun ReelsScreen(
                                     textStyle = TextStyle(color = p.inkPrimary, fontSize = 13.5.sp),
                                     cursorBrush = SolidColor(p.brand),
                                     modifier = Modifier.weight(1f),
-                                    decorationBox = { inner -> if (commentDraft.isEmpty()) Text("Add comment...", color = p.inkMuted, fontSize = 13.5.sp); inner() },
+                                    decorationBox = { inner -> if (commentDraft.isEmpty()) Text(if (commentAnon) "Add anonymous comment..." else "Add comment...", color = p.inkMuted, fontSize = 13.5.sp); inner() },
                                 )
                                 Box(
                                     modifier = Modifier
@@ -1329,7 +1358,7 @@ fun ReelsScreen(
                                                 commentDraftField = androidx.compose.ui.text.input.TextFieldValue("")
                                                 onEditComment(reel.id, editId, text)
                                             } else {
-                                                onAddComment(reel.id, text, replyTarget?.first)
+                                                onAddComment(reel.id, text, replyTarget?.first, commentAnon)
                                                 replyTarget?.first?.let { pid -> expandedReplies = expandedReplies + pid }
                                                 commentDraftField = androidx.compose.ui.text.input.TextFieldValue("")
                                                 replyTarget = null
@@ -1572,10 +1601,12 @@ private fun ReelCommentRow(
 ) {
     val p = LocalKruzPalette.current
     val selfIsSquare = com.kruz.app.ui.components.LocalUserIsSquareAvatar.current
-    val showBadge = if (isSelf) selfVerified else c.isVerified
-    val badgeIsOrg = if (isSelf) selfIsOrg else c.isOrg
-    val badgeIsGov = if (isSelf) selfIsGov else c.isGov
-    val cleanAffil = c.affiliatedOrg?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+    val isAnonC = c.anonymousMask
+    val effectiveSelf = isSelf && !isAnonC
+    val showBadge = !isAnonC && (if (effectiveSelf) selfVerified else c.isVerified)
+    val badgeIsOrg = !isAnonC && (if (effectiveSelf) selfIsOrg else c.isOrg)
+    val badgeIsGov = !isAnonC && (if (effectiveSelf) selfIsGov else c.isGov)
+    val cleanAffil = if (isAnonC) null else c.affiliatedOrg?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1591,23 +1622,32 @@ private fun ReelCommentRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        KruzAvatar(
-            initials = c.initials,
-            colorHex = c.accentHex,
-            drawableRes = c.avatarRes,
-            avatarUrl = c.avatarUrl,
-            isSelfAvatar = isSelf,
-            isSquare = if (isSelf) selfIsSquare else c.isOrg,
-            size = if (isReply) 26.dp else 34.dp,
-            modifier = Modifier.clickable { onOpenProfile(c.user) },
-        )
+        if (isAnonC) {
+            Box(
+                modifier = Modifier.size(if (isReply) 26.dp else 34.dp).clip(CircleShape).background(Color(0xFF2C2C32)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(KruzIcons.EyeSlashFill, contentDescription = "Anonymous", tint = Color(0xFFA1A1AA), modifier = Modifier.size(if (isReply) 13.dp else 16.dp))
+            }
+        } else {
+            KruzAvatar(
+                initials = c.initials,
+                colorHex = c.accentHex,
+                drawableRes = c.avatarRes,
+                avatarUrl = c.avatarUrl,
+                isSelfAvatar = effectiveSelf,
+                isSquare = if (effectiveSelf) selfIsSquare else c.isOrg,
+                size = if (isReply) 26.dp else 34.dp,
+                modifier = Modifier.clickable { onOpenProfile(c.user) },
+            )
+        }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clickable { onOpenProfile(c.user) },
+                modifier = Modifier.clickable(enabled = !isAnonC) { onOpenProfile(c.user) },
             ) {
-                Text(c.user, color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (isAnonC) "Anonymous" else c.user, color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 if (showBadge) {
                     VerifiedBadge(size = 12.dp, isOrg = badgeIsOrg, isGov = badgeIsGov)
                 }
@@ -1619,7 +1659,7 @@ private fun ReelCommentRow(
                         onClick = { onOpenProfile(cleanAffil.removePrefix("@")) },
                     )
                 }
-                if (c.isCreator) Text("· Creator", color = p.brand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                if (!isAnonC && c.isCreator) Text("· Creator", color = p.brand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
             Text(c.text, color = p.inkPrimary, fontSize = 14.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

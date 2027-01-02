@@ -798,7 +798,7 @@ public struct KruzRootView: View {
                         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showDraftsManager = false } } }
                     }
                 }
-                .sheet(item: $activeMarketAsset) { asset in
+                .fullScreenCover(item: $activeMarketAsset) { asset in
                     PostMarketSheet(
                         palette: palette,
                         asset: asset,
@@ -2050,7 +2050,7 @@ public struct KruzRootView: View {
         case "message", "message_reaction", "pinned_message", "group_join":
             activeTab = .chat
             openChatThreadId = item.targetConversationId
-        case "call":
+        case "call", "missed_call":
             showCallsHub = true
         case "profile_visit", "follow", "contact_joined":
             if !item.actorHandle.isEmpty { openProfileFor(handle: item.actorHandle) }
