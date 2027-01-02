@@ -2750,6 +2750,13 @@ public extension KruzBackendClient {
         return await callRPCArray("list_open_campus_games", body: body)
     }
 
+    func listLiveCampusGames(gameType: String? = nil, campus: String? = nil) async -> [[String: Any]] {
+        var body: [String: Any] = [:]
+        if let gameType, !gameType.isEmpty { body["p_game_type"] = gameType }
+        if let campus, !campus.isEmpty, campus != "ALL" { body["p_campus"] = campus }
+        return await callRPCArray("list_live_campus_games", body: body)
+    }
+
     func listGameLeaderboard(gameType: String = "all", campus: String? = nil, limit: Int = 50) async -> [[String: Any]] {
         var body: [String: Any] = ["p_game_type": gameType.isEmpty ? "all" : gameType, "p_limit": limit]
         if let campus, !campus.isEmpty, campus != "ALL" { body["p_campus"] = campus }

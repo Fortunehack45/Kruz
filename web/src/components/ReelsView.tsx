@@ -366,9 +366,9 @@ export function ReelsView({
           const replies = c.replies ?? [];
           const isExpanded = Boolean(expandedReplies[c.id]);
           const isAnonC = Boolean(c.anonymousMask);
-          const isSelfComment = !isAnonC && Boolean(
+          const isSelfComment = Boolean(
             (currentUserId && c.authorId && c.authorId === currentUserId) ||
-              (currentUser.handle && c.user.toLowerCase() === currentUser.handle.toLowerCase()),
+              (!isAnonC && currentUser.handle && c.user.toLowerCase() === currentUser.handle.toLowerCase()),
           );
           const showVerified = !isAnonC && (isSelfComment ? Boolean(currentUser.verified) : Boolean(c.verified));
           const cBadgeIsOrg = !isAnonC && (isSelfComment ? currentUser.avatarShape === 'square' : Boolean(c.isOrg));
@@ -594,7 +594,7 @@ export function ReelsView({
                             )}
                             {Boolean(
                               (currentUserId && r.authorId && r.authorId === currentUserId) ||
-                                (currentUser.handle && r.user.toLowerCase() === currentUser.handle.toLowerCase()),
+                                (!r.anonymousMask && currentUser.handle && r.user.toLowerCase() === currentUser.handle.toLowerCase()),
                             ) && onEditComment && (
                               <button
                                 className="tt-comment-reply-btn"
@@ -605,7 +605,7 @@ export function ReelsView({
                             )}
                             {Boolean(
                               (currentUserId && r.authorId && r.authorId === currentUserId) ||
-                                (currentUser.handle && r.user.toLowerCase() === currentUser.handle.toLowerCase()),
+                                (!r.anonymousMask && currentUser.handle && r.user.toLowerCase() === currentUser.handle.toLowerCase()),
                             ) && onDeleteComment && (
                               <button
                                 className="tt-comment-reply-btn"

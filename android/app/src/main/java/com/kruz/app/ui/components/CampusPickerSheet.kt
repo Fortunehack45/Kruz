@@ -65,8 +65,9 @@ fun KruzCampusLogoBadge(
     val shape = RoundedCornerShape(size * 0.28f)
     val resolvedUrl = remember(code, logoUrl) {
         if (logoUrl.isBlank()) ""
+        else if (logoUrl.startsWith("file:///android_asset/")) logoUrl
         else if (logoUrl.contains("wikimedia.org", ignoreCase = true) && code.isNotBlank() && code != "ALL") {
-            "https://kruz-production.up.railway.app/v1/campus-logo/${code.uppercase()}"
+            "https://kruz-production.up.railway.app/v1/campus-logo/${code.uppercase()}?v=20270102"
         } else {
             logoUrl
         }

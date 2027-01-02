@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -32,6 +33,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -41,6 +43,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -871,13 +874,20 @@ fun KruzGamesHubSheet(
     var busyType by remember { mutableStateOf<String?>(null) }
     var myGames by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var openGames by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var liveGames by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var leaders by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var myStats by remember { mutableStateOf<JSONObject?>(null) }
     var loadingLeaders by remember { mutableStateOf(false) }
     var loadingOpen by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var challengePickerGame by remember { mutableStateOf<String?>(null) }
+    var inviteQuery by remember { mutableStateOf("") }
+    var inviteResults by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var inviteLoading by remember { mutableStateOf(false) }
 
-    BackHandler(onBack = onClose)
+    BackHandler(onBack = {
+        if (challengePickerGame != null) challengePickerGame = null else onClose()
+    })
 
     fun toList(arr: JSONArray): List<JSONObject> = buildList {
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(it) }
@@ -888,6 +898,7 @@ fun KruzGamesHubSheet(
         val campusFilter = if (openScope == "campus" && hasCampus) campus else null
         myGames = toList(KruzSupabaseClient.listMyGames())
         openGames = toList(KruzSupabaseClient.listOpenCampusGames(campus = campusFilter))
+        liveGames = toList(KruzSupabaseClient.listLiveCampusGames(campus = campusFilter))
         myStats = KruzSupabaseClient.getMyGameStats()
         loadingOpen = false
     }
@@ -898,6 +909,38 @@ fun KruzGamesHubSheet(
             val campusFilter = if (boardScope == "campus" && hasCampus) campus else null
             leaders = toList(KruzSupabaseClient.listGameLeaderboard(boardGame, campusFilter, 50))
             loadingLeaders = false
+        }
+    }
+
+    LaunchedEffect(challengePickerGame, inviteQuery, currentUserId) {
+        if (challengePickerGame == null) return@LaunchedEffect
+        inviteLoading = true
+        if (inviteQuery.isNotBlank()) delay(200L)
+        val rows = toList(KruzSupabaseClient.searchProfiles(inviteQuery, 20))
+            .filter { currentUserId.isBlank() || it.optString("id") != currentUserId }
+        inviteResults = rows
+        inviteLoading = false
+    }
+
+    fun launchMatch(gameType: String, guestIdOverride: String?) {
+        if (busyType != null) return
+        busyType = gameType
+        scope.launch {
+            val res = KruzSupabaseClient.createGameSession(
+                gameType = gameType,
+                guestId = guestIdOverride,
+                conversationId = conversationId,
+                initialBoard = initialBoardJsonFor(gameType),
+            )
+            busyType = null
+            val sid = res?.optJSONObject("session")?.optString("id").orEmpty()
+            if (res?.optBoolean("ok", false) == true && sid.isNotBlank()) {
+                challengePickerGame = null
+                inviteQuery = ""
+                onOpenGame(sid)
+            } else {
+                onToast(res?.optString("error").orEmpty().ifBlank { "Could not start game." })
+            }
         }
     }
 
@@ -916,6 +959,7 @@ fun KruzGamesHubSheet(
         )
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -945,7 +989,7 @@ fun KruzGamesHubSheet(
                     Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(20.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Arena", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Arena", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
                     Text(
                         when {
                             conversationId != null -> "Send a live challenge"
@@ -972,9 +1016,10 @@ fun KruzGamesHubSheet(
 
         // Clean Kruz underlined tab strip
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            val openTotal = openGames.size + liveGames.size
             listOf(
                 "play" to "Play",
-                "open" to if (openGames.isNotEmpty()) "Open (${openGames.size})" else "Open",
+                "open" to if (openTotal > 0) "Open ($openTotal)" else "Open",
                 "board" to "Rankings",
             ).forEach { (id, lbl) ->
                 val active = tab == id
@@ -993,6 +1038,8 @@ fun KruzGamesHubSheet(
                             color = if (active) p.inkPrimary else p.inkMuted,
                             fontSize = 13.5.sp,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                     Box(
@@ -1029,8 +1076,8 @@ fun KruzGamesHubSheet(
                                     Triple(gRank, "Rank", p.inkPrimary),
                                 ).forEach { (value, label, col) ->
                                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
-                                        Text(value, color = col, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold)
-                                        Text(label, color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(value, color = col, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                        Text(label, color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                                     }
                                 }
                             }
@@ -1053,107 +1100,112 @@ fun KruzGamesHubSheet(
                         val liveOpen = openCountByGame[g.id] ?: 0
                         val myGameStat = byGameStats?.optJSONObject(g.id)
                         Column {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                KruzMiniGamePreview(
-                                    gameId = g.id,
-                                    modifier = Modifier.size(56.dp),
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    KruzMiniGamePreview(
+                                        gameId = g.id,
+                                        modifier = Modifier.size(56.dp),
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
                                     ) {
-                                        Text(
-                                            g.label,
-                                            color = p.inkPrimary,
-                                            fontSize = 15.5.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            maxLines = 1,
-                                        )
-                                        Text(
-                                            gameTagFor(g.id),
-                                            color = p.inkSecondary,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(p.bgSubtle)
-                                                .border(1.dp, p.borderHairline, RoundedCornerShape(6.dp))
-                                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                                        )
-                                        if (liveOpen > 0) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
                                             Text(
-                                                "$liveOpen open",
-                                                color = Color(0xFFFF4F04),
-                                                fontSize = 10.sp,
+                                                g.label,
+                                                color = p.inkPrimary,
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                            Text(
+                                                gameTagFor(g.id),
+                                                color = p.inkSecondary,
+                                                fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false,
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(6.dp))
-                                                    .background(Color(0xFFFF4F04).copy(alpha = 0.12f))
-                                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                                    .background(p.bgSubtle)
+                                                    .border(1.dp, p.borderHairline, RoundedCornerShape(6.dp))
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            )
+                                            if (liveOpen > 0) {
+                                                Text(
+                                                    "$liveOpen open",
+                                                    color = Color(0xFFFF4F04),
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(Color(0xFFFF4F04).copy(alpha = 0.12f))
+                                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            if (isBusy) "Creating match..." else gameSubtitle(g.id),
+                                            color = p.inkMuted,
+                                            fontSize = 12.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (myGameStat != null) {
+                                            Text(
+                                                "${myGameStat.optInt("rating", 1200)} ELO · ${myGameStat.optInt("wins")}W ${myGameStat.optInt("losses")}L ${myGameStat.optInt("draws")}D",
+                                                color = p.inkSecondary,
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
                                             )
                                         }
                                     }
-                                    Text(
-                                        if (isBusy) "Creating match..." else gameSubtitle(g.id),
-                                        color = p.inkMuted,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (myGameStat != null) {
-                                        Text(
-                                            "${myGameStat.optInt("rating", 1200)} ELO · ${myGameStat.optInt("wins")}W ${myGameStat.optInt("losses")}L ${myGameStat.optInt("draws")}D",
-                                            color = p.inkSecondary,
-                                            fontSize = 11.sp,
-                                        )
-                                    }
                                 }
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(start = 70.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .height(33.dp)
+                                            .weight(1f)
+                                            .height(35.dp)
                                             .clip(CircleShape)
                                             .border(1.dp, p.borderHairline, CircleShape)
                                             .clickable { onOpenGame("ai:${g.id}") }
                                             .padding(horizontal = 12.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text("Solo", color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("Solo vs AI", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                                     }
                                     Box(
                                         modifier = Modifier
-                                            .height(33.dp)
+                                            .weight(1.15f)
+                                            .height(35.dp)
                                             .clip(CircleShape)
                                             .background(Color(0xFFFF4F04))
                                             .clickable(enabled = busyType == null) {
-                                                busyType = g.id
-                                                scope.launch {
-                                                    val res = KruzSupabaseClient.createGameSession(
-                                                        gameType = g.id,
-                                                        guestId = opponentId,
-                                                        conversationId = conversationId,
-                                                        initialBoard = initialBoardJsonFor(g.id),
-                                                    )
-                                                    busyType = null
-                                                    val sid = res?.optJSONObject("session")?.optString("id").orEmpty()
-                                                    if (res?.optBoolean("ok", false) == true && sid.isNotBlank()) {
-                                                        onOpenGame(sid)
-                                                    } else {
-                                                        onToast(res?.optString("error").orEmpty().ifBlank { "Could not start game." })
-                                                    }
+                                                if (conversationId != null) {
+                                                    launchMatch(g.id, opponentId)
+                                                } else {
+                                                    inviteQuery = ""
+                                                    challengePickerGame = g.id
                                                 }
                                             }
                                             .padding(horizontal = 14.dp),
@@ -1162,8 +1214,10 @@ fun KruzGamesHubSheet(
                                         Text(
                                             if (conversationId != null) "Invite" else "Challenge",
                                             color = Color.White,
-                                            fontSize = 12.sp,
+                                            fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
                                         )
                                     }
                                 }
@@ -1291,68 +1345,179 @@ fun KruzGamesHubSheet(
                         HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
                     }
                     when {
-                        loadingOpen && openGames.isEmpty() -> {
+                        loadingOpen && openGames.isEmpty() && liveGames.isEmpty() -> {
                             Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                                Text("Finding open matches...", color = p.inkMuted, fontSize = 14.sp)
-                            }
-                        }
-                        openGames.isEmpty() -> {
-                            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                                Text(
-                                    "No open matches ${if (openScope == "campus" && hasCampus) "in $campus" else "right now"}.",
-                                    color = p.inkMuted,
-                                    fontSize = 14.sp,
-                                )
+                                Text("Finding open & live matches...", color = p.inkMuted, fontSize = 14.sp)
                             }
                         }
                         else -> {
                             LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                                items(openGames) { gm ->
-                                    val sid = gm.optString("id")
-                                    val gt = gm.optString("game_type")
-                                    val meta = KRUZ_GAME_LIST.firstOrNull { it.id == gt }
-                                    val hostObj = gm.optJSONObject("host")
-                                    val hostHandle = hostObj?.optString("handle").orEmpty().ifBlank { "student" }
-                                    val hostCampus = hostObj?.optString("campus").orEmpty().ifBlank { campus }
-                                    Column {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
+                                item {
+                                    Text(
+                                        "OPEN LOBBIES",
+                                        color = p.inkMuted,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.6.sp,
+                                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                                    )
+                                }
+                                if (openGames.isEmpty()) {
+                                    item {
+                                        Column {
+                                            Text(
+                                                "No open matches ${if (openScope == "campus" && hasCampus) "in $campus" else "right now"}.",
+                                                color = p.inkMuted,
+                                                fontSize = 13.5.sp,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 22.dp),
+                                            )
+                                            HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                                        }
+                                    }
+                                } else {
+                                    items(openGames) { gm ->
+                                        val sid = gm.optString("id")
+                                        val gt = gm.optString("game_type")
+                                        val meta = KRUZ_GAME_LIST.firstOrNull { it.id == gt }
+                                        val hostObj = gm.optJSONObject("host")
+                                        val hostHandle = hostObj?.optString("handle").orEmpty().ifBlank { "student" }
+                                        val hostCampus = hostObj?.optString("campus").orEmpty().ifBlank { campus }
+                                        Column {
                                             Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                modifier = Modifier.weight(1f),
                                             ) {
-                                                KruzMiniGamePreview(gameId = gt, modifier = Modifier.size(48.dp))
-                                                Column {
-                                                    Text(meta?.label ?: gt.uppercase(), color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                                                    Text("@$hostHandle · $hostCampus", color = p.inkMuted, fontSize = 12.sp)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                    modifier = Modifier.weight(1f),
+                                                ) {
+                                                    KruzMiniGamePreview(gameId = gt, modifier = Modifier.size(48.dp))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(meta?.label ?: gt.uppercase(), color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Text("@$hostHandle · $hostCampus", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                }
+                                                Spacer(Modifier.width(8.dp))
+                                                Button(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            val res = KruzSupabaseClient.acceptGameSession(sid)
+                                                            if (res?.optBoolean("ok", false) == true) {
+                                                                onOpenGame(sid)
+                                                            } else if (res?.optBoolean("full", false) == true && res.optBoolean("can_spectate", false)) {
+                                                                onToast("Room is full — spectating live")
+                                                                onOpenGame(sid)
+                                                            } else {
+                                                                onToast(res?.optString("error").orEmpty().ifBlank { "Could not join match." })
+                                                            }
+                                                        }
+                                                    },
+                                                    shape = CircleShape,
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF4F04)),
+                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                                    modifier = Modifier.height(33.dp),
+                                                ) {
+                                                    Text("Join", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                                 }
                                             }
-                                            Button(
-                                                onClick = {
-                                                    scope.launch {
-                                                        val res = KruzSupabaseClient.acceptGameSession(sid)
-                                                        if (res?.optBoolean("ok", false) == true) {
-                                                            onOpenGame(sid)
-                                                        } else {
-                                                            onToast(res?.optString("error").orEmpty().ifBlank { "Could not join match." })
-                                                        }
-                                                    }
-                                                },
-                                                shape = CircleShape,
-                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF4F04)),
-                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                                modifier = Modifier.height(33.dp),
-                                            ) {
-                                                Text("Join", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                            }
+                                            HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
                                         }
-                                        HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                                    }
+                                }
+
+                                if (liveGames.isNotEmpty()) {
+                                    item {
+                                        Row(
+                                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                                            Text(
+                                                "LIVE MATCHES · SPECTATE",
+                                                color = p.inkMuted,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.6.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                        }
+                                    }
+                                    items(liveGames) { gm ->
+                                        val sid = gm.optString("id")
+                                        val gt = gm.optString("game_type")
+                                        val meta = KRUZ_GAME_LIST.firstOrNull { it.id == gt }
+                                        val hostObj = gm.optJSONObject("host")
+                                        val guestObj = gm.optJSONObject("guest")
+                                        val hostLabel = hostObj?.optString("display_name").orEmpty().ifBlank {
+                                            hostObj?.optString("handle").orEmpty().takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Host"
+                                        }
+                                        val guestLabel = guestObj?.optString("display_name").orEmpty().ifBlank {
+                                            guestObj?.optString("handle").orEmpty().takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Guest"
+                                        }
+                                        Column {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                    modifier = Modifier.weight(1f),
+                                                ) {
+                                                    KruzMiniGamePreview(gameId = gt, modifier = Modifier.size(48.dp))
+                                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            Text(meta?.label ?: gt.uppercase(), color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                            Text(
+                                                                "Full",
+                                                                color = p.inkSecondary,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                modifier = Modifier
+                                                                    .clip(RoundedCornerShape(6.dp))
+                                                                    .background(p.bgSubtle)
+                                                                    .border(1.dp, p.borderHairline, RoundedCornerShape(6.dp))
+                                                                    .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                                            )
+                                                        }
+                                                        Text(
+                                                            "$hostLabel vs $guestLabel · Move ${gm.optInt("move_count", 0)}",
+                                                            color = p.inkMuted,
+                                                            fontSize = 12.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(Modifier.width(8.dp))
+                                                Row(
+                                                    modifier = Modifier
+                                                        .height(33.dp)
+                                                        .clip(CircleShape)
+                                                        .border(1.dp, p.borderHairline, CircleShape)
+                                                        .clickable { onOpenGame(sid) }
+                                                        .padding(horizontal = 13.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                ) {
+                                                    Icon(KruzIcons.Eye, contentDescription = null, tint = p.inkPrimary, modifier = Modifier.size(14.dp))
+                                                    Text("Spectate", color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                }
+                                            }
+                                            HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                                        }
                                     }
                                 }
                             }
@@ -1638,6 +1803,211 @@ fun KruzGamesHubSheet(
             }
         }
     }
+
+        challengePickerGame?.let { pickType ->
+            val pickLabel = KRUZ_GAME_LIST.firstOrNull { it.id == pickType }?.label ?: pickType.uppercase()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x9E08080C))
+                    .kruzImeNavPadding()
+                    .clickable { challengePickerGame = null }
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 440.dp)
+                        .heightIn(max = 560.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(p.bgCanvas)
+                        .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
+                        .clickable(enabled = false) {},
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            "Challenge · $pickLabel",
+                            color = p.inkPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(p.bgSubtle)
+                                .clickable { challengePickerGame = null },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkPrimary, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFFFF4F04).copy(alpha = 0.10f))
+                                .border(1.dp, Color(0xFFFF4F04).copy(alpha = 0.30f), RoundedCornerShape(14.dp))
+                                .clickable(enabled = busyType == null) { launchMatch(pickType, null) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(11.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0xFFFF4F04)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(KruzIcons.Users, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Open Lobby", color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                    Text("Post an open table anyone can join", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            Text(
+                                if (busyType == pickType) "Creating..." else "Create",
+                                color = Color(0xFFFF4F04),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .clip(CircleShape)
+                                .background(p.bgSubtle)
+                                .border(1.dp, p.borderHairline, CircleShape)
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(KruzIcons.MagnifyingGlassBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                            BasicTextField(
+                                value = inviteQuery,
+                                onValueChange = { inviteQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = p.inkPrimary, fontSize = 13.5.sp),
+                                cursorBrush = SolidColor(Color(0xFFFF4F04)),
+                                modifier = Modifier.weight(1f),
+                                decorationBox = { inner ->
+                                    if (inviteQuery.isEmpty()) {
+                                        Text(
+                                            "Search anyone on Kruz by name or @handle...",
+                                            color = p.inkMuted,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    inner()
+                                },
+                            )
+                        }
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+
+                    when {
+                        inviteLoading -> {
+                            Box(modifier = Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                                Text("Searching players...", color = p.inkMuted, fontSize = 13.5.sp)
+                            }
+                        }
+                        inviteResults.isEmpty() -> {
+                            Box(modifier = Modifier.fillMaxWidth().height(160.dp).padding(24.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    "No players found. Try another handle or create an Open Lobby.",
+                                    color = p.inkMuted,
+                                    fontSize = 13.5.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                        else -> {
+                            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                                items(inviteResults, key = { it.optString("id") }) { u ->
+                                    val uid = u.optString("id")
+                                    val uHandle = u.optString("handle")
+                                    val uName = u.optString("display_name").ifBlank { uHandle.ifBlank { "Student" } }
+                                    val uCampus = u.optString("campus").takeIf { it.isNotBlank() && it != "ALL" }
+                                    Column {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                KruzAvatar(
+                                                    initials = uName.take(1).uppercase(),
+                                                    colorHex = 0xFF334155L,
+                                                    avatarUrl = u.optString("avatar_url").takeIf { it.isNotBlank() },
+                                                    size = 38.dp,
+                                                    isSquare = isGameOrgSquare(u.optString("account_tier"), u.optString("avatar_shape")),
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(uName, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(
+                                                        "@$uHandle${if (uCampus != null) " · $uCampus" else ""}",
+                                                        color = p.inkMuted,
+                                                        fontSize = 12.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.width(8.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(32.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFFF4F04))
+                                                    .clickable(enabled = busyType == null) { launchMatch(pickType, uid) }
+                                                    .padding(horizontal = 14.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("Invite", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                        HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -1738,21 +2108,33 @@ fun KruzGameBoardSheet(
     val drawOfferedBy = cur?.optString("draw_offered_by").orEmpty().takeIf { it != "null" }.orEmpty()
     val boardObj = cur?.optJSONObject("board_state") ?: JSONObject()
     val isHost = hostId.isNotBlank() && hostId == currentUserId
-    val isMyTurn = status == "active" && turnUid == currentUserId
+    val isGuest = !isAiMode && guestId.isNotBlank() && guestId == currentUserId
+    val isPlayer = isAiMode || isHost || isGuest
+    val isRoomFull = !isAiMode && guestId.isNotBlank()
+    val isSpectator = !isAiMode && cur != null && !isPlayer && (isRoomFull || status != "waiting")
+    val isMyTurn = isPlayer && status == "active" && turnUid == currentUserId
+    val bottomTurnActive = if (isSpectator) status == "active" && turnUid == hostId else isMyTurn
+    val topTurnActive = if (isSpectator) status == "active" && turnUid == guestId else status == "active" && !isMyTurn
     val opponentId = if (isHost) guestId.ifBlank { null } else hostId.ifBlank { null }
     val meta = KRUZ_GAME_LIST.firstOrNull { it.id == gameType }
     val hostObj = cur?.optJSONObject("host")
     val guestObj = cur?.optJSONObject("guest")
-    val myProfObj = if (isHost) hostObj else guestObj
-    val oppProfObj = if (isHost) guestObj else hostObj
+    val myProfObj = if (isSpectator || isHost) hostObj else guestObj
+    val oppProfObj = if (isSpectator || isHost) guestObj else hostObj
     val oppName = when {
         isAiMode -> "Kruz AI"
         !oppProfObj?.optString("display_name").isNullOrBlank() -> oppProfObj!!.optString("display_name")
         !oppProfObj?.optString("handle").isNullOrBlank() -> "@${oppProfObj!!.optString("handle")}"
-        isHost -> "Opponent"
+        isHost || isSpectator -> "Guest"
         else -> "Challenger"
     }
-    val myName = myProfObj?.optString("display_name")?.takeIf { it.isNotBlank() } ?: "You"
+    val myName = if (isSpectator) {
+        myProfObj?.optString("display_name")?.takeIf { it.isNotBlank() }
+            ?: myProfObj?.optString("handle")?.takeIf { it.isNotBlank() }?.let { "@$it" }
+            ?: "Host"
+    } else {
+        myProfObj?.optString("display_name")?.takeIf { it.isNotBlank() } ?: "You"
+    }
     val myAvatarUrl = myProfObj?.optString("avatar_url")?.takeIf { it.isNotBlank() }
     val oppAvatarUrl = oppProfObj?.optString("avatar_url")?.takeIf { it.isNotBlank() }
     val myIsSquare = isGameOrgSquare(myProfObj?.optString("account_tier"), myProfObj?.optString("avatar_shape"))
@@ -1785,8 +2167,8 @@ fun KruzGameBoardSheet(
     val elapsedTurnMs = if (turnStartedMs > 0L) (nowMs - turnStartedMs).coerceAtLeast(0L) else 0L
     val hostClockMs = if (hasClock) ((cur?.optLong("host_time_ms", 0L) ?: 0L) - if (turnUid == hostId) elapsedTurnMs else 0L).coerceAtLeast(0L) else null
     val guestClockMs = if (hasClock) ((cur?.optLong("guest_time_ms", 0L) ?: 0L) - if (turnUid == guestId) elapsedTurnMs else 0L).coerceAtLeast(0L) else null
-    val myClockMs = if (isHost) hostClockMs else guestClockMs
-    val oppClockMs = if (isHost) guestClockMs else hostClockMs
+    val myClockMs = if (isSpectator || isHost) hostClockMs else guestClockMs
+    val oppClockMs = if (isSpectator || isHost) guestClockMs else hostClockMs
 
     // Instant local AI response
     LaunchedEffect(isAiMode, status, turnUid, moveCount) {
@@ -2010,20 +2392,35 @@ fun KruzGameBoardSheet(
         )
     }
 
-    val didWin = status == "finished" && winnerId == currentUserId
+    val didWin = !isSpectator && status == "finished" && winnerId == currentUserId
     val isDrawEnd = status == "finished" && winnerId.isBlank()
+    val winnerName = when {
+        winnerId.isBlank() -> ""
+        winnerId == hostId -> hostObj?.optString("display_name").orEmpty().ifBlank {
+            hostObj?.optString("handle").orEmpty().takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Host"
+        }
+        winnerId == guestId -> guestObj?.optString("display_name").orEmpty().ifBlank {
+            guestObj?.optString("handle").orEmpty().takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Guest"
+        }
+        else -> "Winner"
+    }
     val endHeadline = when {
         status != "finished" -> ""
         reason == "checkmate" -> "Checkmate"
         reason == "stalemate" -> "Stalemate"
         reason == "insufficient_material" -> "Draw"
         isDrawEnd -> "Draw"
+        isSpectator -> "$winnerName won"
         didWin -> "You won"
         else -> "You lost"
     }
     val endSubline = when {
         status != "finished" -> ""
-        reason == "checkmate" -> if (didWin) "You won by checkmate" else "Opponent won by checkmate"
+        reason == "checkmate" -> when {
+            isSpectator -> "$winnerName won by checkmate"
+            didWin -> "You won by checkmate"
+            else -> "Opponent won by checkmate"
+        }
         reason == "stalemate" -> "No legal moves left"
         reason == "insufficient_material" -> "Insufficient material"
         isDrawEnd -> "Match ended in a draw"
@@ -2031,6 +2428,7 @@ fun KruzGameBoardSheet(
     }
     val contextSubtitle = when {
         cur == null -> "Loading..."
+        isSpectator -> if (status == "finished") "Spectating · Final" else "Spectating · Move $moveCount"
         status == "waiting" -> "Waiting for opponent"
         status == "finished" -> "$endHeadline · $moveCount moves"
         isAiMode && turnUid == "kruz-ai" -> "AI thinking..."
@@ -2082,6 +2480,7 @@ fun KruzGameBoardSheet(
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -2109,14 +2508,16 @@ fun KruzGameBoardSheet(
                             Icon(KruzIcons.ArrowsLeftRightBold, contentDescription = "Flip", tint = p.inkSecondary, modifier = Modifier.size(16.dp))
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { handleRestart() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(KruzIcons.RepeatBold, contentDescription = "New game", tint = p.inkSecondary, modifier = Modifier.size(16.dp))
+                    if (!isSpectator) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { handleRestart() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(KruzIcons.RepeatBold, contentDescription = "New game", tint = p.inkSecondary, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -2135,13 +2536,16 @@ fun KruzGameBoardSheet(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    if (status == "waiting" && !isHost) {
+                    if (status == "waiting" && !isHost && !isRoomFull) {
                         Button(
                             onClick = {
                                 scope.launch {
                                     val res = KruzSupabaseClient.acceptGameSession(sessionId)
                                     if (res?.optBoolean("ok", false) == true) {
                                         res.optJSONObject("session")?.let { session = it }
+                                    } else if (res?.optBoolean("full", false) == true && res.optBoolean("can_spectate", false)) {
+                                        onToast("Room is full — spectating live")
+                                        KruzSupabaseClient.fetchGameSessionDetail(sessionId)?.let { session = mergeGameProfiles(it, session) }
                                     } else {
                                         onToast(res?.optString("error").orEmpty().ifBlank { "Could not join game." })
                                     }
@@ -2192,7 +2596,7 @@ fun KruzGameBoardSheet(
                                     }
                                     KruzPlayerStrip(
                                         name = oppName,
-                                        isActive = status == "active" && !isMyTurn,
+                                        isActive = topTurnActive,
                                         swatchColor = if (isHost) Color(0xFFEAB308) else Color(0xFFFF4F04),
                                         swatchBorderColor = p.borderHairline,
                                         avatarUrl = oppAvatarUrl,
@@ -2308,7 +2712,7 @@ fun KruzGameBoardSheet(
                                     }
                                     KruzPlayerStrip(
                                         name = myName,
-                                        isActive = isMyTurn,
+                                        isActive = bottomTurnActive,
                                         swatchColor = if (isHost) Color(0xFFFF4F04) else Color(0xFFEAB308),
                                         swatchBorderColor = p.borderHairline,
                                         avatarUrl = myAvatarUrl,
@@ -2357,7 +2761,7 @@ fun KruzGameBoardSheet(
                                 ) {
                                     KruzPlayerStrip(
                                         name = oppName,
-                                        isActive = status == "active" && !isMyTurn,
+                                        isActive = topTurnActive,
                                         swatchColor = if (isHost) Color(0xFFF59E0B) else Color(0xFFFF4F04),
                                         swatchBorderColor = p.borderHairline,
                                         avatarUrl = oppAvatarUrl,
@@ -2445,7 +2849,7 @@ fun KruzGameBoardSheet(
                                     }
                                     KruzPlayerStrip(
                                         name = myName,
-                                        isActive = isMyTurn,
+                                        isActive = bottomTurnActive,
                                         swatchColor = myDiscColor,
                                         swatchBorderColor = p.borderHairline,
                                         avatarUrl = myAvatarUrl,
@@ -2479,14 +2883,14 @@ fun KruzGameBoardSheet(
                                 val targets = remember(selectedIdx, legal) {
                                     if (selectedIdx != null) legal.filter { it.first == selectedIdx }.map { it.second }.toSet() else emptySet()
                                 }
-                                val flip = if (isHost) manualFlip else !manualFlip
+                                val flip = if (isSpectator || isHost) manualFlip else !manualFlip
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     KruzPlayerStrip(
                                         name = oppName,
-                                        isActive = status == "active" && !isMyTurn,
+                                        isActive = topTurnActive,
                                         swatchColor = if (isHost) Color(0xFF1D2028) else Color(0xFFC83E2B),
                                         swatchBorderColor = if (isHost) Color(0xFFC8B89A) else Color(0xFFFFF7ED),
                                         avatarUrl = oppAvatarUrl,
@@ -2623,7 +3027,7 @@ fun KruzGameBoardSheet(
                                     }
                                     KruzPlayerStrip(
                                         name = myName,
-                                        isActive = isMyTurn,
+                                        isActive = bottomTurnActive,
                                         swatchColor = if (isHost) Color(0xFFC83E2B) else Color(0xFF1D2028),
                                         swatchBorderColor = if (isHost) Color(0xFFFFF7ED) else Color(0xFFC8B89A),
                                         avatarUrl = myAvatarUrl,
@@ -2673,7 +3077,7 @@ fun KruzGameBoardSheet(
                                 val myTaken = if (isHost) captured.whiteCaptured else captured.blackCaptured
                                 val oppTaken = if (isHost) captured.blackCaptured else captured.whiteCaptured
                                 val myAdv = if (isHost) captured.materialDiff else -captured.materialDiff
-                                val flip = if (isHost) manualFlip else !manualFlip
+                                val flip = if (isSpectator || isHost) manualFlip else !manualFlip
                                 val files = "abcdefgh"
 
                                 Column(
@@ -2709,7 +3113,7 @@ fun KruzGameBoardSheet(
 
                                     KruzPlayerStrip(
                                         name = oppName,
-                                        isActive = status == "active" && !isMyTurn,
+                                        isActive = topTurnActive,
                                         swatchColor = if (isHost) Color(0xFF1A1B23) else Color(0xFFFFFDF8),
                                         swatchBorderColor = if (isHost) Color(0xFFCFC3AE) else Color(0xFF4A2F1C),
                                         avatarUrl = oppAvatarUrl,
@@ -2718,7 +3122,7 @@ fun KruzGameBoardSheet(
                                         rating = oppRating,
                                         captured = oppTaken,
                                         materialAdv = if (myAdv < 0) -myAdv else 0,
-                                        showCheckBadge = inCheck && status == "active" && !isMyTurn,
+                                        showCheckBadge = inCheck && topTurnActive,
                                         clockMs = oppClockMs,
                                     )
 
@@ -2838,7 +3242,7 @@ fun KruzGameBoardSheet(
 
                                     KruzPlayerStrip(
                                         name = myName,
-                                        isActive = isMyTurn,
+                                        isActive = bottomTurnActive,
                                         swatchColor = if (isHost) Color(0xFFFFFDF8) else Color(0xFF1A1B23),
                                         swatchBorderColor = if (isHost) Color(0xFF4A2F1C) else Color(0xFFCFC3AE),
                                         avatarUrl = myAvatarUrl,
@@ -2846,16 +3250,42 @@ fun KruzGameBoardSheet(
                                         rating = myRating,
                                         captured = myTaken,
                                         materialAdv = if (myAdv > 0) myAdv else 0,
-                                        showCheckBadge = inCheck && status == "active" && isMyTurn,
+                                        showCheckBadge = inCheck && bottomTurnActive,
                                         clockMs = myClockMs,
-                                    )
+                                     )
                                 }
                             }
                         }
                     }
 
-                    // Clean minimal bottom controls (with working Draw Accept / Decline)
+                    // Clean minimal bottom controls (with working Draw Accept / Decline + Spectator view)
                     when {
+                        isSpectator -> {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, CircleShape)
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (status == "active") Color(0xFFEF4444) else p.inkMuted),
+                                )
+                                Text(
+                                    if (status == "active") "Room full · Spectating live" else "Match ended · Spectator view",
+                                    color = p.inkSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
                         status == "active" && !isAiMode -> {
                             val oppOfferedDraw = drawOfferedBy.isNotBlank() && drawOfferedBy != currentUserId
                             val iOfferedDraw = drawOfferedBy.isNotBlank() && drawOfferedBy == currentUserId
@@ -2954,7 +3384,7 @@ fun KruzGameBoardSheet(
                                 )
                             }
                         }
-                        status == "finished" && hideEndOverlay -> {
+                        status == "finished" && hideEndOverlay && !isSpectator -> {
                             Button(
                                 onClick = { handleRestart() },
                                 shape = CircleShape,
@@ -2971,7 +3401,7 @@ fun KruzGameBoardSheet(
         }
 
         // Pawn Promotion Picker
-        promoPending?.let { (fromSq, toSq) ->
+        if (!isSpectator) promoPending?.let { (fromSq, toSq) ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -3054,13 +3484,15 @@ fun KruzGameBoardSheet(
                     Text(endHeadline, color = p.inkPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
                     Text(endSubline, color = p.inkMuted, fontSize = 13.sp, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = { handleRestart() },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF4F04)),
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
-                    ) {
-                        Text(if (isAiMode) "Play Again" else "Rematch", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    if (!isSpectator) {
+                        Button(
+                            onClick = { handleRestart() },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF4F04)),
+                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                        ) {
+                            Text(if (isAiMode) "Play Again" else "Rematch", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                     Box(
                         modifier = Modifier

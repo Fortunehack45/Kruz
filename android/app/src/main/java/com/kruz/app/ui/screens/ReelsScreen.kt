@@ -1162,7 +1162,7 @@ fun ReelsScreen(
                         items(reel.comments, key = { it.id }) { rawC ->
                             val c = editedCommentBodies[rawC.id]?.let { rawC.copy(text = it) } ?: rawC
                             val isMine = (!currentUserId.isNullOrBlank() && c.authorId == currentUserId) ||
-                                (currentUserHandle.isNotBlank() && c.user.equals(currentUserHandle, ignoreCase = true))
+                                (!c.anonymousMask && currentUserHandle.isNotBlank() && c.user.equals(currentUserHandle, ignoreCase = true))
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ReelCommentRow(
                                     c = c,
@@ -1207,7 +1207,7 @@ fun ReelsScreen(
                                     c.replies.forEach { rawR ->
                                         val r = editedCommentBodies[rawR.id]?.let { rawR.copy(text = it) } ?: rawR
                                         val isReplyMine = (!currentUserId.isNullOrBlank() && r.authorId == currentUserId) ||
-                                            (currentUserHandle.isNotBlank() && r.user.equals(currentUserHandle, ignoreCase = true))
+                                            (!r.anonymousMask && currentUserHandle.isNotBlank() && r.user.equals(currentUserHandle, ignoreCase = true))
                                         Box(modifier = Modifier.padding(start = 44.dp)) {
                                             ReelCommentRow(
                                                 c = r,

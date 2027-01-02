@@ -657,16 +657,18 @@ public enum KruzSupabaseDataService {
     }
 
     private static func buildPulseReplyTree(_ rows: [[String: Any]]) -> [PulseReplyItem] {
+        let myUid = KruzBackendClient.shared.currentUserId ?? ""
         let flat: [(parentId: String?, item: PulseReplyItem)] = rows.compactMap { row in
             guard let cid = optStr(row, "id") else { return nil }
             let cAnon = optBool(row, "anonymous_mask")
+            let rawAuthorId = optStr(row, "author_id") ?? ""
             let author = row["author"] as? [String: Any]
             let handle = cAnon ? "anonymous" : (optStr(author, "handle") ?? "user")
             let name = cAnon ? "Anonymous" : (optStr(author, "display_name") ?? handle)
             let tier = cAnon ? SubscriptionTier.free : SubscriptionTier.parse(optStr(author, "account_tier"))
             let item = PulseReplyItem(
                 id: cid,
-                authorId: cAnon ? "" : (optStr(row, "author_id") ?? ""),
+                authorId: (!cAnon || (!myUid.isEmpty && rawAuthorId == myUid)) ? rawAuthorId : "",
                 authorName: name,
                 handle: handle,
                 initials: cAnon ? "?" : initials(from: name),
@@ -722,6 +724,7 @@ public enum KruzSupabaseDataService {
         postCampus: String,
         opId: String
     ) -> [SquadCommentItem] {
+        let myUid = KruzBackendClient.shared.currentUserId ?? ""
         let flat: [(parentId: String?, item: SquadCommentItem)] = rows.compactMap { c in
             guard let cid = optStr(c, "id") else { return nil }
             let ca = c["author"] as? [String: Any]
@@ -729,9 +732,10 @@ public enum KruzSupabaseDataService {
             let cHandle = cAnon ? "Anonymous" : (optStr(ca, "handle") ?? "user")
             let cTier = SubscriptionTier.parse(optStr(ca, "account_tier"))
             let cAuthorId = optStr(c, "author_id") ?? ""
+            let safeAuthorId = (!cAnon || (!myUid.isEmpty && cAuthorId == myUid)) ? cAuthorId : ""
             let item = SquadCommentItem(
                 id: cid,
-                authorId: cAuthorId,
+                authorId: safeAuthorId,
                 author: cHandle,
                 campus: postCampus,
                 timeAgo: relativeTime(from: optStr(c, "created_at")),
@@ -782,13 +786,15 @@ public enum KruzSupabaseDataService {
         _ rows: [[String: Any]],
         postAuthorId: String
     ) -> [ReelCommentItem] {
+        let myUid = KruzBackendClient.shared.currentUserId ?? ""
         let flat: [(parentId: String?, item: ReelCommentItem)] = rows.compactMap { c in
             guard let cid = optStr(c, "id") else { return nil }
             let cAnon = optBool(c, "anonymous_mask")
             let ca = c["author"] as? [String: Any]
             let ch = cAnon ? "Anonymous" : (optStr(ca, "handle") ?? "user")
             let cTier = cAnon ? SubscriptionTier.free : SubscriptionTier.parse(optStr(ca, "account_tier"))
-            let cAuthorId = cAnon ? "" : (optStr(c, "author_id") ?? "")
+            let rawAuthorId = optStr(c, "author_id") ?? ""
+            let cAuthorId = (!cAnon || (!myUid.isEmpty && rawAuthorId == myUid)) ? rawAuthorId : ""
             let item = ReelCommentItem(
                 id: cid,
                 authorId: cAuthorId,

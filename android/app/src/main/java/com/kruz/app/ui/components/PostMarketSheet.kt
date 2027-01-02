@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.kruz.app.core.KruzRustEngine
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.PostMarketAssetItem
@@ -320,6 +322,8 @@ fun PostMarketSheet(
     var cooldownSec by remember { mutableIntStateOf(0) }
     var expandPreviewMedia by remember(asset.id) { mutableStateOf(false) }
     var scrubIdx by remember { mutableStateOf<Int?>(null) }
+    val marketScope = rememberCoroutineScope()
+    val overviewScroll = rememberScrollState()
 
     LaunchedEffect(cooldownUntilMs) {
         while (cooldownUntilMs > System.currentTimeMillis()) {
@@ -494,7 +498,7 @@ fun PostMarketSheet(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .navigationBarsPadding(),
+                    .kruzImeNavPadding(),
             ) {
                 // Sticky full-screen top bar with Back button + Post Market + campus pill | Watchlist
                 Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
@@ -791,7 +795,7 @@ fun PostMarketSheet(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
+                            .verticalScroll(overviewScroll),
                     ) {
                         // Hero Price + Minimal Heat Pill
                         Row(
@@ -1054,7 +1058,16 @@ fun PostMarketSheet(
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                             cursorBrush = SolidColor(p.brand),
                                             textStyle = TextStyle(color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
-                                            modifier = Modifier.width(92.dp),
+                                            modifier = Modifier
+                                                .width(92.dp)
+                                                .onFocusChanged { state ->
+                                                    if (state.isFocused) {
+                                                        marketScope.launch {
+                                                            kotlinx.coroutines.delay(180)
+                                                            overviewScroll.animateScrollTo(overviewScroll.maxValue)
+                                                        }
+                                                    }
+                                                },
                                         )
                                         Text("KZ", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                                     }
@@ -1329,7 +1342,7 @@ fun PostMarketSheet(
             }
 
             else -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().kruzImeNavPadding()) {
+                Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),

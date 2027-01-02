@@ -2834,18 +2834,20 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 200, { ok: true, message: 'Password reset link sent. Check your inbox and spam folder.' });
     }
 
-    const campusLogoMatch = req.method === 'GET' ? url.pathname.match(/^\/v1\/campus-logo\/([A-Za-z0-9_-]{2,24})$/) : null;
+    const campusLogoMatch = (req.method === 'GET' || req.method === 'HEAD') ? url.pathname.match(/^\/v1\/campus-logo\/([A-Za-z0-9_-]{2,24})$/) : null;
     if (campusLogoMatch) {
+      const isHead = req.method === 'HEAD';
       const code = campusLogoMatch[1].toUpperCase();
       if (!globalThis.__kruzCampusLogoCache) globalThis.__kruzCampusLogoCache = new Map();
       const cached = globalThis.__kruzCampusLogoCache.get(code);
       if (cached && (cached.local || Date.now() - cached.ts < 86_400_000)) {
         res.writeHead(200, {
           'Content-Type': cached.contentType,
+          'Content-Length': String(cached.buf.length),
           'Cache-Control': cached.local ? 'public, max-age=2592000' : 'public, max-age=604800',
           'Access-Control-Allow-Origin': '*',
         });
-        return res.end(cached.buf);
+        return res.end(isHead ? undefined : cached.buf);
       }
       // Prefer bundled visually-verified local PNG crest (zero upstream 429s or broken hosts)
       try {
@@ -2858,10 +2860,11 @@ const server = http.createServer(async (req, res) => {
             globalThis.__kruzCampusLogoCache.set(code, { buf, contentType: 'image/png', ts: Date.now(), local: true });
             res.writeHead(200, {
               'Content-Type': 'image/png',
+              'Content-Length': String(buf.length),
               'Cache-Control': 'public, max-age=2592000',
               'Access-Control-Allow-Origin': '*',
             });
-            return res.end(buf);
+            return res.end(isHead ? undefined : buf);
           }
         }
       } catch {
@@ -2878,7 +2881,7 @@ const server = http.createServer(async (req, res) => {
       const targetUrl = globalThis.__kruzCampusLogoMap[code];
       if (!targetUrl || targetUrl.startsWith('/campus-logos/')) {
         res.writeHead(404, { 'Content-Type': 'text/plain', 'Cache-Control': 'public, max-age=3600' });
-        return res.end('Not found');
+        return res.end(isHead ? undefined : 'Not found');
       }
       try {
         const imgRes = await fetch(targetUrl, {
@@ -2887,7 +2890,7 @@ const server = http.createServer(async (req, res) => {
         });
         if (!imgRes.ok) {
           res.writeHead(404, { 'Content-Type': 'text/plain' });
-          return res.end('Upstream unavailable');
+          return res.end(isHead ? undefined : 'Upstream unavailable');
         }
         const contentType = imgRes.headers.get('content-type') || 'image/png';
         const buf = Buffer.from(await imgRes.arrayBuffer());
@@ -2897,10 +2900,11 @@ const server = http.createServer(async (req, res) => {
         }
         res.writeHead(200, {
           'Content-Type': contentType,
+          'Content-Length': String(buf.length),
           'Cache-Control': 'public, max-age=604800',
           'Access-Control-Allow-Origin': '*',
         });
-        return res.end(buf);
+        return res.end(isHead ? undefined : buf);
       } catch {
         res.writeHead(404, { 'Content-Type': 'text/plain' });
         return res.end('Fetch failed');

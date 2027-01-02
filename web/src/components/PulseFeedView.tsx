@@ -381,7 +381,7 @@ export function PulseFeedView({
   const buildReplyMenuItems = (reply: PostReply, postId: string, parentReplyId?: string | null) => {
     const isSelf = Boolean(
       (currentUser.id && reply.authorId && reply.authorId === currentUser.id) ||
-        (currentUser.handle && normHandle(reply.author.handle) === normHandle(currentUser.handle)),
+        (!reply.anonymousMask && currentUser.handle && normHandle(reply.author.handle) === normHandle(currentUser.handle)),
     );
     return [
       ...(isSelf && onEditReply && isWithinEditWindow(reply.createdAt)
@@ -417,14 +417,18 @@ export function PulseFeedView({
       },
       ...(!isSelf
         ? [
-            {
-              label: `Mute @${reply.author.handle}`,
-              icon: <User size={17} />,
-              onClick: () => {
-                setMutedHandles((prev) => (prev.includes(reply.author.handle) ? prev : [...prev, reply.author.handle]));
-                onToast(`Muted @${reply.author.handle}`);
-              },
-            },
+            ...(!reply.anonymousMask
+              ? [
+                  {
+                    label: `Mute @${reply.author.handle}`,
+                    icon: <User size={17} />,
+                    onClick: () => {
+                      setMutedHandles((prev) => (prev.includes(reply.author.handle) ? prev : [...prev, reply.author.handle]));
+                      onToast(`Muted @${reply.author.handle}`);
+                    },
+                  },
+                ]
+              : []),
             { label: 'Report reply', icon: <Flag size={17} weight="fill" />, destructive: true, onClick: () => onToast('Report submitted') },
           ]
         : []),

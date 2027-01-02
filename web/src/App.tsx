@@ -3964,7 +3964,7 @@ export function App() {
                     const tempId = `r-${Date.now()}`;
                     const newEntry: PostReply = {
                       id: tempId,
-                      authorId: useAnon ? undefined : (authUserId || undefined),
+                      authorId: authUserId || undefined,
                       author: {
                         name: useAnon ? 'Anonymous' : user.name,
                         handle: useAnon ? 'anonymous' : user.handle,
@@ -4613,7 +4613,7 @@ export function App() {
                         if (r.id !== id) return r;
                         const entry = {
                           id: tempId,
-                          authorId: useAnon ? undefined : (authUserId || undefined),
+                          authorId: authUserId || undefined,
                           user: useAnon ? 'Anonymous' : user.handle,
                           avatarUrl: useAnon ? undefined : user.avatarUrl,
                           avatarShape: useAnon ? ('circle' as const) : user.avatarShape,

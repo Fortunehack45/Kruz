@@ -812,7 +812,7 @@ struct ReelsView: View {
                                     let tempId = UUID().uuidString
                                     let newC = ReelCommentItem(
                                         id: tempId,
-                                        authorId: useAnon ? "" : (KruzBackendClient.shared.currentUserId ?? ""),
+                                        authorId: KruzBackendClient.shared.currentUserId ?? "",
                                         user: useAnon ? "Anonymous" : (userHandle.isEmpty ? "you" : userHandle),
                                         initials: useAnon ? "?" : String((userHandle.isEmpty ? "K" : userHandle).prefix(2)).uppercased(),
                                         avatarUrl: useAnon ? nil : userAvatarUrl,
@@ -888,7 +888,7 @@ struct ReelsView: View {
     private func commentRow(_ c: ReelCommentItem, parentTopId: String?, rIdx: Int, isReply: Bool) -> some View {
         let isLiked = likedComments.contains(c.id) || c.liked
         let isAnonC = c.anonymousMask
-        let isSelfComment = !isAnonC && !c.authorId.isEmpty && c.authorId == KruzBackendClient.shared.currentUserId
+        let isSelfComment = !c.authorId.isEmpty && c.authorId == KruzBackendClient.shared.currentUserId
         return HStack(alignment: .top, spacing: 10) {
             if isAnonC {
                 Image(systemName: "eye.slash.fill")

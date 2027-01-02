@@ -300,7 +300,17 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
   }, [session?.move_count]);
 
   const isHost = Boolean(session && session.host_id === currentUserId);
-  const isMyTurn = Boolean(session && session.status === 'active' && session.current_turn_user_id === currentUserId);
+  const isGuest = Boolean(!isAiMode && session && session.guest_id && session.guest_id === currentUserId);
+  const isPlayer = Boolean(isAiMode || isHost || isGuest);
+  const isRoomFull = Boolean(!isAiMode && session && session.guest_id);
+  const isSpectator = Boolean(!isAiMode && session && !isPlayer && (isRoomFull || session.status !== 'waiting'));
+  const isMyTurn = Boolean(isPlayer && session && session.status === 'active' && session.current_turn_user_id === currentUserId);
+  const bottomTurnActive = isSpectator
+    ? Boolean(session?.status === 'active' && session.current_turn_user_id === session.host_id)
+    : isMyTurn;
+  const topTurnActive = isSpectator
+    ? Boolean(session?.status === 'active' && session.current_turn_user_id === session.guest_id)
+    : Boolean(session?.status === 'active' && !isMyTurn);
   const opponentId = session ? (isHost ? session.guest_id : session.host_id) : null;
   const gameMeta = useMemo(() => KRUZ_GAMES.find((g) => g.id === session?.game_type), [session?.game_type]);
 
@@ -475,12 +485,14 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
 
   const hostProf = session?.host;
   const guestProf = session?.guest;
-  const myProfile = isHost ? hostProf : guestProf;
-  const oppProfile = isHost ? guestProf : hostProf;
+  const myProfile = isSpectator ? hostProf : isHost ? hostProf : guestProf;
+  const oppProfile = isSpectator ? guestProf : isHost ? guestProf : hostProf;
   const oppName = isAiMode
     ? 'Kruz AI'
-    : oppProfile?.display_name || (oppProfile?.handle ? `@${oppProfile.handle}` : isHost ? 'Opponent' : 'Challenger');
-  const myName = myProfile?.display_name || 'You';
+    : oppProfile?.display_name || (oppProfile?.handle ? `@${oppProfile.handle}` : isHost || isSpectator ? 'Guest' : 'Challenger');
+  const myName = isSpectator
+    ? (myProfile?.display_name || (myProfile?.handle ? `@${myProfile.handle}` : 'Host'))
+    : (myProfile?.display_name || 'You');
   const myRating = !isAiMode && typeof myProfile?.rating === 'number' ? myProfile.rating : undefined;
   const oppRating = !isAiMode && typeof oppProfile?.rating === 'number' ? oppProfile.rating : undefined;
 
@@ -490,8 +502,8 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
     : 0;
   const hostClockMs = session ? Math.max(0, (session.host_time_ms || 0) - (session.current_turn_user_id === session.host_id ? elapsedTurnMs : 0)) : 0;
   const guestClockMs = session ? Math.max(0, (session.guest_time_ms || 0) - (session.current_turn_user_id === session.guest_id ? elapsedTurnMs : 0)) : 0;
-  const myClockMs = isHost ? hostClockMs : guestClockMs;
-  const oppClockMs = isHost ? guestClockMs : hostClockMs;
+  const myClockMs = isSpectator ? hostClockMs : isHost ? hostClockMs : guestClockMs;
+  const oppClockMs = isSpectator ? guestClockMs : isHost ? guestClockMs : hostClockMs;
 
   const renderPlayerStrip = ({
     name,
@@ -638,7 +650,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
           profile: oppProfile,
           isAi: isAiMode,
           rating: oppRating,
-          isActive: session?.status === 'active' && !isMyTurn,
+          isActive: topTurnActive,
           swatchColor: isHost ? '#EAB308' : '#FF4F04',
           metaBadge: `Playing ${isHost ? 'O' : 'X'}`,
           clockMs: oppClockMs,
@@ -737,7 +749,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
           name: myName,
           profile: myProfile,
           rating: myRating,
-          isActive: isMyTurn,
+          isActive: bottomTurnActive,
           swatchColor: isHost ? '#FF4F04' : '#EAB308',
           metaBadge: `Playing ${mySymbol}`,
           clockMs: myClockMs,
@@ -767,7 +779,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
           profile: oppProfile,
           isAi: isAiMode,
           rating: oppRating,
-          isActive: session?.status === 'active' && !isMyTurn,
+          isActive: topTurnActive,
           swatchColor: isHost ? '#F59E0B' : '#FF4F04',
           metaBadge: `${isHost ? p2Count : p1Count} discs played`,
           clockMs: oppClockMs,
@@ -900,7 +912,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
           name: myName,
           profile: myProfile,
           rating: myRating,
-          isActive: isMyTurn,
+          isActive: bottomTurnActive,
           swatchColor: myDiscColor,
           metaBadge: `${isHost ? p1Count : p2Count} discs played`,
           clockMs: myClockMs,
@@ -912,7 +924,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
   const renderCheckers = () => {
     const st = session!.board_state as CheckersState;
     const mySide: 'r' | 'b' = isHost ? 'r' : 'b';
-    const flip = isHost ? manualFlip : !manualFlip;
+    const flip = isSpectator || isHost ? manualFlip : !manualFlip;
     const legal = isMyTurn ? getLegalCheckersMoves(st) : [];
     const targetSet = new Set(selected !== null ? legal.filter((m) => m.from === selected).map((m) => m.to) : []);
     const redCount = st.board.filter((x) => x === 'r' || x === 'R').length;
@@ -932,7 +944,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
           profile: oppProfile,
           isAi: isAiMode,
           rating: oppRating,
-          isActive: session?.status === 'active' && !isMyTurn,
+          isActive: topTurnActive,
           swatchColor: isHost ? '#1D2028' : '#C83E2B',
           swatchBorder: isHost ? '1.5px solid #C8B89A' : '1.5px solid #FFF7ED',
           metaBadge: `${oppCount} pieces${oppKings > 0 ? ` · ${oppKings}K` : ''}`,
@@ -1046,7 +1058,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
           name: myName,
           profile: myProfile,
           rating: myRating,
-          isActive: isMyTurn,
+          isActive: bottomTurnActive,
           swatchColor: isHost ? '#C83E2B' : '#1D2028',
           swatchBorder: isHost ? '1.5px solid #FFF7ED' : '1.5px solid #C8B89A',
           metaBadge: `${myCount} pieces${myKings > 0 ? ` · ${myKings}K` : ''}`,
@@ -1059,7 +1071,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
   const renderChess = () => {
     const st = session!.board_state as ChessState;
     const myColor: 'w' | 'b' = isHost ? 'w' : 'b';
-    const flip = isHost ? manualFlip : !manualFlip;
+    const flip = isSpectator || isHost ? manualFlip : !manualFlip;
     const legal = isMyTurn && selected !== null ? getLegalChessMoves(st, selected) : [];
     const checkedKing = chessInCheck ? st.board.indexOf(st.turn === 'w' ? 'K' : 'k') : -1;
     const myTaken = isHost ? capturedInfo?.whiteCaptured || [] : capturedInfo?.blackCaptured || [];
@@ -1105,12 +1117,12 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
           profile: oppProfile,
           isAi: isAiMode,
           rating: oppRating,
-          isActive: session?.status === 'active' && !isMyTurn,
+          isActive: topTurnActive,
           swatchColor: isHost ? '#1A1B23' : '#FFFDF8',
           swatchBorder: isHost ? '1.5px solid #CFC3AE' : '1.5px solid #4A2F1C',
           captured: oppTaken,
           materialAdv: myAdv < 0 ? Math.abs(myAdv) : 0,
-          inCheckBadge: Boolean(chessInCheck && session?.status === 'active' && !isMyTurn),
+          inCheckBadge: Boolean(chessInCheck && topTurnActive),
           clockMs: oppClockMs,
         })}
 
@@ -1228,31 +1240,41 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
           name: myName,
           profile: myProfile,
           rating: myRating,
-          isActive: isMyTurn,
+          isActive: bottomTurnActive,
           swatchColor: isHost ? '#FFFDF8' : '#1A1B23',
           swatchBorder: isHost ? '1.5px solid #4A2F1C' : '1.5px solid #CFC3AE',
           captured: myTaken,
           materialAdv: myAdv > 0 ? myAdv : 0,
-          inCheckBadge: Boolean(chessInCheck && session?.status === 'active' && isMyTurn),
+          inCheckBadge: Boolean(chessInCheck && bottomTurnActive),
           clockMs: myClockMs,
         })}
       </div>
     );
   };
 
-  const didWin = session?.status === 'finished' && session.winner_id === currentUserId;
+  const didWin = !isSpectator && session?.status === 'finished' && session.winner_id === currentUserId;
   const isDraw = session?.status === 'finished' && !session.winner_id;
+  const winnerName = (() => {
+    if (!session || !session.winner_id) return '';
+    if (session.winner_id === session.host_id) return hostProf?.display_name || (hostProf?.handle ? `@${hostProf.handle}` : 'Host');
+    if (session.winner_id === session.guest_id) return guestProf?.display_name || (guestProf?.handle ? `@${guestProf.handle}` : 'Guest');
+    return 'Winner';
+  })();
   const endHeadline = (() => {
     if (!session || session.status !== 'finished') return '';
     if (session.result_reason === 'checkmate') return 'Checkmate';
     if (session.result_reason === 'stalemate') return 'Stalemate';
     if (session.result_reason === 'insufficient_material') return 'Draw';
     if (isDraw) return 'Draw';
+    if (isSpectator) return `${winnerName} won`;
     return didWin ? 'You won' : 'You lost';
   })();
   const endSubline = (() => {
     if (!session || session.status !== 'finished') return '';
-    if (session.result_reason === 'checkmate') return didWin ? 'You won by checkmate' : 'Opponent won by checkmate';
+    if (session.result_reason === 'checkmate') {
+      if (isSpectator) return `${winnerName} won by checkmate`;
+      return didWin ? 'You won by checkmate' : 'Opponent won by checkmate';
+    }
     if (session.result_reason === 'stalemate') return 'No legal moves left';
     if (session.result_reason === 'insufficient_material') return 'Insufficient material';
     if (isDraw) return 'Match ended in a draw';
@@ -1261,6 +1283,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
 
   const contextSubtitle = (() => {
     if (!session) return 'Loading…';
+    if (isSpectator) return session.status === 'finished' ? 'Spectating · Final' : `Spectating · Move ${session.move_count || 0}`;
     if (session.status === 'waiting') return 'Waiting for opponent';
     if (session.status === 'finished') return `${endHeadline} · ${session.move_count || 0} moves`;
     if (isAiMode) return session.current_turn_user_id === 'kruz-ai' ? 'AI thinking…' : `vs Kruz AI · Move ${session.move_count || 0}`;
@@ -1282,7 +1305,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
               <div style={{ fontSize: 16, fontWeight: 800, letterSpacing: '-0.015em', lineHeight: 1.15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {gameMeta?.label || 'Game'}
               </div>
-              <div style={{ fontSize: 11.5, fontWeight: 550, color: 'var(--ink-muted)' }}>
+              <div style={{ fontSize: 11.5, fontWeight: 550, color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>
                 {contextSubtitle}
               </div>
             </div>
@@ -1307,15 +1330,17 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
                 <ArrowsLeftRight size={16} weight="bold" />
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => void handleRestart()}
-              aria-label="Restart game"
-              title="New game"
-              style={{ width: 32, height: 32, borderRadius: 8, background: 'transparent', color: 'var(--ink-secondary)', border: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-            >
-              <ArrowCounterClockwise size={16} weight="bold" />
-            </button>
+            {!isSpectator && (
+              <button
+                type="button"
+                onClick={() => void handleRestart()}
+                aria-label="Restart game"
+                title="New game"
+                style={{ width: 32, height: 32, borderRadius: 8, background: 'transparent', color: 'var(--ink-secondary)', border: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+              >
+                <ArrowCounterClockwise size={16} weight="bold" />
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -1327,13 +1352,16 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
           </div>
         ) : (
           <>
-            {session.status === 'waiting' && !isHost && (
+            {session.status === 'waiting' && !isHost && !isRoomFull && (
               <button
                 type="button"
                 onClick={async () => {
                   const res = await acceptGameSession(session.id);
                   if (res.ok && res.session) setSession(res.session as GameSessionRecord);
-                  else onToast(res.error || 'Could not join.');
+                  else if (res.full && res.can_spectate) {
+                    onToast('Room is full — spectating live');
+                    void loadSession();
+                  } else onToast(res.error || 'Could not join.');
                 }}
                 style={{ width: '100%', height: 46, borderRadius: 999, background: '#FF4F04', color: '#fff', fontSize: 14.5, fontWeight: 750, border: 'none', cursor: 'pointer' }}
               >
@@ -1348,7 +1376,16 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
               {session.game_type === 'chess' && renderChess()}
             </div>
 
-            {session.status === 'active' && !isAiMode && (
+            {isSpectator && (
+              <div style={{ display: 'flex', justifyContent: 'center' }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '8px 16px', borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', fontSize: 12.5, fontWeight: 700, color: 'var(--ink-secondary)' }}>
+                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: session.status === 'active' ? '#EF4444' : 'var(--ink-muted)' }} />
+                  {session.status === 'active' ? 'Room full · Spectating live' : 'Match ended · Spectator view'}
+                </div>
+              </div>
+            )}
+
+            {session.status === 'active' && !isAiMode && !isSpectator && (
               <div style={{ display: 'flex', gap: 10 }}>
                 <button
                   type="button"
@@ -1391,7 +1428,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
               </div>
             )}
 
-            {session.status === 'finished' && hideEndOverlay && (
+            {session.status === 'finished' && hideEndOverlay && !isSpectator && (
               <button
                 type="button"
                 onClick={() => void handleRestart()}
@@ -1405,7 +1442,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
       </main>
 
       {/* Pawn Promotion Picker */}
-      {promoPending && session?.game_type === 'chess' && (
+      {promoPending && session?.game_type === 'chess' && !isSpectator && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 300, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
           <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-hairline)', borderRadius: 16, padding: 18, width: '100%', maxWidth: 310, textAlign: 'center' }}>
             <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 12 }}>Promote pawn</div>
@@ -1438,13 +1475,15 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
               {endSubline}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 20 }}>
-              <button
-                type="button"
-                onClick={() => void handleRestart()}
-                style={{ width: '100%', height: 44, borderRadius: 999, background: '#FF4F04', color: '#FFFFFF', fontSize: 14, fontWeight: 750, border: 'none', cursor: 'pointer' }}
-              >
-                {isAiMode ? 'Play Again' : 'Rematch'}
-              </button>
+              {!isSpectator && (
+                <button
+                  type="button"
+                  onClick={() => void handleRestart()}
+                  style={{ width: '100%', height: 44, borderRadius: 999, background: '#FF4F04', color: '#FFFFFF', fontSize: 14, fontWeight: 750, border: 'none', cursor: 'pointer' }}
+                >
+                  {isAiMode ? 'Play Again' : 'Rematch'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setHideEndOverlay(true)}

@@ -942,7 +942,7 @@ struct PulseFeedView: View {
                         let tempId = UUID().uuidString
                         let newReply = PulseReplyItem(
                             id: tempId,
-                            authorId: useAnon ? "" : (KruzBackendClient.shared.currentUserId ?? ""),
+                            authorId: KruzBackendClient.shared.currentUserId ?? "",
                             authorName: useAnon ? "Anonymous" : "You",
                             handle: useAnon ? "anonymous" : (userHandle.isEmpty ? "you" : userHandle),
                             initials: useAnon ? "?" : String((userHandle.isEmpty ? "K" : userHandle).prefix(2)).uppercased(),
@@ -1104,7 +1104,7 @@ struct PulseFeedView: View {
                                 .foregroundColor(reply.reposted ? palette.emerald : palette.inkSecondary)
                         }
                         if (!reply.authorId.isEmpty && reply.authorId == KruzBackendClient.shared.currentUserId) ||
-                            (!userHandle.isEmpty && reply.handle.caseInsensitiveCompare(userHandle) == .orderedSame) {
+                            (!reply.anonymousMask && !userHandle.isEmpty && reply.handle.caseInsensitiveCompare(userHandle) == .orderedSame) {
                             Button {
                                 let snapshot = postBinding.wrappedValue.replies
                                 let targetId = reply.id

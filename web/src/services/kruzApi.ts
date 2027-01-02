@@ -533,13 +533,14 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       const replyItems = assemblePulseReplyTree(
         rawComments.map((c: any) => {
           const isAnonC = Boolean(c.anonymous_mask);
-          const ca = !isAnonC && c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, id: c.author_id, name: 'Anonymous', handle: 'anonymous', initials: '?', accentColor: '#2C2C32', avatarUrl: undefined, avatarShape: 'circle' as const, verified: false, isGov: false, affiliatedOrg: undefined, affiliatedOrgAvatarUrl: undefined };
+          const cAuthorId = String(c.author_id || '');
+          const ca = !isAnonC && c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, id: (!isAnonC || (currentUserId && cAuthorId === currentUserId)) ? cAuthorId : '', name: 'Anonymous', handle: 'anonymous', initials: '?', accentColor: '#2C2C32', avatarUrl: undefined, avatarShape: 'circle' as const, verified: false, isGov: false, affiliatedOrg: undefined, affiliatedOrgAvatarUrl: undefined };
           const cid = String(c.id);
           return {
             parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
             item: {
               id: cid,
-              authorId: isAnonC ? '' : String(c.author_id || ''),
+              authorId: !isAnonC || (currentUserId && cAuthorId === currentUserId) ? cAuthorId : '',
               author: {
                 name: isAnonC ? 'Anonymous' : ca.name,
                 handle: isAnonC ? 'anonymous' : ca.handle,
@@ -638,7 +639,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
             parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
             item: {
               id: cid,
-              authorId: cAuthorId,
+              authorId: !isAnonC || (currentUserId && cAuthorId === currentUserId) ? cAuthorId : '',
               author: isAnonC ? 'Anonymous' : (ca?.handle || 'kruz_user'),
               authorAvatarUrl: isAnonC ? undefined : ca?.avatarUrl,
               authorAvatarShape: isAnonC ? undefined : ca?.avatarShape,
@@ -724,7 +725,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
             parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
             item: {
               id: cid,
-              authorId: isAnonC ? '' : cAuthorId,
+              authorId: !isAnonC || (currentUserId && cAuthorId === currentUserId) ? cAuthorId : '',
               user: isAnonC ? 'Anonymous' : (ca?.handle || 'kruz_user'),
               avatarUrl: isAnonC ? undefined : ca?.avatarUrl,
               avatarShape: isAnonC ? 'circle' : ca?.avatarShape,
@@ -2566,7 +2567,7 @@ export async function listFeedRepostedComments(limit = 20): Promise<import('../t
 
 export async function fetchSinglePostByIdWithComments(
   postId: string,
-  _currentUserId?: string | null,
+  currentUserId?: string | null,
 ): Promise<{ kind: 'pulse' | 'squad' | 'reel'; communitySlug?: string; pulse?: PulsePost; squad?: SquadPost; reel?: ReelItem } | null> {
   if (!postId || !/^[0-9a-fA-F-]{36}$/.test(postId)) return null;
   const [postRes, commentRes] = await Promise.all([
@@ -2601,7 +2602,7 @@ export async function fetchSinglePostByIdWithComments(
           parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
           item: {
             id: String(c.id),
-            authorId: isAnon ? '' : cAuthorId,
+            authorId: !isAnon || (currentUserId && cAuthorId === currentUserId) ? cAuthorId : '',
             user: isAnon ? 'Anonymous' : ca.handle,
             initials: isAnon ? '?' : ca.initials,
             color: isAnon ? '#2C2C32' : ca.accentColor,
@@ -2658,7 +2659,7 @@ export async function fetchSinglePostByIdWithComments(
           parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
           item: {
             id: String(c.id),
-            authorId: cAuthorId,
+            authorId: !isAnon || (currentUserId && cAuthorId === currentUserId) ? cAuthorId : '',
             author: isAnon ? 'Anonymous' : ca.handle,
             authorAvatarUrl: isAnon ? undefined : ca.avatarUrl,
             authorAvatarShape: isAnon ? 'circle' : ca.avatarShape,
@@ -2719,11 +2720,12 @@ export async function fetchSinglePostByIdWithComments(
       const ca = !isAnon && c.author
         ? mapProfileRow(c.author)
         : { ...EMPTY_PROFILE, name: 'Anonymous', handle: 'anonymous', initials: '?', accentColor: '#2C2C32', avatarUrl: undefined, avatarShape: 'circle' as const, verified: false, isGov: false, affiliatedOrg: undefined, affiliatedOrgAvatarUrl: undefined };
+      const cAuthorId = String(c.author_id || '');
       return {
         parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
         item: {
           id: String(c.id),
-          authorId: isAnon ? '' : String(c.author_id || ''),
+          authorId: !isAnon || (currentUserId && cAuthorId === currentUserId) ? cAuthorId : '',
           author: ca,
           body: String(c.body || ''),
           timeAgo: relativeTime(c.created_at),
@@ -4585,11 +4587,26 @@ export async function createGameSession(payload: {
   return { ok: d.ok !== false, session: d.session, error: d.error ? String(d.error) : undefined };
 }
 
-export async function acceptGameSession(sessionId: string): Promise<{ ok: boolean; session?: Record<string, any>; error?: string }> {
+export async function acceptGameSession(sessionId: string): Promise<{ ok: boolean; session?: Record<string, any>; error?: string; full?: boolean; can_spectate?: boolean }> {
   const { data, error } = await supabase.rpc('accept_game_session', { p_session_id: sessionId });
   if (error) return { ok: false, error: friendlyError(error, 'Could not join game.') };
   const d = (data || {}) as Record<string, any>;
-  return { ok: d.ok !== false, session: d.session, error: d.error ? String(d.error) : undefined };
+  return {
+    ok: d.ok !== false,
+    session: d.session,
+    error: d.error ? String(d.error) : undefined,
+    full: Boolean(d.full),
+    can_spectate: Boolean(d.can_spectate),
+  };
+}
+
+export async function fetchLiveCampusGames(gameType?: string, campus?: string): Promise<Record<string, any>[]> {
+  const { data, error } = await supabase.rpc('list_live_campus_games', {
+    p_game_type: gameType || null,
+    p_campus: campus && campus !== 'ALL' ? campus : null,
+  });
+  if (error || !Array.isArray(data)) return [];
+  return data as Record<string, any>[];
 }
 
 export async function submitGameMove(payload: {

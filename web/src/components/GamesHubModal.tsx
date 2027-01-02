@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowClockwise, ArrowLeft, CheckCircle, Fire, Globe, Medal, Trophy } from '@phosphor-icons/react';
+import { ArrowClockwise, ArrowLeft, CheckCircle, Eye, Fire, Globe, MagnifyingGlass, Medal, Trophy, Users, X } from '@phosphor-icons/react';
 import {
+  acceptGameSession,
   createGameSession,
   fetchGameLeaderboard,
+  fetchLiveCampusGames,
   fetchMyGames,
   fetchMyGameStats,
   fetchOpenCampusGames,
+  searchProfiles,
 } from '../services/kruzApi';
+import type { UserProfile } from '../types';
 import { createCheckersState } from '../games/checkersEngine';
 import { createChessState } from '../games/chessEngine';
 import { createConnect4State } from '../games/connect4Engine';
@@ -197,22 +201,30 @@ export function GamesHubModal({
   const [openScope, setOpenScope] = useState<'all' | 'campus'>(hasCampus ? 'all' : 'all');
   const [myGames, setMyGames] = useState<Record<string, any>[]>([]);
   const [openGames, setOpenGames] = useState<Record<string, any>[]>([]);
+  const [liveGames, setLiveGames] = useState<Record<string, any>[]>([]);
   const [leaders, setLeaders] = useState<Record<string, any>[]>([]);
   const [myStats, setMyStats] = useState<Record<string, any> | null>(null);
   const [loadingLeaders, setLoadingLeaders] = useState(false);
   const [loadingOpen, setLoadingOpen] = useState(false);
   const [busyType, setBusyType] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [challengePickerGame, setChallengePickerGame] = useState<KruzGameType | null>(null);
+  const [inviteQuery, setInviteQuery] = useState('');
+  const [inviteResults, setInviteResults] = useState<Array<UserProfile & { isFollowing?: boolean }>>([]);
+  const [inviteLoading, setInviteLoading] = useState(false);
 
   const loadHubData = useCallback(async () => {
     setLoadingOpen(true);
-    const [mg, og, st] = await Promise.all([
+    const scopeCampus = openScope === 'campus' && hasCampus ? campus : undefined;
+    const [mg, og, lg, st] = await Promise.all([
       fetchMyGames(),
-      fetchOpenCampusGames(undefined, openScope === 'campus' && hasCampus ? campus : undefined),
+      fetchOpenCampusGames(undefined, scopeCampus),
+      fetchLiveCampusGames(undefined, scopeCampus),
       fetchMyGameStats(),
     ]);
     setMyGames(mg);
     setOpenGames(og);
+    setLiveGames(lg);
     setMyStats(st);
     setLoadingOpen(false);
   }, [campus, hasCampus, openScope]);
@@ -235,6 +247,23 @@ export function GamesHubModal({
     }
   }, [tab, loadLeaderboard, refreshTick]);
 
+  useEffect(() => {
+    if (!challengePickerGame) return;
+    let cancelled = false;
+    setInviteLoading(true);
+    const t = window.setTimeout(() => {
+      void searchProfiles(inviteQuery, 20).then((rows) => {
+        if (cancelled) return;
+        setInviteResults(rows.filter((u) => !currentUserId || u.id !== currentUserId));
+        setInviteLoading(false);
+      });
+    }, inviteQuery.trim() ? 200 : 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [challengePickerGame, inviteQuery, currentUserId]);
+
   const openCountByGame = useMemo(() => {
     const map: Record<string, number> = {};
     for (const gm of openGames) {
@@ -246,13 +275,14 @@ export function GamesHubModal({
 
   const overall = myStats?.overall || null;
 
-  const handleCreate = async (type: KruzGameType) => {
+  const handleCreate = async (type: KruzGameType, guestIdOverride?: string | null) => {
     if (busyType) return;
     setBusyType(type);
+    const targetGuest = guestIdOverride !== undefined ? guestIdOverride : (opponentId ?? null);
     const res = await createGameSession({
       gameType: type,
       conversationId: conversationId ?? null,
-      guestId: opponentId ?? null,
+      guestId: targetGuest,
       initialBoard: initialBoardFor(type),
     });
     setBusyType(null);
@@ -260,7 +290,23 @@ export function GamesHubModal({
       onToast(res.error || 'Could not start game.');
       return;
     }
+    setChallengePickerGame(null);
+    setInviteQuery('');
     onOpenGame(String(res.session.id));
+  };
+
+  const handleJoinOpenGame = async (sessionId: string) => {
+    const res = await acceptGameSession(sessionId);
+    if (res.ok) {
+      onOpenGame(sessionId);
+      return;
+    }
+    if (res.full && res.can_spectate) {
+      onToast('Room is full — spectating live');
+      onOpenGame(sessionId);
+      return;
+    }
+    onToast(res.error || 'Could not join match.');
   };
 
   const handleOpenPlayer = (handle?: string) => {
@@ -306,7 +352,7 @@ export function GamesHubModal({
         <div style={{ maxWidth: 640, margin: '0 auto', display: 'flex', padding: '0 16px' }}>
           {([
             ['play', 'Play'],
-            ['open', openGames.length > 0 ? `Open (${openGames.length})` : 'Open'],
+            ['open', openGames.length + liveGames.length > 0 ? `Open (${openGames.length + liveGames.length})` : 'Open'],
             ['board', 'Rankings'],
           ] as const).map(([id, label]) => {
             const active = tab === id;
@@ -324,6 +370,7 @@ export function GamesHubModal({
                   color: active ? 'var(--ink-primary)' : 'var(--ink-muted)',
                   fontSize: 13.5,
                   fontWeight: active ? 750 : 600,
+                  whiteSpace: 'nowrap',
                   cursor: 'pointer',
                 }}
               >
@@ -355,25 +402,25 @@ export function GamesHubModal({
                     <div style={{ fontSize: 17, fontWeight: 850, fontVariantNumeric: 'tabular-nums', color: '#FF4F04' }}>
                       {overall.rating ?? 1200}
                     </div>
-                    <div style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 600 }}>Rating</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Rating</div>
                   </div>
                   <div>
                     <div style={{ fontSize: 17, fontWeight: 850, fontVariantNumeric: 'tabular-nums' }}>
                       {overall.wins ?? 0}-{overall.losses ?? 0}
                     </div>
-                    <div style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 600 }}>W-L</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>W-L</div>
                   </div>
                   <div>
                     <div style={{ fontSize: 17, fontWeight: 850, fontVariantNumeric: 'tabular-nums' }}>
                       {overall.win_rate ?? 0}%
                     </div>
-                    <div style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 600 }}>Win rate</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Win rate</div>
                   </div>
                   <div>
                     <div style={{ fontSize: 17, fontWeight: 850, fontVariantNumeric: 'tabular-nums' }}>
                       {overall.global_rank ? `#${overall.global_rank}` : '—'}
                     </div>
-                    <div style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 600 }}>Rank</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Rank</div>
                   </div>
                 </div>
               </div>
@@ -391,64 +438,79 @@ export function GamesHubModal({
                     key={g.id}
                     style={{
                       display: 'flex',
-                      alignItems: 'center',
-                      gap: 14,
+                      flexDirection: 'column',
+                      gap: 12,
                       padding: '14px 16px',
                       borderBottom: '1px solid var(--border-hairline)',
                     }}
                   >
-                    <MiniGamePreview gameId={g.id} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 15.5, fontWeight: 800, letterSpacing: '-0.015em', color: 'var(--ink-primary)' }}>{g.label}</span>
-                        <span style={{ fontSize: 10, fontWeight: 750, padding: '2px 6px', borderRadius: 6, background: 'var(--bg-subtle)', color: 'var(--ink-secondary)', border: '1px solid var(--border-hairline)' }}>
-                          {GAME_TAGS[g.id]}
-                        </span>
-                        {liveOpen > 0 && (
-                          <span style={{ fontSize: 10, fontWeight: 750, padding: '2px 6px', borderRadius: 6, background: 'rgba(255,79,4,0.12)', color: '#FF4F04' }}>
-                            {liveOpen} open
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                      <MiniGamePreview gameId={g.id} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap', minWidth: 0 }}>
+                          <span style={{ fontSize: 16, fontWeight: 800, letterSpacing: '-0.015em', color: 'var(--ink-primary)', whiteSpace: 'nowrap' }}>
+                            {g.label}
                           </span>
+                          <span style={{ fontSize: 10.5, fontWeight: 750, padding: '2px 7px', borderRadius: 6, background: 'var(--bg-subtle)', color: 'var(--ink-secondary)', border: '1px solid var(--border-hairline)', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                            {GAME_TAGS[g.id]}
+                          </span>
+                          {liveOpen > 0 && (
+                            <span style={{ fontSize: 10.5, fontWeight: 750, padding: '2px 7px', borderRadius: 6, background: 'rgba(255,79,4,0.12)', color: '#FF4F04', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                              {liveOpen} open
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {busyType === g.id ? 'Creating match…' : GAME_SUBTITLES[g.id]}
+                        </div>
+                        {myGameStat && (
+                          <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 3, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                            {myGameStat.rating} ELO · {myGameStat.wins}W {myGameStat.losses}L {myGameStat.draws}D
+                          </div>
                         )}
                       </div>
-                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>
-                        {busyType === g.id ? 'Creating match…' : GAME_SUBTITLES[g.id]}
-                      </div>
-                      {myGameStat && (
-                        <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginTop: 3, fontVariantNumeric: 'tabular-nums' }}>
-                          {myGameStat.rating} ELO · {myGameStat.wins}W {myGameStat.losses}L {myGameStat.draws}D
-                        </div>
-                      )}
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 70 }}>
                       <button
                         type="button"
                         onClick={() => onOpenGame(`ai:${g.id}`)}
                         style={{
-                          height: 33,
-                          padding: '0 12px',
+                          flex: 1,
+                          height: 35,
+                          padding: '0 14px',
                           borderRadius: 999,
                           background: 'transparent',
                           color: 'var(--ink-primary)',
                           fontSize: 12.5,
                           fontWeight: 650,
+                          whiteSpace: 'nowrap',
                           border: '1px solid var(--border-hairline)',
                           cursor: 'pointer',
                         }}
                       >
-                        Solo
+                        Solo vs AI
                       </button>
                       <button
                         type="button"
                         disabled={Boolean(busyType)}
-                        onClick={() => void handleCreate(g.id)}
+                        onClick={() => {
+                          if (conversationId) {
+                            void handleCreate(g.id);
+                          } else {
+                            setInviteQuery('');
+                            setChallengePickerGame(g.id);
+                          }
+                        }}
                         style={{
-                          height: 33,
-                          padding: '0 14px',
+                          flex: 1.15,
+                          height: 35,
+                          padding: '0 16px',
                           borderRadius: 999,
                           background: '#FF4F04',
                           color: '#FFFFFF',
                           fontSize: 12.5,
                           fontWeight: 750,
+                          whiteSpace: 'nowrap',
                           border: 'none',
                           cursor: busyType ? 'wait' : 'pointer',
                         }}
@@ -564,49 +626,109 @@ export function GamesHubModal({
                 })}
               </div>
             )}
-            {loadingOpen && openGames.length === 0 ? (
+            {loadingOpen && openGames.length === 0 && liveGames.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '56px 24px', color: 'var(--ink-muted)', fontSize: 14 }}>
-                Finding open matches…
-              </div>
-            ) : openGames.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '56px 24px', color: 'var(--ink-muted)', fontSize: 14 }}>
-                No open matches {openScope === 'campus' && hasCampus ? `in ${campus}` : 'right now'}. Start one from Play!
+                Finding open & live matches…
               </div>
             ) : (
-              openGames.map((gm) => {
-                const gt = String(gm.game_type) as KruzGameType;
-                const meta = KRUZ_GAMES.find((x) => x.id === gt);
-                return (
-                  <div
-                    key={String(gm.id)}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 12,
-                      padding: '14px 16px',
-                      borderBottom: '1px solid var(--border-hairline)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-                      <MiniGamePreview gameId={gt} />
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 14.5, fontWeight: 750 }}>{meta?.label || gt.toUpperCase()}</div>
-                        <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 1 }}>
-                          @{gm.host?.handle || 'student'} · {gm.host?.campus || campus}
-                        </div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenGame(String(gm.id))}
-                      style={{ height: 33, padding: '0 16px', borderRadius: 999, background: '#FF4F04', color: '#FFFFFF', fontSize: 12.5, fontWeight: 750, border: 'none', cursor: 'pointer', flexShrink: 0 }}
-                    >
-                      Join
-                    </button>
+              <>
+                <div style={{ padding: '12px 16px 6px', fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  Open lobbies
+                </div>
+                {openGames.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '26px 24px', color: 'var(--ink-muted)', fontSize: 13.5, borderBottom: '1px solid var(--border-hairline)' }}>
+                    No open matches {openScope === 'campus' && hasCampus ? `in ${campus}` : 'right now'}. Start one from Play!
                   </div>
-                );
-              })
+                ) : (
+                  openGames.map((gm) => {
+                    const gt = String(gm.game_type) as KruzGameType;
+                    const meta = KRUZ_GAMES.find((x) => x.id === gt);
+                    return (
+                      <div
+                        key={String(gm.id)}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 12,
+                          padding: '14px 16px',
+                          borderBottom: '1px solid var(--border-hairline)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                          <MiniGamePreview gameId={gt} />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 14.5, fontWeight: 750, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {meta?.label || gt.toUpperCase()}
+                            </div>
+                            <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              @{gm.host?.handle || 'student'} · {gm.host?.campus || campus}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleJoinOpenGame(String(gm.id))}
+                          style={{ height: 33, padding: '0 16px', borderRadius: 999, background: '#FF4F04', color: '#FFFFFF', fontSize: 12.5, fontWeight: 750, whiteSpace: 'nowrap', border: 'none', cursor: 'pointer', flexShrink: 0 }}
+                        >
+                          Join
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+
+                {liveGames.length > 0 && (
+                  <>
+                    <div style={{ padding: '18px 16px 6px', fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#EF4444' }} />
+                      Live matches · Spectate
+                    </div>
+                    {liveGames.map((gm) => {
+                      const gt = String(gm.game_type) as KruzGameType;
+                      const meta = KRUZ_GAMES.find((x) => x.id === gt);
+                      const hostLabel = gm.host?.display_name || (gm.host?.handle ? `@${gm.host.handle}` : 'Host');
+                      const guestLabel = gm.guest?.display_name || (gm.guest?.handle ? `@${gm.guest.handle}` : 'Guest');
+                      return (
+                        <div
+                          key={`live-${String(gm.id)}`}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 12,
+                            padding: '14px 16px',
+                            borderBottom: '1px solid var(--border-hairline)',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                            <MiniGamePreview gameId={gt} />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <span style={{ fontSize: 14.5, fontWeight: 750, whiteSpace: 'nowrap' }}>{meta?.label || gt.toUpperCase()}</span>
+                                <span style={{ fontSize: 10, fontWeight: 750, padding: '2px 6px', borderRadius: 6, background: 'var(--bg-subtle)', color: 'var(--ink-secondary)', border: '1px solid var(--border-hairline)', whiteSpace: 'nowrap' }}>
+                                  Full
+                                </span>
+                              </div>
+                              <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {hostLabel} vs {guestLabel} · Move {gm.move_count ?? 0}
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onOpenGame(String(gm.id))}
+                            style={{ height: 33, padding: '0 13px', borderRadius: 999, background: 'transparent', color: 'var(--ink-primary)', fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap', border: '1px solid var(--border-hairline)', display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', flexShrink: 0 }}
+                          >
+                            <Eye size={14} weight="bold" />
+                            Spectate
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
+              </>
             )}
           </div>
         )}
@@ -834,6 +956,146 @@ export function GamesHubModal({
           </div>
         )}
       </main>
+
+      {challengePickerGame && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 290,
+            background: 'rgba(8,8,12,0.62)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+          onClick={() => setChallengePickerGame(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 440,
+              maxHeight: '82vh',
+              background: 'var(--bg-canvas)',
+              border: '1px solid var(--border-hairline)',
+              borderRadius: 20,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.48)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderBottom: '1px solid var(--border-hairline)' }}>
+              <div style={{ fontSize: 16, fontWeight: 800 }}>
+                Challenge · {KRUZ_GAMES.find((x) => x.id === challengePickerGame)?.label || 'Game'}
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setChallengePickerGame(null)}
+                style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--bg-subtle)', border: 'none', color: 'var(--ink-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+              >
+                <X size={16} weight="bold" />
+              </button>
+            </div>
+
+            <div style={{ padding: 14, borderBottom: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <button
+                type="button"
+                disabled={Boolean(busyType)}
+                onClick={() => void handleCreate(challengePickerGame, null)}
+                style={{
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  padding: '12px 14px',
+                  borderRadius: 14,
+                  background: 'rgba(255,79,4,0.1)',
+                  border: '1px solid rgba(255,79,4,0.3)',
+                  color: 'var(--ink-primary)',
+                  cursor: busyType ? 'wait' : 'pointer',
+                  textAlign: 'left',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
+                  <span style={{ width: 38, height: 38, borderRadius: '50%', background: '#FF4F04', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Users size={18} weight="bold" />
+                  </span>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 14, fontWeight: 800 }}>Open Lobby</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Post an open table anyone can join</div>
+                  </div>
+                </div>
+                <span style={{ fontSize: 12, fontWeight: 750, color: '#FF4F04', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                  {busyType === challengePickerGame ? 'Creating…' : 'Create'}
+                </span>
+              </button>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 42, padding: '0 14px', borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
+                <MagnifyingGlass size={16} color="var(--ink-muted)" />
+                <input
+                  type="text"
+                  value={inviteQuery}
+                  onChange={(e) => setInviteQuery(e.target.value)}
+                  placeholder="Search anyone on Kruz by name or @handle…"
+                  autoFocus
+                  style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 13.5 }}
+                />
+              </div>
+            </div>
+
+            <div style={{ flex: 1, overflowY: 'auto', padding: '6px 0' }}>
+              {inviteLoading ? (
+                <div style={{ textAlign: 'center', padding: '32px 16px', color: 'var(--ink-muted)', fontSize: 13.5 }}>
+                  Searching players…
+                </div>
+              ) : inviteResults.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '32px 16px', color: 'var(--ink-muted)', fontSize: 13.5 }}>
+                  No players found. Try another handle or create an Open Lobby.
+                </div>
+              ) : (
+                inviteResults.map((u) => (
+                  <div
+                    key={u.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '10px 16px',
+                      borderBottom: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                      <PlayerAvatar url={u.avatarUrl} name={u.name || u.handle} tier={u.subscriptionTier} shape={u.avatarShape} size={38} />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 14, fontWeight: 750, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {u.name || u.handle}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          @{u.handle}{u.campus && u.campus !== 'ALL' ? ` · ${u.campus}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyType)}
+                      onClick={() => void handleCreate(challengePickerGame, u.id)}
+                      style={{ height: 32, padding: '0 14px', borderRadius: 999, background: '#FF4F04', color: '#FFFFFF', fontSize: 12, fontWeight: 750, whiteSpace: 'nowrap', border: 'none', cursor: busyType ? 'wait' : 'pointer', flexShrink: 0 }}
+                    >
+                      Invite
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

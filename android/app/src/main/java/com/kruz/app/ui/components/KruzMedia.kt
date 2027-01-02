@@ -391,6 +391,13 @@ fun KruzMediaImage(
                             }
                         }
                     }
+                    url.startsWith("file:///android_asset/") -> {
+                        val assetPath = url.removePrefix("file:///android_asset/").substringBefore('?').substringBefore('#')
+                        decodeSampledStream(
+                            openStream = { ctx.assets.open(assetPath) },
+                            maxDim = effectiveMaxDim,
+                        )?.asImageBitmap()
+                    }
                     url.startsWith("file://") || url.startsWith("/") -> {
                         val path = if (url.startsWith("file://")) Uri.parse(url).path else url
                         if (!path.isNullOrBlank()) {

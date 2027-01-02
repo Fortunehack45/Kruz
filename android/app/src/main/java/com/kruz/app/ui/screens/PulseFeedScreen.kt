@@ -338,7 +338,7 @@ fun PulseFeedScreen(
         parentReplyId: String? = null,
     ): List<KruzMenuAction> {
         val isSelf = (!currentUserId.isNullOrBlank() && reply.authorId == currentUserId) ||
-            (currentUserHandle.isNotBlank() && normHandle(reply.handle) == normHandle(currentUserHandle))
+            (!reply.anonymousMask && currentUserHandle.isNotBlank() && normHandle(reply.handle) == normHandle(currentUserHandle))
         return buildList {
             if (isSelf) {
                 add(
@@ -357,12 +357,14 @@ fun PulseFeedScreen(
                 },
             )
             if (!isSelf) {
-                add(
-                    KruzMenuAction("Mute @${reply.handle}", KruzIcons.User) {
-                        mutedHandles = mutedHandles + reply.handle
-                        onToast("Muted @${reply.handle}")
-                    },
-                )
+                if (!reply.anonymousMask) {
+                    add(
+                        KruzMenuAction("Mute @${reply.handle}", KruzIcons.User) {
+                            mutedHandles = mutedHandles + reply.handle
+                            onToast("Muted @${reply.handle}")
+                        },
+                    )
+                }
                 add(KruzMenuAction("Report reply", KruzIcons.FlagFill, destructive = true) { onToast("Report submitted") })
             }
         }

@@ -3912,6 +3912,15 @@ object KruzSupabaseClient {
         }.getOrDefault(JSONArray())
     }
 
+    suspend fun listLiveCampusGames(gameType: String? = null, campus: String? = null): JSONArray = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject()
+            if (!gameType.isNullOrBlank()) body.put("p_game_type", gameType)
+            if (!campus.isNullOrBlank() && campus != "ALL") body.put("p_campus", campus)
+            JSONArray(rpc("list_live_campus_games", body).getOrNull().orEmpty().ifBlank { "[]" })
+        }.getOrDefault(JSONArray())
+    }
+
     suspend fun listGameLeaderboard(
         gameType: String = "all",
         campus: String? = null,

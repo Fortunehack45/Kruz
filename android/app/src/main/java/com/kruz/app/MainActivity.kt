@@ -2792,13 +2792,15 @@ fun KruzAppRoot(
                             val ca = co.optJSONObject("author")
                             val cId = co.optString("id")
                             val cAnon = co.optBoolean("anonymous_mask", false)
+                            val cAuthorId = KruzSupabaseClient.optClean(co, "author_id").orEmpty()
+                            val myUid = KruzSupabaseClient.currentUserId.orEmpty()
                             val cHandle = if (cAnon) "anonymous" else (ca?.let { KruzSupabaseClient.optClean(it, "handle") } ?: "kruz_user")
                             val cName = if (cAnon) "Anonymous" else (ca?.let { KruzSupabaseClient.optClean(it, "display_name") ?: cHandle } ?: cHandle)
                             val cTier = if (cAnon) SubscriptionTier.FREE else parseTier(ca?.let { KruzSupabaseClient.optClean(it, "account_tier") })
                             val cMedia = KruzSupabaseClient.optClean(co, "media_url")
                             val item = PulseReplyItem(
                                 id = cId,
-                                authorId = if (cAnon) "" else KruzSupabaseClient.optClean(co, "author_id").orEmpty(),
+                                authorId = if (!cAnon || (myUid.isNotBlank() && cAuthorId == myUid)) cAuthorId else "",
                                 authorName = cName,
                                 handle = cHandle,
                                 initials = if (cAnon) "?" else cName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
@@ -2915,11 +2917,12 @@ fun KruzAppRoot(
                             val cId = co.optString("id")
                             val cAuthorId = KruzSupabaseClient.optClean(co, "author_id").orEmpty()
                             val cAnon = co.optBoolean("anonymous_mask", false)
+                            val myUid = KruzSupabaseClient.currentUserId.orEmpty()
                             val cHandle = if (cAnon) "Anonymous" else (ca?.let { KruzSupabaseClient.optClean(it, "handle") } ?: "kruz_user")
                             val cTier = if (cAnon) SubscriptionTier.FREE else parseTier(ca?.let { KruzSupabaseClient.optClean(it, "account_tier") })
                             val item = SquadCommentItem(
                                 id = cId,
-                                authorId = cAuthorId,
+                                authorId = if (!cAnon || (myUid.isNotBlank() && cAuthorId == myUid)) cAuthorId else "",
                                 author = cHandle,
                                 authorAvatarUrl = if (cAnon) null else ca?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
                                 authorIsSquare = !cAnon && cTier.isOrg && ca?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square",
@@ -2993,7 +2996,9 @@ fun KruzAppRoot(
                             val ca = co.optJSONObject("author")
                             val cId = co.optString("id")
                             val cAnon = co.optBoolean("anonymous_mask", false)
-                            val cAuthorId = if (cAnon) "" else KruzSupabaseClient.optClean(co, "author_id").orEmpty()
+                            val rawAuthorId = KruzSupabaseClient.optClean(co, "author_id").orEmpty()
+                            val myUid = KruzSupabaseClient.currentUserId.orEmpty()
+                            val cAuthorId = if (!cAnon || (myUid.isNotBlank() && rawAuthorId == myUid)) rawAuthorId else ""
                             val cHandle = if (cAnon) "Anonymous" else (ca?.let { KruzSupabaseClient.optClean(it, "handle") } ?: "kruz_user")
                             val cName = if (cAnon) "Anonymous" else (ca?.let { KruzSupabaseClient.optClean(it, "display_name") ?: cHandle } ?: cHandle)
                             val cTier = if (cAnon) SubscriptionTier.FREE else parseTier(ca?.let { KruzSupabaseClient.optClean(it, "account_tier") })
@@ -3608,7 +3613,9 @@ fun KruzAppRoot(
                                 val ca = co.optJSONObject("author")
                                 val cId = co.optString("id")
                                 val cAnon = co.optBoolean("anonymous_mask", false)
-                                val cAuthorId = if (cAnon) "" else KruzSupabaseClient.optClean(co, "author_id").orEmpty()
+                                val rawAuthorId = KruzSupabaseClient.optClean(co, "author_id").orEmpty()
+                                val myUid = KruzSupabaseClient.currentUserId.orEmpty()
+                                val cAuthorId = if (!cAnon || (myUid.isNotBlank() && rawAuthorId == myUid)) rawAuthorId else ""
                                 val cHandle = if (cAnon) "Anonymous" else (ca?.let { KruzSupabaseClient.optClean(it, "handle") } ?: "kruz_user")
                                 val cName = if (cAnon) "Anonymous" else (ca?.let { KruzSupabaseClient.optClean(it, "display_name") ?: cHandle } ?: cHandle)
                                 val cTier = if (cAnon) SubscriptionTier.FREE else parseTier(ca?.let { KruzSupabaseClient.optClean(it, "account_tier") })
@@ -3673,11 +3680,12 @@ fun KruzAppRoot(
                                 val cId = co.optString("id")
                                 val cAuthorId = KruzSupabaseClient.optClean(co, "author_id").orEmpty()
                                 val cAnon = co.optBoolean("anonymous_mask", false)
+                                val myUid = KruzSupabaseClient.currentUserId.orEmpty()
                                 val cHandle = if (cAnon) "Anonymous" else (ca?.let { KruzSupabaseClient.optClean(it, "handle") } ?: "kruz_user")
                                 val cTier = if (cAnon) SubscriptionTier.FREE else parseTier(ca?.let { KruzSupabaseClient.optClean(it, "account_tier") })
                                 val item = SquadCommentItem(
                                     id = cId,
-                                    authorId = cAuthorId,
+                                    authorId = if (!cAnon || (myUid.isNotBlank() && cAuthorId == myUid)) cAuthorId else "",
                                     author = cHandle,
                                     authorAvatarUrl = if (cAnon) null else ca?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
                                     authorIsSquare = !cAnon && cTier.isOrg && ca?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square",
@@ -3731,13 +3739,15 @@ fun KruzAppRoot(
                                 val ca = co.optJSONObject("author")
                                 val cId = co.optString("id")
                                 val cAnon = co.optBoolean("anonymous_mask", false)
+                                val cAuthorId = KruzSupabaseClient.optClean(co, "author_id").orEmpty()
+                                val myUid = KruzSupabaseClient.currentUserId.orEmpty()
                                 val cHandle = if (cAnon) "anonymous" else (ca?.let { KruzSupabaseClient.optClean(it, "handle") } ?: "kruz_user")
                                 val cName = if (cAnon) "Anonymous" else (ca?.let { KruzSupabaseClient.optClean(it, "display_name") ?: cHandle } ?: cHandle)
                                 val cTier = if (cAnon) SubscriptionTier.FREE else parseTier(ca?.let { KruzSupabaseClient.optClean(it, "account_tier") })
                                 val cMedia = KruzSupabaseClient.optClean(co, "media_url")
                                 val item = PulseReplyItem(
                                     id = cId,
-                                    authorId = if (cAnon) "" else KruzSupabaseClient.optClean(co, "author_id").orEmpty(),
+                                    authorId = if (!cAnon || (myUid.isNotBlank() && cAuthorId == myUid)) cAuthorId else "",
                                     authorName = cName,
                                     handle = cHandle,
                                     initials = if (cAnon) "?" else cName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
@@ -5390,7 +5400,7 @@ fun KruzAppRoot(
                                 val tempId = "r-${System.currentTimeMillis()}"
                                 val entry = PulseReplyItem(
                                     id = tempId,
-                                    authorId = if (anonymousMask) "" else KruzSupabaseClient.currentUserId.orEmpty(),
+                                    authorId = KruzSupabaseClient.currentUserId.orEmpty(),
                                     authorName = if (anonymousMask) "Anonymous" else userName.ifBlank { "You" },
                                     handle = if (anonymousMask) "anonymous" else selfHandle.ifBlank { "you" },
                                     initials = if (anonymousMask) "?" else userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).ifBlank { "K" },
@@ -6200,7 +6210,7 @@ fun KruzAppRoot(
                                             val tempId = "rc-${System.currentTimeMillis()}"
                                             val entry = ReelCommentItem(
                                                 id = tempId,
-                                                authorId = if (anonymousMask) "" else KruzSupabaseClient.currentUserId.orEmpty(),
+                                                authorId = KruzSupabaseClient.currentUserId.orEmpty(),
                                                 user = if (anonymousMask) "Anonymous" else selfHandle.ifBlank { "you" },
                                                 initials = if (anonymousMask) "?" else userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).ifBlank { "K" },
                                                 accentHex = if (anonymousMask) 0xFF2C2C32 else 0xFF2E323B,
