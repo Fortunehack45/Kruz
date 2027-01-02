@@ -3289,6 +3289,7 @@ export function ChatHubView({
       {showGamesHub && (
         <GamesHubModal
           campus={campus}
+          currentUserId={authUserId || ''}
           conversationId={openThread?.id || null}
           onOpenGame={(sid) => {
             setShowGamesHub(false);

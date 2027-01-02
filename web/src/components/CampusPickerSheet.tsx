@@ -42,8 +42,9 @@ export function CampusLogoBadge({
 }) {
   const [stage, setStage] = useState<'direct' | 'proxy' | 'failed'>('direct');
   useEffect(() => { setStage('direct'); }, [logoUrl, code]);
-  const proxyUrl = code && code !== 'ALL' ? `https://kruz-production.up.railway.app/v1/campus-logo/${encodeURIComponent(code.toUpperCase())}` : '';
-  const activeSrc = stage === 'direct' ? (logoUrl || '').trim() : stage === 'proxy' ? proxyUrl : '';
+  const cleanLogo = (logoUrl || '').trim();
+  const proxyUrl = cleanLogo && code && code !== 'ALL' ? `https://kruz-production.up.railway.app/v1/campus-logo/${encodeURIComponent(code.toUpperCase())}` : '';
+  const activeSrc = stage === 'direct' ? cleanLogo : stage === 'proxy' ? proxyUrl : '';
   const hasLogo = Boolean(activeSrc && stage !== 'failed');
   const mono = campusMonogram(code, name);
   const radius = Math.round(size * 0.28);

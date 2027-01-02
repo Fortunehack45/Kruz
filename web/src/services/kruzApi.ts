@@ -4634,14 +4634,32 @@ export async function fetchOpenCampusGames(gameType?: string, campus?: string): 
   return data;
 }
 
-export async function fetchGameLeaderboard(gameType: string, campus?: string): Promise<Record<string, any>[]> {
+export async function fetchGameLeaderboard(
+  gameType: string = 'all',
+  campus?: string | null,
+  limit = 50,
+): Promise<Record<string, any>[]> {
   const { data, error } = await supabase.rpc('list_game_leaderboard', {
-    p_game_type: gameType,
+    p_game_type: gameType || 'all',
     p_campus: campus && campus !== 'ALL' ? campus : null,
-    p_limit: 25,
+    p_limit: limit,
   });
   if (error || !Array.isArray(data)) return [];
   return data;
+}
+
+export async function fetchMyGameStats(): Promise<Record<string, any> | null> {
+  const { data, error } = await supabase.rpc('get_my_game_stats');
+  if (error || !data) return null;
+  return data as Record<string, any>;
+}
+
+export async function fetchGameSessionDetail(sessionId: string): Promise<Record<string, any> | null> {
+  if (!sessionId) return null;
+  const { data, error } = await supabase.rpc('get_game_session_detail', { p_session_id: sessionId });
+  if (!error && data) return data as Record<string, any>;
+  const fallback = await supabase.from('game_sessions').select('*').eq('id', sessionId).single();
+  return fallback.data ? (fallback.data as Record<string, any>) : null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -3,6 +3,7 @@ import { ArrowCounterClockwise, ArrowLeft, ArrowsLeftRight, Cube, Crown, Flag, H
 import { supabase } from '../services/supabase';
 import {
   acceptGameSession,
+  fetchGameSessionDetail,
   offerOrRespondDraw,
   resignGameSession,
   restartGameSession,
@@ -155,6 +156,54 @@ function ConfettiBurst({ active }: { active: boolean }) {
   );
 }
 
+function formatClock(ms: number): string {
+  const safe = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+function BoardAvatar({
+  profile,
+  isAi,
+  fallback,
+}: {
+  profile?: { display_name?: string; handle?: string; avatar_url?: string; avatar_shape?: string; account_tier?: string };
+  isAi?: boolean;
+  fallback: string;
+}) {
+  const [err, setErr] = useState(false);
+  useEffect(() => { setErr(false); }, [profile?.avatar_url]);
+  const sq = String(profile?.account_tier || '').toLowerCase().startsWith('org_')
+    && String(profile?.avatar_shape || '').toLowerCase() === 'square';
+  const label = isAi ? 'AI' : (profile?.display_name || profile?.handle || fallback).trim().charAt(0).toUpperCase();
+  return (
+    <span
+      style={{
+        width: 30,
+        height: 30,
+        borderRadius: sq ? 7 : '50%',
+        overflow: 'hidden',
+        background: isAi ? '#FF4F04' : 'var(--bg-subtle)',
+        color: isAi ? '#FFFFFF' : 'var(--ink-primary)',
+        border: isAi ? 'none' : '1px solid var(--border-hairline)',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        fontSize: isAi ? 10 : 12,
+        fontWeight: 850,
+        flexShrink: 0,
+      }}
+    >
+      {!isAi && profile?.avatar_url && !err ? (
+        <img src={profile.avatar_url} alt={fallback} onError={() => setErr(true)} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+      ) : (
+        label
+      )}
+    </span>
+  );
+}
+
 /**
  * Full-screen standalone 3D Game Board page — Kruz × Lichess editorial design.
  * Supports instant optimistic multiplayer (Supabase Realtime) AND zero-lag Solo vs Kruz AI.
@@ -168,16 +217,27 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
   );
   const [loading, setLoading] = useState(!isAiMode);
   const [selected, setSelected] = useState<number | null>(null);
+  const [hoverCol, setHoverCol] = useState<number | null>(null);
   const [is3d, setIs3d] = useState(true);
   const [manualFlip, setManualFlip] = useState(false);
   const [promoPending, setPromoPending] = useState<{ from: number; to: number } | null>(null);
   const [hideEndOverlay, setHideEndOverlay] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [series, setSeries] = useState({ me: 0, opp: 0, draw: 0 });
+  const countedFinishRef = useRef<string>('');
   const pendingLocalSeqRef = useRef(0);
+  const historyScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const mergeProfiles = (incoming: GameSessionRecord, prev: GameSessionRecord | null): GameSessionRecord => ({
+    ...incoming,
+    host: incoming.host || prev?.host,
+    guest: incoming.guest || prev?.guest,
+  });
 
   const loadSession = async () => {
-    const { data } = await supabase.from('game_sessions').select('*').eq('id', sessionId).single();
-    if (data) setSession(data as GameSessionRecord);
+    const data = await fetchGameSessionDetail(sessionId);
+    if (data) setSession((prev) => mergeProfiles(data as GameSessionRecord, prev));
     setLoading(false);
   };
 
@@ -201,9 +261,12 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
               setHideEndOverlay(false);
             }
             if ((incoming.move_count ?? 0) >= pendingLocalSeqRef.current || incoming.status === 'finished' || incoming.move_count === 0) {
-              setSession(incoming);
+              setSession((prev) => mergeProfiles(incoming, prev));
               setSelected(null);
               pendingLocalSeqRef.current = incoming.move_count ?? 0;
+              if (incoming.guest_id && !incoming.guest) {
+                void loadSession();
+              }
             }
           }
         },
@@ -213,6 +276,28 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
       void supabase.removeChannel(channel);
     };
   }, [sessionId, isAiMode, aiGameType, currentUserId]);
+
+  useEffect(() => {
+    if (!session || session.status !== 'active' || (session.time_control_sec || 0) <= 0 || isAiMode) return;
+    const t = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => window.clearInterval(t);
+  }, [session?.status, session?.time_control_sec, isAiMode]);
+
+  useEffect(() => {
+    if (!session || session.status !== 'finished') return;
+    const key = `${session.id}:${session.move_count}:${session.winner_id || 'draw'}:${session.result_reason || ''}`;
+    if (countedFinishRef.current === key) return;
+    countedFinishRef.current = key;
+    setSeries((s) => {
+      if (!session.winner_id) return { ...s, draw: s.draw + 1 };
+      return session.winner_id === currentUserId ? { ...s, me: s.me + 1 } : { ...s, opp: s.opp + 1 };
+    });
+  }, [session?.status, session?.winner_id, session?.move_count, session?.id, session?.result_reason, currentUserId]);
+
+  useEffect(() => {
+    const el = historyScrollRef.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [session?.move_count]);
 
   const isHost = Boolean(session && session.host_id === currentUserId);
   const isMyTurn = Boolean(session && session.status === 'active' && session.current_turn_user_id === currentUserId);
@@ -388,146 +473,274 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
     [chessState?.board],
   );
 
+  const hostProf = session?.host;
+  const guestProf = session?.guest;
+  const myProfile = isHost ? hostProf : guestProf;
+  const oppProfile = isHost ? guestProf : hostProf;
+  const oppName = isAiMode
+    ? 'Kruz AI'
+    : oppProfile?.display_name || (oppProfile?.handle ? `@${oppProfile.handle}` : isHost ? 'Opponent' : 'Challenger');
+  const myName = myProfile?.display_name || 'You';
+  const myRating = !isAiMode && typeof myProfile?.rating === 'number' ? myProfile.rating : undefined;
+  const oppRating = !isAiMode && typeof oppProfile?.rating === 'number' ? oppProfile.rating : undefined;
+
+  const hasClock = Boolean(session && !isAiMode && (session.time_control_sec || 0) > 0);
+  const elapsedTurnMs = session?.status === 'active' && session.turn_started_at
+    ? Math.max(0, nowMs - Date.parse(session.turn_started_at))
+    : 0;
+  const hostClockMs = session ? Math.max(0, (session.host_time_ms || 0) - (session.current_turn_user_id === session.host_id ? elapsedTurnMs : 0)) : 0;
+  const guestClockMs = session ? Math.max(0, (session.guest_time_ms || 0) - (session.current_turn_user_id === session.guest_id ? elapsedTurnMs : 0)) : 0;
+  const myClockMs = isHost ? hostClockMs : guestClockMs;
+  const oppClockMs = isHost ? guestClockMs : hostClockMs;
+
   const renderPlayerStrip = ({
     name,
+    profile,
+    isAi,
+    rating,
     isActive,
     swatchColor,
     swatchBorder,
     captured,
     materialAdv,
     inCheckBadge,
+    metaBadge,
+    clockMs,
   }: {
     name: string;
+    profile?: GameSessionRecord['host'];
+    isAi?: boolean;
+    rating?: number;
     isActive: boolean;
     swatchColor: string;
     swatchBorder?: string;
     captured?: ChessPiece[];
     materialAdv?: number;
     inCheckBadge?: boolean;
-  }) => (
-    <div
-      style={{
-        width: '100%',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 10,
-        padding: '2px 2px',
-        minHeight: 28,
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-        <span
-          style={{
-            width: 12,
-            height: 12,
-            borderRadius: 3,
-            background: swatchColor,
-            border: swatchBorder || '1px solid var(--border-hairline)',
-            flexShrink: 0,
-          }}
-        />
-        <span style={{ fontSize: 13.5, fontWeight: isActive ? 800 : 650, color: isActive ? 'var(--ink-primary)' : 'var(--ink-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {name}
-        </span>
-        {isActive && (
-          <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#FF4F04', flexShrink: 0 }} />
-        )}
-        {inCheckBadge && (
-          <span style={{ fontSize: 10.5, fontWeight: 800, padding: '2px 7px', borderRadius: 4, background: '#DC2626', color: '#FFFFFF', letterSpacing: '0.04em' }}>
-            CHECK
-          </span>
+    metaBadge?: string;
+    clockMs?: number;
+  }) => {
+    const lowTime = typeof clockMs === 'number' && clockMs < 30_000;
+    return (
+      <div
+        style={{
+          width: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          padding: '6px 8px',
+          borderRadius: 12,
+          background: isActive ? 'var(--bg-subtle)' : 'transparent',
+          border: isActive ? '1px solid var(--border-hairline)' : '1px solid transparent',
+          minHeight: 44,
+          transition: 'background 140ms ease, border-color 140ms ease',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1 }}>
+          <div style={{ position: 'relative', flexShrink: 0 }}>
+            <BoardAvatar profile={profile} isAi={isAi} fallback={name} />
+            <span
+              style={{
+                position: 'absolute',
+                right: -2,
+                bottom: -2,
+                width: 11,
+                height: 11,
+                borderRadius: 3,
+                background: swatchColor,
+                border: swatchBorder || '1.5px solid var(--bg-canvas)',
+              }}
+            />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: 13.5, fontWeight: isActive ? 800 : 700, color: isActive ? 'var(--ink-primary)' : 'var(--ink-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {name}
+              </span>
+              {typeof rating === 'number' && (
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                  {rating}
+                </span>
+              )}
+              {isActive && (
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#FF4F04', flexShrink: 0 }} />
+              )}
+              {inCheckBadge && (
+                <span style={{ fontSize: 10, fontWeight: 850, padding: '2px 6px', borderRadius: 4, background: '#DC2626', color: '#FFFFFF', letterSpacing: '0.04em' }}>
+                  CHECK
+                </span>
+              )}
+            </div>
+            {(captured?.length || (typeof materialAdv === 'number' && materialAdv > 0) || metaBadge) ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginTop: 1 }}>
+                {captured && captured.slice(0, 11).map((cp, i) => (
+                  <ChessPiece3D key={`${cp}-${i}`} piece={cp} size={14} />
+                ))}
+                {typeof materialAdv === 'number' && materialAdv > 0 && (
+                  <span style={{ fontSize: 11, fontWeight: 750, color: 'var(--ink-secondary)', marginLeft: 3, fontVariantNumeric: 'tabular-nums' }}>
+                    +{materialAdv}
+                  </span>
+                )}
+                {metaBadge && (
+                  <span style={{ fontSize: 11, fontWeight: 650, color: 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                    {metaBadge}
+                  </span>
+                )}
+              </div>
+            ) : null}
+          </div>
+        </div>
+        {hasClock && typeof clockMs === 'number' && (
+          <div
+            style={{
+              padding: '5px 10px',
+              borderRadius: 8,
+              background: isActive ? (lowTime ? '#DC2626' : 'var(--ink-primary)') : 'var(--bg-subtle)',
+              color: isActive ? (lowTime ? '#FFFFFF' : 'var(--bg-canvas)') : 'var(--ink-secondary)',
+              fontSize: 13.5,
+              fontWeight: 800,
+              fontVariantNumeric: 'tabular-nums',
+              letterSpacing: '0.02em',
+              flexShrink: 0,
+            }}
+          >
+            {formatClock(clockMs)}
+          </div>
         )}
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-        {captured && captured.slice(0, 10).map((cp, i) => (
-          <ChessPiece3D key={`${cp}-${i}`} piece={cp} size={17} />
-        ))}
-        {typeof materialAdv === 'number' && materialAdv > 0 && (
-          <span style={{ fontSize: 12, fontWeight: 750, color: 'var(--ink-secondary)', marginLeft: 3, fontVariantNumeric: 'tabular-nums' }}>
-            +{materialAdv}
-          </span>
-        )}
-      </div>
-    </div>
-  );
-
-  const oppName = isAiMode ? 'Kruz AI' : isHost ? 'Opponent' : 'Challenger';
-  const myName = 'You';
+    );
+  };
 
   const renderTicTacToe = () => {
     const st = session!.board_state as TicTacToeState;
     const mySymbol = isHost ? 'X' : 'O';
+    const hasWinLine = Array.isArray(st.winLine) && st.winLine.length === 3;
+    const cellCenter = (idx: number) => ({
+      x: ((idx % 3) + 0.5) * (100 / 3),
+      y: (Math.floor(idx / 3) + 0.5) * (100 / 3),
+    });
+    const lineStart = hasWinLine ? cellCenter(st.winLine![0]) : null;
+    const lineEnd = hasWinLine ? cellCenter(st.winLine![2]) : null;
+    const winMark = hasWinLine ? st.cells[st.winLine![0]] : null;
+
     return (
-      <div style={{ width: '100%', maxWidth: 360, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ width: '100%', maxWidth: 372, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {/* Live Series Scoreboard */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 10, padding: '8px 14px', borderRadius: 12, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', fontSize: 12, fontWeight: 750 }}>
+          <span style={{ color: '#FF4F04', fontVariantNumeric: 'tabular-nums' }}>You · {series.me}</span>
+          <span style={{ color: 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>Draws {series.draw}</span>
+          <span style={{ textAlign: 'right', color: '#EAB308', fontVariantNumeric: 'tabular-nums' }}>{series.opp} · {isAiMode ? 'AI' : 'Opp'}</span>
+        </div>
+
         {renderPlayerStrip({
           name: oppName,
+          profile: oppProfile,
+          isAi: isAiMode,
+          rating: oppRating,
           isActive: session?.status === 'active' && !isMyTurn,
           swatchColor: isHost ? '#EAB308' : '#FF4F04',
+          metaBadge: `Playing ${isHost ? 'O' : 'X'}`,
+          clockMs: oppClockMs,
         })}
-        <div style={{ perspective: 820 }}>
+
+        <div style={{ perspective: 860 }}>
           <div
             style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-              gridTemplateRows: 'repeat(3, minmax(0, 1fr))',
-              width: '100%',
-              aspectRatio: '1 / 1',
-              transform: is3d ? 'rotateX(12deg)' : 'none',
+              position: 'relative',
+              background: 'var(--bg-subtle)',
+              borderRadius: 18,
+              border: '1px solid var(--border-hairline)',
+              boxShadow: is3d ? '0 10px 0 rgba(0,0,0,0.16), 0 22px 36px rgba(0,0,0,0.28)' : '0 8px 24px rgba(0,0,0,0.18)',
+              padding: 14,
+              transform: is3d ? 'rotateX(11deg)' : 'none',
               transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
             }}
           >
-            {st.cells.map((cell, idx) => {
-              const r = Math.floor(idx / 3);
-              const c = idx % 3;
-              const isWin = st.winLine?.includes(idx);
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  disabled={!isMyTurn || Boolean(cell)}
-                  onClick={() => {
-                    const res = applyTicTacToeMove(st, idx);
-                    if (!res) return;
-                    const wId = res.winner ? (res.winner === mySymbol ? currentUserId : opponentId || null) : null;
-                    void commitMove({ idx }, res.next, wId, res.winner ? 'three_in_row' : res.isDraw ? 'draw' : null, res.isDraw);
-                  }}
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    minWidth: 0,
-                    minHeight: 0,
-                    padding: 0,
-                    border: 'none',
-                    borderRight: c < 2 ? '2px solid var(--border-hairline)' : 'none',
-                    borderBottom: r < 2 ? '2px solid var(--border-hairline)' : 'none',
-                    background: isWin ? 'rgba(255,79,4,0.12)' : 'transparent',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: isMyTurn && !cell ? 'pointer' : 'default',
-                    transition: 'background 140ms ease',
-                  }}
+            <div
+              style={{
+                position: 'relative',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                gridTemplateRows: 'repeat(3, minmax(0, 1fr))',
+                width: '100%',
+                aspectRatio: '1 / 1',
+              }}
+            >
+              {st.cells.map((cell, idx) => {
+                const r = Math.floor(idx / 3);
+                const c = idx % 3;
+                const isWin = st.winLine?.includes(idx);
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={!isMyTurn || Boolean(cell)}
+                    onClick={() => {
+                      const res = applyTicTacToeMove(st, idx);
+                      if (!res) return;
+                      const wId = res.winner ? (res.winner === mySymbol ? currentUserId : opponentId || null) : null;
+                      void commitMove({ idx }, res.next, wId, res.winner ? 'three_in_row' : res.isDraw ? 'draw' : null, res.isDraw);
+                    }}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      minWidth: 0,
+                      minHeight: 0,
+                      padding: 0,
+                      border: 'none',
+                      borderRight: c < 2 ? '2px solid var(--border-hairline)' : 'none',
+                      borderBottom: r < 2 ? '2px solid var(--border-hairline)' : 'none',
+                      background: isWin ? (winMark === 'X' ? 'rgba(255,79,4,0.14)' : 'rgba(234,179,8,0.16)') : 'transparent',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: isMyTurn && !cell ? 'pointer' : 'default',
+                      transition: 'background 140ms ease',
+                    }}
+                  >
+                    {cell === 'X' && (
+                      <svg viewBox="0 0 64 64" width="52%" height="52%">
+                        <path d="M16 16 L48 48 M48 16 L16 48" stroke="#FF4F04" strokeWidth="7.5" strokeLinecap="round" />
+                      </svg>
+                    )}
+                    {cell === 'O' && (
+                      <svg viewBox="0 0 64 64" width="52%" height="52%">
+                        <circle cx="32" cy="32" r="17.5" fill="none" stroke="#EAB308" strokeWidth="7.5" />
+                      </svg>
+                    )}
+                  </button>
+                );
+              })}
+
+              {lineStart && lineEnd && (
+                <svg
+                  viewBox="0 0 100 100"
+                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
                 >
-                  {cell === 'X' && (
-                    <svg viewBox="0 0 64 64" width="52%" height="52%">
-                      <path d="M16 16 L48 48 M48 16 L16 48" stroke="#FF4F04" strokeWidth="7.5" strokeLinecap="round" />
-                    </svg>
-                  )}
-                  {cell === 'O' && (
-                    <svg viewBox="0 0 64 64" width="52%" height="52%">
-                      <circle cx="32" cy="32" r="17.5" fill="none" stroke="#EAB308" strokeWidth="7.5" />
-                    </svg>
-                  )}
-                </button>
-              );
-            })}
+                  <line
+                    x1={lineStart.x}
+                    y1={lineStart.y}
+                    x2={lineEnd.x}
+                    y2={lineEnd.y}
+                    stroke={winMark === 'X' ? '#FF4F04' : '#EAB308'}
+                    strokeWidth="3.6"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              )}
+            </div>
           </div>
         </div>
+
         {renderPlayerStrip({
           name: myName,
+          profile: myProfile,
+          rating: myRating,
           isActive: isMyTurn,
           swatchColor: isHost ? '#FF4F04' : '#EAB308',
+          metaBadge: `Playing ${mySymbol}`,
+          clockMs: myClockMs,
         })}
       </div>
     );
@@ -536,30 +749,78 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
   const renderConnect4 = () => {
     const st = session!.board_state as Connect4State;
     const myNum: 1 | 2 = isHost ? 1 : 2;
+    const p1Count = st.grid.filter((x) => x === 1).length;
+    const p2Count = st.grid.filter((x) => x === 2).length;
+    const myDiscColor = myNum === 1 ? '#FF4F04' : '#F59E0B';
+    const dropDisc = (col: number) => {
+      if (!isMyTurn) return;
+      const res = applyConnect4Move(st, col);
+      if (!res) return;
+      const wId = res.winner ? (res.winner === myNum ? currentUserId : opponentId || null) : null;
+      void commitMove({ col }, res.next, wId, res.winner ? 'four_in_row' : res.isDraw ? 'draw' : null, res.isDraw);
+    };
+
     return (
-      <div style={{ width: '100%', maxWidth: 420, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ width: '100%', maxWidth: 428, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
         {renderPlayerStrip({
           name: oppName,
+          profile: oppProfile,
+          isAi: isAiMode,
+          rating: oppRating,
           isActive: session?.status === 'active' && !isMyTurn,
           swatchColor: isHost ? '#F59E0B' : '#FF4F04',
+          metaBadge: `${isHost ? p2Count : p1Count} discs played`,
+          clockMs: oppClockMs,
         })}
 
+        {/* Interactive Column Drop Selector Bar */}
         <div
           style={{
             display: 'grid',
             gridTemplateColumns: `repeat(${C4_COLS}, minmax(0, 1fr))`,
             gap: 8,
             padding: '0 12px',
-            height: 10,
+            height: 22,
             alignItems: 'center',
           }}
         >
           {Array.from({ length: C4_COLS }).map((_, c) => {
             const colOpen = isMyTurn && st.grid[c] === 0;
+            const active = hoverCol === c && colOpen;
             return (
-              <div key={c} style={{ display: 'flex', justifyContent: 'center' }}>
-                {colOpen && <span style={{ width: 6, height: 6, borderRadius: '50%', background: myNum === 1 ? '#FF4F04' : '#F59E0B', opacity: 0.72 }} />}
-              </div>
+              <button
+                key={c}
+                type="button"
+                disabled={!colOpen}
+                onMouseEnter={() => setHoverCol(c)}
+                onMouseLeave={() => setHoverCol(null)}
+                onClick={() => dropDisc(c)}
+                aria-label={`Drop in column ${c + 1}`}
+                style={{
+                  height: '100%',
+                  background: 'transparent',
+                  border: 'none',
+                  padding: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: colOpen ? 'pointer' : 'default',
+                }}
+              >
+                {colOpen && (
+                  <span
+                    style={{
+                      width: active ? 18 : 7,
+                      height: active ? 18 : 7,
+                      borderRadius: '50%',
+                      background: myDiscColor,
+                      opacity: active ? 0.95 : 0.45,
+                      boxShadow: active ? '0 2px 6px rgba(0,0,0,0.35)' : 'none',
+                      transition: 'all 120ms ease',
+                    }}
+                  />
+                )}
+              </button>
             );
           })}
         </div>
@@ -571,7 +832,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
               background: 'linear-gradient(180deg, #1A365D 0%, #102442 100%)',
               padding: 11,
               borderRadius: 16,
-              border: '1px solid rgba(147,197,253,0.18)',
+              border: '1px solid rgba(147,197,253,0.22)',
               boxShadow: is3d ? '0 10px 0 #0B192E, 0 22px 38px rgba(0,0,0,0.42)' : '0 10px 24px rgba(0,0,0,0.28)',
               transform: is3d ? 'rotateX(10deg)' : 'none',
               transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
@@ -593,23 +854,23 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
                 const v = st.grid[idx];
                 const isWin = st.winCells?.includes(idx);
                 const isLast = st.lastDrop && st.lastDrop[0] === r && st.lastDrop[1] === col;
+                const isColHover = isMyTurn && hoverCol === col && v === 0;
                 const discBg =
                   v === 1
                     ? 'radial-gradient(circle at 32% 28%, #FF8A50 0%, #FF4F04 56%, #B83400 100%)'
                     : v === 2
                       ? 'radial-gradient(circle at 32% 28%, #FDE68A 0%, #F59E0B 56%, #B45309 100%)'
-                      : 'radial-gradient(circle at 50% 60%, #071020 0%, #0E1D34 100%)';
+                      : isColHover
+                        ? 'radial-gradient(circle at 50% 60%, #152D52 0%, #1E3E6E 100%)'
+                        : 'radial-gradient(circle at 50% 60%, #071020 0%, #0E1D34 100%)';
                 return (
                   <button
                     key={idx}
                     type="button"
                     disabled={!isMyTurn}
-                    onClick={() => {
-                      const res = applyConnect4Move(st, col);
-                      if (!res) return;
-                      const wId = res.winner ? (res.winner === myNum ? currentUserId : opponentId || null) : null;
-                      void commitMove({ col }, res.next, wId, res.winner ? 'four_in_row' : res.isDraw ? 'draw' : null, res.isDraw);
-                    }}
+                    onMouseEnter={() => setHoverCol(col)}
+                    onMouseLeave={() => setHoverCol(null)}
+                    onClick={() => dropDisc(col)}
                     style={{
                       width: '100%',
                       height: '100%',
@@ -621,9 +882,11 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
                       border: isWin
                         ? '3px solid #FFFFFF'
                         : isLast
-                          ? '2px solid rgba(255,255,255,0.72)'
+                          ? '2px solid rgba(255,255,255,0.78)'
                           : '1px solid rgba(0,0,0,0.28)',
-                      boxShadow: v === 0 ? 'inset 0 2px 4px rgba(0,0,0,0.5)' : '0 2px 4px rgba(0,0,0,0.3)',
+                      boxShadow: isWin
+                        ? '0 0 0 2px rgba(255,255,255,0.45), 0 3px 10px rgba(0,0,0,0.4)'
+                        : v === 0 ? 'inset 0 2px 4px rgba(0,0,0,0.5)' : '0 2px 4px rgba(0,0,0,0.3)',
                       cursor: isMyTurn ? 'pointer' : 'default',
                     }}
                   />
@@ -635,8 +898,12 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
 
         {renderPlayerStrip({
           name: myName,
+          profile: myProfile,
+          rating: myRating,
           isActive: isMyTurn,
-          swatchColor: isHost ? '#FF4F04' : '#F59E0B',
+          swatchColor: myDiscColor,
+          metaBadge: `${isHost ? p1Count : p2Count} discs played`,
+          clockMs: myClockMs,
         })}
       </div>
     );
@@ -648,15 +915,34 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
     const flip = isHost ? manualFlip : !manualFlip;
     const legal = isMyTurn ? getLegalCheckersMoves(st) : [];
     const targetSet = new Set(selected !== null ? legal.filter((m) => m.from === selected).map((m) => m.to) : []);
+    const redCount = st.board.filter((x) => x === 'r' || x === 'R').length;
+    const blackCount = st.board.filter((x) => x === 'b' || x === 'B').length;
+    const redKings = st.board.filter((x) => x === 'R').length;
+    const blackKings = st.board.filter((x) => x === 'B').length;
+    const myCount = isHost ? redCount : blackCount;
+    const oppCount = isHost ? blackCount : redCount;
+    const myKings = isHost ? redKings : blackKings;
+    const oppKings = isHost ? blackKings : redKings;
+    const mustJump = Boolean(isMyTurn && st.mustContinueFrom !== null && st.mustContinueFrom !== undefined);
 
     return (
-      <div style={{ width: '100%', maxWidth: 440, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ width: '100%', maxWidth: 448, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
         {renderPlayerStrip({
           name: oppName,
+          profile: oppProfile,
+          isAi: isAiMode,
+          rating: oppRating,
           isActive: session?.status === 'active' && !isMyTurn,
           swatchColor: isHost ? '#1D2028' : '#C83E2B',
-          swatchBorder: isHost ? '1px solid #C8B89A' : '1px solid #FFF7ED',
+          swatchBorder: isHost ? '1.5px solid #C8B89A' : '1.5px solid #FFF7ED',
+          metaBadge: `${oppCount} pieces${oppKings > 0 ? ` · ${oppKings}K` : ''}`,
+          clockMs: oppClockMs,
         })}
+        {mustJump && (
+          <div style={{ padding: '7px 12px', borderRadius: 10, background: 'rgba(255,79,4,0.12)', border: '1px solid rgba(255,79,4,0.32)', color: '#FF4F04', fontSize: 12.5, fontWeight: 750, textAlign: 'center' }}>
+            Multi-jump available — continue capturing
+          </div>
+        )}
         <div style={{ perspective: 960 }}>
           <div
             style={{
@@ -689,8 +975,10 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
                 const dark = (r + c) % 2 === 1;
                 const isSel = selected === idx;
                 const isTarget = targetSet.has(idx);
+                const isLast = st.lastMove && (st.lastMove[0] === idx || st.lastMove[1] === idx);
                 const isMine = mySide === 'r' ? piece === 'r' || piece === 'R' : piece === 'b' || piece === 'B';
                 const isKing = piece === 'R' || piece === 'B';
+                const bg = isSel ? '#E5A93C' : isLast ? (dark ? '#9A893C' : '#C9B963') : dark ? '#8B5E3C' : '#F0E4CE';
                 return (
                   <button
                     key={visualIdx}
@@ -717,7 +1005,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
                       minHeight: 0,
                       padding: 0,
                       border: 'none',
-                      background: isSel ? '#E5A93C' : dark ? '#8B5E3C' : '#F0E4CE',
+                      background: bg,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -725,7 +1013,7 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
                     }}
                   >
                     {isTarget && (
-                      <span style={{ width: '30%', height: '30%', borderRadius: '50%', background: 'rgba(0,0,0,0.28)' }} />
+                      <span style={{ width: '32%', height: '32%', borderRadius: '50%', background: 'rgba(0,0,0,0.32)' }} />
                     )}
                     {piece && (
                       <span
@@ -756,9 +1044,13 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
         </div>
         {renderPlayerStrip({
           name: myName,
+          profile: myProfile,
+          rating: myRating,
           isActive: isMyTurn,
           swatchColor: isHost ? '#C83E2B' : '#1D2028',
-          swatchBorder: isHost ? '1px solid #FFF7ED' : '1px solid #C8B89A',
+          swatchBorder: isHost ? '1.5px solid #FFF7ED' : '1.5px solid #C8B89A',
+          metaBadge: `${myCount} pieces${myKings > 0 ? ` · ${myKings}K` : ''}`,
+          clockMs: myClockMs,
         })}
       </div>
     );
@@ -773,17 +1065,53 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
     const myTaken = isHost ? capturedInfo?.whiteCaptured || [] : capturedInfo?.blackCaptured || [];
     const oppTaken = isHost ? capturedInfo?.blackCaptured || [] : capturedInfo?.whiteCaptured || [];
     const myAdv = capturedInfo ? (isHost ? capturedInfo.materialDiff : -capturedInfo.materialDiff) : 0;
+    const hist = Array.isArray(st.moveHistory) ? st.moveHistory : [];
+    const histPairs: Array<[number, string, string?]> = [];
+    for (let i = 0; i < hist.length; i += 2) {
+      histPairs.push([Math.floor(i / 2) + 1, hist[i], hist[i + 1]]);
+    }
 
     return (
       <div style={{ width: '100%', maxWidth: 448, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {histPairs.length > 0 && (
+          <div
+            ref={historyScrollRef}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              overflowX: 'auto',
+              padding: '6px 10px',
+              borderRadius: 10,
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-hairline)',
+              fontSize: 12,
+              whiteSpace: 'nowrap',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            {histPairs.map(([num, wMove, bMove]) => (
+              <span key={num} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>{num}.</span>
+                <span style={{ color: 'var(--ink-primary)', fontWeight: 700 }}>{wMove}</span>
+                {bMove && <span style={{ color: 'var(--ink-secondary)', fontWeight: 650 }}>{bMove}</span>}
+              </span>
+            ))}
+          </div>
+        )}
+
         {renderPlayerStrip({
           name: oppName,
+          profile: oppProfile,
+          isAi: isAiMode,
+          rating: oppRating,
           isActive: session?.status === 'active' && !isMyTurn,
           swatchColor: isHost ? '#1A1B23' : '#FFFDF8',
-          swatchBorder: isHost ? '1px solid #CFC3AE' : '1px solid #4A2F1C',
+          swatchBorder: isHost ? '1.5px solid #CFC3AE' : '1.5px solid #4A2F1C',
           captured: oppTaken,
           materialAdv: myAdv < 0 ? Math.abs(myAdv) : 0,
           inCheckBadge: Boolean(chessInCheck && session?.status === 'active' && !isMyTurn),
+          clockMs: oppClockMs,
         })}
 
         {/* 3D Perspective Tournament Slab — matte walnut & parchment */}
@@ -898,12 +1226,15 @@ export function GameBoardModal({ sessionId, currentUserId, onClose, onToast }: G
 
         {renderPlayerStrip({
           name: myName,
+          profile: myProfile,
+          rating: myRating,
           isActive: isMyTurn,
           swatchColor: isHost ? '#FFFDF8' : '#1A1B23',
-          swatchBorder: isHost ? '1px solid #4A2F1C' : '1px solid #CFC3AE',
+          swatchBorder: isHost ? '1.5px solid #4A2F1C' : '1.5px solid #CFC3AE',
           captured: myTaken,
           materialAdv: myAdv > 0 ? myAdv : 0,
           inCheckBadge: Boolean(chessInCheck && session?.status === 'active' && isMyTurn),
+          clockMs: myClockMs,
         })}
       </div>
     );

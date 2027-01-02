@@ -2745,10 +2745,18 @@ public extension KruzBackendClient {
         return await callRPCArray("list_open_campus_games", body: body)
     }
 
-    func listGameLeaderboard(gameType: String, campus: String? = nil) async -> [[String: Any]] {
-        var body: [String: Any] = ["p_game_type": gameType, "p_limit": 25]
+    func listGameLeaderboard(gameType: String = "all", campus: String? = nil, limit: Int = 50) async -> [[String: Any]] {
+        var body: [String: Any] = ["p_game_type": gameType.isEmpty ? "all" : gameType, "p_limit": limit]
         if let campus, !campus.isEmpty, campus != "ALL" { body["p_campus"] = campus }
         return await callRPCArray("list_game_leaderboard", body: body)
+    }
+
+    func getMyGameStats() async -> [String: Any]? {
+        return await callRPC("get_my_game_stats", body: [:])
+    }
+
+    func getGameSessionDetail(sessionId: String) async -> [String: Any]? {
+        return await callRPC("get_game_session_detail", body: ["p_session_id": sessionId])
     }
 
     // v104: Stories+ Interactive Stickers, Highlights & Close Friends

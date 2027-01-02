@@ -5,6 +5,7 @@ export interface CheckersState {
   board: CheckerPiece[]; // 64 cells row-major
   turn: 'r' | 'b';
   mustContinueFrom?: number | null;
+  lastMove?: [number, number] | null;
 }
 
 export interface CheckersMove {
@@ -99,12 +100,12 @@ export function applyCheckersMove(state: CheckersState, from: number, to: number
   if (mv.captured !== undefined && !promoted) {
     const more = pieceCaptures(board, to, state.turn);
     if (more.length > 0) {
-      return { next: { board, turn: state.turn, mustContinueFrom: to }, winner: null };
+      return { next: { board, turn: state.turn, mustContinueFrom: to, lastMove: [from, to] }, winner: null };
     }
   }
 
   const nextTurn = state.turn === 'r' ? 'b' : 'r';
-  const nextState: CheckersState = { board, turn: nextTurn, mustContinueFrom: null };
+  const nextState: CheckersState = { board, turn: nextTurn, mustContinueFrom: null, lastMove: [from, to] };
   const oppMoves = getLegalCheckersMoves(nextState);
   const oppHasPieces = board.some((p) => belongsTo(p, nextTurn));
   const winner = !oppHasPieces || oppMoves.length === 0 ? state.turn : null;

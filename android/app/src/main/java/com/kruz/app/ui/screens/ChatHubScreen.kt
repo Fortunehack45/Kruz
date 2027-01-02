@@ -2649,6 +2649,7 @@ fun ChatHubScreen(
             if (showGamesHub) {
                 com.kruz.app.ui.components.KruzGamesHubSheet(
                     campus = campus,
+                    currentUserId = KruzSupabaseClient.currentUserId.orEmpty(),
                     conversationId = openThread?.id?.takeIf { it.length == 36 },
                     opponentId = openThread?.peerUserId?.takeIf { it.length == 36 },
                     onOpenGame = { sid ->

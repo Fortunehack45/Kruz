@@ -2837,6 +2837,36 @@ const server = http.createServer(async (req, res) => {
     const campusLogoMatch = req.method === 'GET' ? url.pathname.match(/^\/v1\/campus-logo\/([A-Za-z0-9_-]{2,24})$/) : null;
     if (campusLogoMatch) {
       const code = campusLogoMatch[1].toUpperCase();
+      if (!globalThis.__kruzCampusLogoCache) globalThis.__kruzCampusLogoCache = new Map();
+      const cached = globalThis.__kruzCampusLogoCache.get(code);
+      if (cached && (cached.local || Date.now() - cached.ts < 86_400_000)) {
+        res.writeHead(200, {
+          'Content-Type': cached.contentType,
+          'Cache-Control': cached.local ? 'public, max-age=2592000' : 'public, max-age=604800',
+          'Access-Control-Allow-Origin': '*',
+        });
+        return res.end(cached.buf);
+      }
+      // Prefer bundled visually-verified local PNG crest (zero upstream 429s or broken hosts)
+      try {
+        const localDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'campus-logos');
+        const localPath = path.join(localDir, `${code}.png`);
+        if (localPath.startsWith(localDir + path.sep) && fs.existsSync(localPath)) {
+          const buf = fs.readFileSync(localPath);
+          if (buf.length > 0) {
+            if (globalThis.__kruzCampusLogoCache.size > 200) globalThis.__kruzCampusLogoCache.clear();
+            globalThis.__kruzCampusLogoCache.set(code, { buf, contentType: 'image/png', ts: Date.now(), local: true });
+            res.writeHead(200, {
+              'Content-Type': 'image/png',
+              'Cache-Control': 'public, max-age=2592000',
+              'Access-Control-Allow-Origin': '*',
+            });
+            return res.end(buf);
+          }
+        }
+      } catch {
+        // fall through to URL map fallback
+      }
       if (!globalThis.__kruzCampusLogoMap) {
         try {
           const mapPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'campusLogoMap.json');
@@ -2846,19 +2876,9 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const targetUrl = globalThis.__kruzCampusLogoMap[code];
-      if (!targetUrl) {
+      if (!targetUrl || targetUrl.startsWith('/campus-logos/')) {
         res.writeHead(404, { 'Content-Type': 'text/plain', 'Cache-Control': 'public, max-age=3600' });
         return res.end('Not found');
-      }
-      if (!globalThis.__kruzCampusLogoCache) globalThis.__kruzCampusLogoCache = new Map();
-      const cached = globalThis.__kruzCampusLogoCache.get(code);
-      if (cached && Date.now() - cached.ts < 86_400_000) {
-        res.writeHead(200, {
-          'Content-Type': cached.contentType,
-          'Cache-Control': 'public, max-age=604800',
-          'Access-Control-Allow-Origin': '*',
-        });
-        return res.end(cached.buf);
       }
       try {
         const imgRes = await fetch(targetUrl, {
@@ -2872,8 +2892,8 @@ const server = http.createServer(async (req, res) => {
         const contentType = imgRes.headers.get('content-type') || 'image/png';
         const buf = Buffer.from(await imgRes.arrayBuffer());
         if (buf.length > 0 && buf.length <= 2 * 1024 * 1024) {
-          if (globalThis.__kruzCampusLogoCache.size > 150) globalThis.__kruzCampusLogoCache.clear();
-          globalThis.__kruzCampusLogoCache.set(code, { buf, contentType, ts: Date.now() });
+          if (globalThis.__kruzCampusLogoCache.size > 200) globalThis.__kruzCampusLogoCache.clear();
+          globalThis.__kruzCampusLogoCache.set(code, { buf, contentType, ts: Date.now(), local: false });
         }
         res.writeHead(200, {
           'Content-Type': contentType,

@@ -84,19 +84,12 @@ fun KruzCampusLogoBadge(
         contentAlignment = Alignment.Center,
     ) {
         if (resolvedUrl.isNotBlank()) {
-            // Monogram stays softly underneath in case logo is loading or offline
-            Text(
-                text = mono,
-                color = Color(0xFF4B5563),
-                fontSize = (size.value * 0.31f).sp,
-                fontWeight = FontWeight.ExtraBold,
-            )
             KruzMediaImage(
                 resId = null,
                 url = resolvedUrl,
                 contentDescription = name,
                 contentScale = ContentScale.Fit,
-                maxDecodeDim = 128,
+                maxDecodeDim = 160,
                 showPlaceholderBackground = false,
                 modifier = Modifier.fillMaxSize().padding(3.dp),
             )

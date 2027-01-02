@@ -3906,12 +3906,33 @@ object KruzSupabaseClient {
         }.getOrDefault(JSONArray())
     }
 
-    suspend fun listGameLeaderboard(gameType: String, campus: String? = null): JSONArray = withContext(Dispatchers.IO) {
+    suspend fun listGameLeaderboard(
+        gameType: String = "all",
+        campus: String? = null,
+        limit: Int = 50,
+    ): JSONArray = withContext(Dispatchers.IO) {
         runCatching {
-            val body = JSONObject().put("p_game_type", gameType).put("p_limit", 25)
+            val body = JSONObject()
+                .put("p_game_type", gameType.ifBlank { "all" })
+                .put("p_limit", limit)
             if (!campus.isNullOrBlank() && campus != "ALL") body.put("p_campus", campus)
             JSONArray(rpc("list_game_leaderboard", body).getOrNull().orEmpty().ifBlank { "[]" })
         }.getOrDefault(JSONArray())
+    }
+
+    suspend fun getMyGameStats(): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = rpc("get_my_game_stats", JSONObject()).getOrNull().orEmpty()
+            if (raw.isBlank()) null else JSONObject(raw)
+        }.getOrNull()
+    }
+
+    suspend fun fetchGameSessionDetail(sessionId: String): JSONObject? = withContext(Dispatchers.IO) {
+        if (sessionId.isBlank()) return@withContext null
+        runCatching {
+            val raw = rpc("get_game_session_detail", JSONObject().put("p_session_id", sessionId)).getOrNull().orEmpty()
+            if (raw.isNotBlank() && raw != "null") JSONObject(raw) else null
+        }.getOrNull() ?: fetchGameSession(sessionId)
     }
 
     // ─── v104: Stories+ Interactive Stickers, Highlights & Close Friends ────

@@ -6910,6 +6910,11 @@ export function App() {
         {showGamesHub && (
           <GamesHubModal
             campus={campus}
+            currentUserId={authUserId || user.id}
+            onOpenProfile={(handle) => {
+              setShowGamesHub(false);
+              openProfileByHandle(handle);
+            }}
             onClose={() => setShowGamesHub(false)}
             onToast={showToast}
             onOpenGame={(sid) => {

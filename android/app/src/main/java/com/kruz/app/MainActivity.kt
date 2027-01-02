@@ -10624,9 +10624,18 @@ fun KruzAppRoot(
                     if (showGamesHub) {
                         com.kruz.app.ui.components.KruzGamesHubSheet(
                             campus = campus,
+                            currentUserId = KruzSupabaseClient.currentUserId.orEmpty(),
                             onOpenGame = { sid ->
                                 showGamesHub = false
                                 activeGlobalGameId = sid
+                            },
+                            onOpenProfile = { handle ->
+                                showGamesHub = false
+                                profileHandle = handle
+                                profileInitialTab = 0
+                                profileInitialEdit = false
+                                profileInitialConnectionsTab = null
+                                showProfile = true
                             },
                             onClose = { showGamesHub = false },
                             onToast = ::showToast,

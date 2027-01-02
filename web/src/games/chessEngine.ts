@@ -7,6 +7,7 @@ export interface ChessState {
   castling: { wK: boolean; wQ: boolean; bK: boolean; bQ: boolean };
   epSquare: number | null;
   lastMove?: [number, number] | null;
+  moveHistory?: string[];
 }
 
 export const CHESS_GLYPHS: Record<string, string> = {
@@ -243,9 +244,26 @@ export function applyChessMove(
   const legal = getLegalChessMoves(state, from);
   if (!legal.includes(to)) return null;
   const next = applyRaw(state, from, to, promotion);
+  const files = 'abcdefgh';
+  const movedPiece = state.board[from];
+  const captured = state.board[to] !== '' || (movedPiece.toUpperCase() === 'P' && to === state.epSquare);
+  const fc = from % 8;
+  const tc = to % 8;
+  const tr = Math.floor(to / 8);
+  const isCastle = movedPiece.toUpperCase() === 'K' && Math.abs(tc - fc) === 2;
+  const promoted = movedPiece.toUpperCase() === 'P' && (tr === 0 || tr === 7);
+  let san = isCastle
+    ? tc > fc ? 'O-O' : 'O-O-O'
+    : `${movedPiece.toUpperCase() === 'P' ? (captured ? files[fc] : '') : movedPiece.toUpperCase()}${captured ? 'x' : ''}${files[tc]}${8 - tr}${promoted ? `=${promotion}` : ''}`;
+
   const hasMoves = hasAnyLegalChessMove(next);
+  const inCheck = isKingInCheck(next, next.turn);
+  if (!hasMoves && inCheck) san += '#';
+  else if (inCheck) san += '+';
+  next.moveHistory = [...(state.moveHistory || []), san];
+
   if (!hasMoves) {
-    if (isKingInCheck(next, next.turn)) {
+    if (inCheck) {
       return { next, winner: state.turn, isDraw: false, reason: 'checkmate' };
     }
     return { next, winner: null, isDraw: true, reason: 'stalemate' };

@@ -32,8 +32,8 @@ export interface GameSessionRecord {
   guest_time_ms: number;
   turn_started_at?: string | null;
   draw_offered_by?: string | null;
-  host?: { id: string; handle: string; display_name: string; avatar_url?: string; campus?: string };
-  guest?: { id: string; handle: string; display_name: string; avatar_url?: string; campus?: string };
+  host?: { id: string; handle: string; display_name: string; avatar_url?: string; avatar_shape?: string; account_tier?: string; campus?: string; rating?: number };
+  guest?: { id: string; handle: string; display_name: string; avatar_url?: string; avatar_shape?: string; account_tier?: string; campus?: string; rating?: number };
 }
 
 export function parseGameInviteMarker(text: string): { sessionId: string; gameType: KruzGameType } | null {
