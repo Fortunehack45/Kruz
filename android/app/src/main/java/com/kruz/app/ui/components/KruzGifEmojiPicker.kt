@@ -15,6 +15,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -107,12 +110,19 @@ fun isEmojiOnlyShortMessage(text: String): Boolean {
     return total in 1..3
 }
 
+fun sanitizeCustomEmojisForPlainText(text: String): String =
+    CUSTOM_EMOJI_TOKEN_REGEX.replace(text) { ":${it.groupValues[2]}:" }
+
 /**
  * Global in-memory registry for Discord-style static & animated custom emojis.
+ * Premium+ gating, creator ownership, Copy/Save, and mutual 1:1 DM peer sharing.
  */
 object KruzCustomEmojiRegistry {
     private val _byId = MutableStateFlow<Map<String, CustomEmojiItem>>(emptyMap())
     val byId: StateFlow<Map<String, CustomEmojiItem>> = _byId
+
+    private val _isPremium = MutableStateFlow(false)
+    val isPremium: StateFlow<Boolean> = _isPremium
 
     private val _mine = MutableStateFlow<List<CustomEmojiItem>>(emptyList())
     val mine: StateFlow<List<CustomEmojiItem>> = _mine
@@ -120,47 +130,65 @@ object KruzCustomEmojiRegistry {
     private val _saved = MutableStateFlow<List<CustomEmojiItem>>(emptyList())
     val saved: StateFlow<List<CustomEmojiItem>> = _saved
 
-    private val _community = MutableStateFlow<List<CustomEmojiItem>>(emptyList())
-    val community: StateFlow<List<CustomEmojiItem>> = _community
+    private val _dmPeerByUserId = MutableStateFlow<Map<String, List<CustomEmojiItem>>>(emptyMap())
+    val dmPeerByUserId: StateFlow<Map<String, List<CustomEmojiItem>>> = _dmPeerByUserId
 
     private val pendingIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 
     @Volatile private var hydrated = false
 
-    fun allKnown(): List<CustomEmojiItem> =
-        (_mine.value + _saved.value + _community.value).distinctBy { it.id.lowercase() }
+    fun allKnown(dmPeerUserId: String? = null): List<CustomEmojiItem> {
+        val peerList = dmPeerUserId?.lowercase()?.let { _dmPeerByUserId.value[it] }.orEmpty()
+        return (_mine.value + _saved.value + peerList).distinctBy { it.id.lowercase() }
+    }
 
-    suspend fun refresh(query: String = "") {
-        val (m, s, c) = KruzSupabaseClient.listCustomEmojis(query)
+    suspend fun refresh(query: String = "", dmPeerUserId: String? = null) {
+        val cleanPeer = dmPeerUserId?.trim()?.takeIf { it.length == 36 }
+        val res = KruzSupabaseClient.listCustomEmojis(query = query, dmPeerUserId = cleanPeer)
+        _isPremium.value = res.isPremium
         if (query.isBlank()) {
-            _mine.value = m
-            _saved.value = s
-            _community.value = c
+            _mine.value = res.mine
+            _saved.value = res.saved
+            if (cleanPeer != null) {
+                _dmPeerByUserId.value = _dmPeerByUserId.value + (cleanPeer.lowercase() to res.dmPeer)
+            }
             hydrated = true
+        } else if (cleanPeer != null && res.dmPeer.isNotEmpty()) {
+            val prev = _dmPeerByUserId.value[cleanPeer.lowercase()].orEmpty()
+            _dmPeerByUserId.value = _dmPeerByUserId.value + (cleanPeer.lowercase() to (res.dmPeer + prev).distinctBy { it.id.lowercase() })
         }
         val merged = LinkedHashMap<String, CustomEmojiItem>(_byId.value)
-        (m + s + c).forEach { merged[it.id.lowercase()] = it }
+        (res.mine + res.saved + res.dmPeer).forEach { merged[it.id.lowercase()] = it }
         _byId.value = merged
     }
 
-    fun ensureHydrated() {
-        if (hydrated) return
-        scope.launch { runCatching { refresh() } }
+    fun ensureHydrated(dmPeerUserId: String? = null) {
+        val cleanPeer = dmPeerUserId?.trim()?.takeIf { it.length == 36 }
+        if (hydrated && (cleanPeer == null || _dmPeerByUserId.value.containsKey(cleanPeer.lowercase()))) return
+        scope.launch { runCatching { refresh(dmPeerUserId = cleanPeer) } }
     }
 
     fun registerLocal(item: CustomEmojiItem) {
         _byId.value = _byId.value + (item.id.lowercase() to item)
         _mine.value = (listOf(item) + _mine.value.filterNot { it.id == item.id })
-        if (item.isPublic) {
-            _community.value = (listOf(item) + _community.value.filterNot { it.id == item.id })
+    }
+
+    fun renameLocal(updated: CustomEmojiItem) {
+        _byId.value = _byId.value + (updated.id.lowercase() to updated)
+        _mine.value = _mine.value.map { if (it.id == updated.id) updated else it }
+        _saved.value = _saved.value.map { if (it.id == updated.id) updated else it }
+        _dmPeerByUserId.value = _dmPeerByUserId.value.mapValues { (_, list) ->
+            list.map { if (it.id == updated.id) updated else it }
         }
     }
 
     fun removeLocal(emojiId: String) {
         _mine.value = _mine.value.filterNot { it.id == emojiId }
         _saved.value = _saved.value.filterNot { it.id == emojiId }
-        _community.value = _community.value.filterNot { it.id == emojiId }
+        _dmPeerByUserId.value = _dmPeerByUserId.value.mapValues { (_, list) ->
+            list.filterNot { it.id == emojiId }
+        }
         _byId.value = _byId.value - emojiId.lowercase()
     }
 
@@ -235,26 +263,46 @@ private fun categoryIconFor(id: String): ImageVector = when (id) {
     else -> KruzIcons.Smiley
 }
 
+private fun categoryShortLabelFor(id: String): String = when (id) {
+    "recent" -> "Recent"
+    "smileys" -> "Smileys"
+    "people" -> "People"
+    "animals" -> "Nature"
+    "food" -> "Food"
+    "travel" -> "Travel"
+    "activities" -> "Activity"
+    "objects" -> "Objects"
+    "symbols" -> "Symbols"
+    "flags" -> "Flags"
+    else -> id.replaceFirstChar { it.uppercase() }
+}
+
 private sealed class EmojiGridEntry {
     data class Header(val catId: String, val label: String) : EmojiGridEntry()
     data class Cell(val catId: String, val entry: KruzEmojiEntry, val displayEmoji: String, val isRecent: Boolean = false) : EmojiGridEntry()
 }
 
-/** Inline autocomplete bar shown above composers when user types `:query`. */
+/** Inline autocomplete bar shown above composers when Premium+ user types `:query`. */
 @Composable
 fun KruzEmojiShortcodeSuggestions(
     query: String,
     onSelect: (CustomEmojiItem) -> Unit,
     modifier: Modifier = Modifier,
+    dmPeerUserId: String? = null,
 ) {
     val p = LocalKruzPalette.current
-    LaunchedEffect(Unit) { KruzCustomEmojiRegistry.ensureHydrated() }
+    LaunchedEffect(dmPeerUserId) { KruzCustomEmojiRegistry.ensureHydrated(dmPeerUserId) }
+    val isPremium by KruzCustomEmojiRegistry.isPremium.collectAsState()
+    if (!isPremium) return
     val mine by KruzCustomEmojiRegistry.mine.collectAsState()
     val saved by KruzCustomEmojiRegistry.saved.collectAsState()
-    val community by KruzCustomEmojiRegistry.community.collectAsState()
+    val dmPeerMap by KruzCustomEmojiRegistry.dmPeerByUserId.collectAsState()
+    val dmPeer = remember(dmPeerMap, dmPeerUserId) {
+        dmPeerUserId?.lowercase()?.let { dmPeerMap[it] }.orEmpty()
+    }
     val q = query.trim().lowercase()
-    val matches = remember(mine, saved, community, q) {
-        (mine + saved + community)
+    val matches = remember(mine, saved, dmPeer, q) {
+        (mine + dmPeer + saved)
             .distinctBy { it.id.lowercase() }
             .filter { it.shortcode.lowercase().contains(q) }
             .take(8)
@@ -305,15 +353,17 @@ fun KruzEmojiShortcodeSuggestions(
 /**
  * Unified 3-tab drawer:
  *  - GIFs: GIPHY-powered trending/search/categories/autocomplete/infinite-scroll + per-user search history
- *  - Custom: Discord-style static/motion custom emojis + GIPHY Animated Emojis (/v2/emoji)
- *  - Emoji: Complete WhatsApp-style Unicode 16.0 emoji picker (all 1,906+ base emojis, 9 categories + Recent,
- *           instant search, long-press Fitzpatrick skin-tone bar, and synced bottom category strip)
+ *  - Custom: Premium+ creator-owned custom emojis, mutual 1:1 DM peer sharing, Copy/Save & GIPHY Animated Emojis
+ *  - Emoji: Complete WhatsApp-style Unicode 16.0 emoji picker with top horizontal category pill bar
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun KruzGifEmojiSheet(
     initialTab: String = "gif",
     allowGif: Boolean = true,
+    dmPeerUserId: String? = null,
+    dmPeerLabel: String? = null,
+    isPremiumOverride: Boolean? = null,
     onSelectGif: (KruzGifItem) -> Unit,
     onSelectEmoji: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -344,13 +394,20 @@ fun KruzGifEmojiSheet(
     var activeEmojiCat by remember { mutableStateOf(if (recentEmojis.isNotEmpty()) "recent" else "smileys") }
 
     var showStudio by remember { mutableStateOf(false) }
+    var inspectedEmoji by remember { mutableStateOf<CustomEmojiItem?>(null) }
 
+    val registryIsPremium by KruzCustomEmojiRegistry.isPremium.collectAsState()
+    val effectiveIsPremium = isPremiumOverride ?: registryIsPremium
     val mine by KruzCustomEmojiRegistry.mine.collectAsState()
     val saved by KruzCustomEmojiRegistry.saved.collectAsState()
-    val community by KruzCustomEmojiRegistry.community.collectAsState()
+    val dmPeerMap by KruzCustomEmojiRegistry.dmPeerByUserId.collectAsState()
+    val dmPeerEmojis = remember(dmPeerMap, dmPeerUserId) {
+        dmPeerUserId?.lowercase()?.let { dmPeerMap[it] }.orEmpty()
+    }
 
     val gifGridState = rememberLazyGridState()
     val emojiGridState = rememberLazyGridState()
+    val emojiCatRowState = rememberLazyListState()
 
     fun recordGifSearch(term: String) {
         val clean = term.trim()
@@ -371,8 +428,8 @@ fun KruzGifEmojiSheet(
         }
     }
 
-    LaunchedEffect(Unit) {
-        KruzCustomEmojiRegistry.refresh()
+    LaunchedEffect(dmPeerUserId) {
+        KruzCustomEmojiRegistry.refresh(dmPeerUserId = dmPeerUserId)
         unicodeCats = KruzEmojiCatalog.load(ctx)
         if (allowGif) {
             categories = KruzSupabaseClient.fetchGifCategories()
@@ -771,47 +828,101 @@ fun KruzGifEmojiSheet(
 
             "custom" -> {
                 val q = searchQuery.trim().lowercase()
-                val myAll = (mine + saved).distinctBy { it.id.lowercase() }.filter { q.isEmpty() || it.shortcode.lowercase().contains(q) }
-                val commAll = community.filter { q.isEmpty() || it.shortcode.lowercase().contains(q) }
+                val myAll = mine.distinctBy { it.id.lowercase() }.filter { q.isEmpty() || it.shortcode.lowercase().contains(q) }
+                val dmAll = dmPeerEmojis.distinctBy { it.id.lowercase() }.filter { q.isEmpty() || it.shortcode.lowercase().contains(q) }
+                val savedAll = saved.filterNot { it.creatorId == KruzSupabaseClient.currentUserId }.distinctBy { it.id.lowercase() }.filter { q.isEmpty() || it.shortcode.lowercase().contains(q) }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(p.brand.copy(alpha = 0.12f))
-                                .border(1.dp, p.brand.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                                .clickable { showStudio = true }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(KruzIcons.PlusBold, contentDescription = null, tint = p.brand, modifier = Modifier.size(18.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Create custom emoji", color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                Text("Upload static PNG/GIF or animate with Motion Studio", color = p.inkMuted, fontSize = 11.5.sp)
+                    if (!effectiveIsPremium) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(p.bgCard)
+                                    .border(1.dp, p.brand.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                    .padding(18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(KruzIcons.Sparkle, contentDescription = null, tint = p.brand, modifier = Modifier.size(28.dp))
+                                Text("Custom Emojis · Kruz Premium", color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+                                Text(
+                                    "Upgrade to Kruz Premium or above to create static & animated custom emojis, copy emojis you see, and share them in 1:1 DMs.",
+                                    color = p.inkSecondary,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp,
+                                    textAlign = TextAlign.Center,
+                                )
                             }
                         }
-                    }
-                    if (myAll.isNotEmpty()) {
-                        item { Text("My Emojis", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    } else {
                         item {
-                            CustomEmojiGridRows(items = myAll) { em ->
-                                scope.launch { KruzSupabaseClient.incrementCustomEmojiUsage(em.id) }
-                                onSelectEmoji(formatCustomEmojiToken(em))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(p.brand.copy(alpha = 0.12f))
+                                    .border(1.dp, p.brand.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                    .clickable { showStudio = true }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(KruzIcons.PlusBold, contentDescription = null, tint = p.brand, modifier = Modifier.size(18.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Create custom emoji", color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Text("Private to you, open to Premium+ peers in your DMs", color = p.inkMuted, fontSize = 11.5.sp)
+                                }
                             }
                         }
-                    }
-                    if (commAll.isNotEmpty()) {
-                        item { Text("Campus Public", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                        item {
-                            CustomEmojiGridRows(items = commAll) { em ->
-                                scope.launch { KruzSupabaseClient.incrementCustomEmojiUsage(em.id) }
-                                onSelectEmoji(formatCustomEmojiToken(em))
+                        if (myAll.isNotEmpty()) {
+                            item { Text("Your Emojis", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                            item {
+                                CustomEmojiGridRows(
+                                    items = myAll,
+                                    onPick = { em ->
+                                        scope.launch { KruzSupabaseClient.incrementCustomEmojiUsage(em.id) }
+                                        onSelectEmoji(formatCustomEmojiToken(em))
+                                    },
+                                    onLongPress = { em -> inspectedEmoji = em },
+                                )
+                            }
+                        }
+                        if (dmAll.isNotEmpty()) {
+                            item {
+                                Text(
+                                    "${dmPeerLabel?.takeIf { it.isNotBlank() } ?: "Shared in this DM"}'s Emojis",
+                                    color = p.brand,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            item {
+                                CustomEmojiGridRows(
+                                    items = dmAll,
+                                    onPick = { em ->
+                                        scope.launch { KruzSupabaseClient.incrementCustomEmojiUsage(em.id) }
+                                        onSelectEmoji(formatCustomEmojiToken(em))
+                                    },
+                                    onLongPress = { em -> inspectedEmoji = em },
+                                )
+                            }
+                        }
+                        if (savedAll.isNotEmpty()) {
+                            item { Text("Copied Emojis", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                            item {
+                                CustomEmojiGridRows(
+                                    items = savedAll,
+                                    onPick = { em ->
+                                        scope.launch { KruzSupabaseClient.incrementCustomEmojiUsage(em.id) }
+                                        onSelectEmoji(formatCustomEmojiToken(em))
+                                    },
+                                    onLongPress = { em -> inspectedEmoji = em },
+                                )
                             }
                         }
                     }
@@ -887,7 +998,7 @@ fun KruzGifEmojiSheet(
                             }
                         }
                     }
-                    if (myAll.isEmpty() && commAll.isEmpty() && giphyEmojis.isEmpty() && !loadingGiphyEmojis) {
+                    if (effectiveIsPremium && myAll.isEmpty() && dmAll.isEmpty() && savedAll.isEmpty() && giphyEmojis.isEmpty() && !loadingGiphyEmojis) {
                         item {
                             Text(
                                 "No custom emojis yet. Tap above to create your first static or moving emoji!",
@@ -902,8 +1013,68 @@ fun KruzGifEmojiSheet(
             }
 
             else -> {
+                val catIds = remember(recentEmojis, unicodeCats) {
+                    buildList {
+                        if (recentEmojis.isNotEmpty()) add("recent")
+                        unicodeCats.forEach { add(it.id) }
+                    }
+                }
+                LaunchedEffect(activeEmojiCat, catIds) {
+                    val idx = catIds.indexOf(activeEmojiCat)
+                    if (idx >= 0) {
+                        runCatching { emojiCatRowState.animateScrollToItem(idx) }
+                    }
+                }
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     Column(modifier = Modifier.fillMaxSize()) {
+                        // WhatsApp-style horizontal category pill bar pinned at the top (never clipped at bottom!)
+                        if (emojiQuery.isEmpty() && catIds.isNotEmpty()) {
+                            LazyRow(
+                                state = emojiCatRowState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(p.sheetBg),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                itemsIndexed(catIds, key = { _, cid -> cid }) { _, cid ->
+                                    val selected = activeEmojiCat == cid
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (selected) p.brand else p.bgCard)
+                                            .then(if (!selected) Modifier.border(1.dp, p.borderHairline, CircleShape) else Modifier)
+                                            .clickable {
+                                                activeEmojiCat = cid
+                                                skinTonePopup = null
+                                                val targetIdx = sectionStartIndex[cid]
+                                                if (targetIdx != null) {
+                                                    scope.launch { emojiGridState.animateScrollToItem(targetIdx) }
+                                                }
+                                            }
+                                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(
+                                            categoryIconFor(cid),
+                                            contentDescription = cid,
+                                            tint = if (selected) Color.White else p.inkSecondary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            categoryShortLabelFor(cid),
+                                            color = if (selected) Color.White else p.inkSecondary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)
+                        }
+
                         if (unicodeCats.isEmpty()) {
                             Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = p.brand, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
@@ -917,7 +1088,7 @@ fun KruzGifEmojiSheet(
                                 columns = GridCells.Fixed(8),
                                 state = emojiGridState,
                                 modifier = Modifier.fillMaxWidth().weight(1f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 18.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
@@ -970,58 +1141,6 @@ fun KruzGifEmojiSheet(
                                 }
                             }
                         }
-
-                        // WhatsApp-style bottom category navigation strip (Recent + all 9 Unicode groups)
-                        if (emojiQuery.isEmpty() && unicodeCats.isNotEmpty()) {
-                            HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)
-                            val catIds = buildList {
-                                if (recentEmojis.isNotEmpty()) add("recent")
-                                unicodeCats.forEach { add(it.id) }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .background(p.sheetBg)
-                                    .padding(horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                catIds.forEach { cid ->
-                                    val selected = activeEmojiCat == cid
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                            .clickable {
-                                                activeEmojiCat = cid
-                                                skinTonePopup = null
-                                                val targetIdx = sectionStartIndex[cid]
-                                                if (targetIdx != null) {
-                                                    scope.launch { emojiGridState.animateScrollToItem(targetIdx) }
-                                                }
-                                            },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            categoryIconFor(cid),
-                                            contentDescription = cid,
-                                            tint = if (selected) p.brand else p.inkMuted,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        if (selected) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomCenter)
-                                                    .width(20.dp)
-                                                    .height(2.5.dp)
-                                                    .clip(CircleShape)
-                                                    .background(p.brand),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
 
                     // WhatsApp-style floating Fitzpatrick skin-tone bar on long-press
@@ -1067,6 +1186,13 @@ fun KruzGifEmojiSheet(
         }
     }
 
+    inspectedEmoji?.let { target ->
+        KruzEmojiInspectorDialog(
+            emoji = target,
+            onDismiss = { inspectedEmoji = null },
+        )
+    }
+
     if (showStudio) {
         KruzCustomEmojiStudioSheet(
             onCreated = { created ->
@@ -1079,39 +1205,37 @@ fun KruzGifEmojiSheet(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CustomEmojiGridRows(
     items: List<CustomEmojiItem>,
     onPick: (CustomEmojiItem) -> Unit,
+    onLongPress: ((CustomEmojiItem) -> Unit)? = null,
 ) {
     val p = LocalKruzPalette.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items.chunked(5).forEach { rowItems ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 rowItems.forEach { em ->
-                    Column(
+                    Box(
                         modifier = Modifier
                             .weight(1f)
+                            .aspectRatio(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(p.bgCard)
-                            .clickable { onPick(em) }
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                            .combinedClickable(
+                                onClick = { onPick(em) },
+                                onLongClick = onLongPress?.let { cb -> { cb(em) } },
+                            )
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         KruzMediaImage(
                             resId = null,
                             url = em.imageUrl,
                             contentDescription = em.shortcode,
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(34.dp),
-                        )
-                        Text(
-                            ":${em.shortcode}:",
-                            color = p.inkMuted,
-                            fontSize = 9.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
@@ -1122,8 +1246,8 @@ private fun CustomEmojiGridRows(
 }
 
 /**
- * Motion Emoji Studio: pick image/GIF, choose motion preset, validate :shortcode:, upload & save atomically.
- * Wraps content tightly (zero empty bottom space), uses KruzSwitch (no raw Material3 purple).
+ * Motion Emoji Studio: pick image/GIF, choose motion preset, validate name, upload & save atomically.
+ * Creator-owned private by default; automatically opened to Premium+ peers in 1:1 DMs.
  */
 @Composable
 fun KruzCustomEmojiStudioSheet(
@@ -1137,7 +1261,6 @@ fun KruzCustomEmojiStudioSheet(
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var shortcode by remember { mutableStateOf("") }
     var preset by remember { mutableStateOf("bounce") }
-    var isPublic by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -1184,7 +1307,7 @@ fun KruzCustomEmojiStudioSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 14.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Preview dark & light chips with explicit high-contrast icon/label colors
@@ -1264,9 +1387,9 @@ fun KruzCustomEmojiStudioSheet(
                 }
             }
 
-            // Shortcode input
+            // Name input (only place where shortcode name is edited)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Shortcode", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Emoji Name", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1276,7 +1399,6 @@ fun KruzCustomEmojiStudioSheet(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(":", color = p.inkMuted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     BasicTextField(
                         value = shortcode,
                         onValueChange = { raw ->
@@ -1291,20 +1413,13 @@ fun KruzCustomEmojiStudioSheet(
                             inner()
                         },
                     )
-                    Text(":", color = p.inkMuted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Public on campus", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                    Text("Let others discover and save this emoji", color = p.inkMuted, fontSize = 11.5.sp)
-                }
-                KruzSwitch(checked = isPublic, onCheckedChange = { isPublic = it })
+                Text(
+                    "Owned by you. Automatically opened to Premium+ peers in your 1:1 DMs; other Premium+ users can copy it from posts.",
+                    color = p.inkMuted,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                )
             }
 
             errorMsg?.let { Text(it, color = p.crimson, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
@@ -1328,7 +1443,7 @@ fun KruzCustomEmojiStudioSheet(
                                 mimeType = mime,
                                 shortcode = shortcode,
                                 isAnimated = isAnim,
-                                isPublic = isPublic,
+                                isPublic = false,
                             )
                             busy = false
                             created.onSuccess { onCreated(it) }
@@ -1353,7 +1468,7 @@ fun KruzCustomEmojiStudioSheet(
     }
 }
 
-/** Tap-to-inspect custom emoji modal with Save / Delete action. */
+/** Tap-to-inspect custom emoji modal with exact name, Rename/Delete (creator), or Copy & Save (Premium+ others). */
 @Composable
 fun KruzEmojiInspectorDialog(
     emoji: CustomEmojiItem,
@@ -1361,8 +1476,16 @@ fun KruzEmojiInspectorDialog(
 ) {
     val p = LocalKruzPalette.current
     val scope = rememberCoroutineScope()
+    val isPremium by KruzCustomEmojiRegistry.isPremium.collectAsState()
+    var currentName by remember(emoji.id) { mutableStateOf(emoji.shortcode) }
+    var editingName by remember(emoji.id) { mutableStateOf(false) }
+    var nameDraft by remember(emoji.id) { mutableStateOf(emoji.shortcode) }
     var saved by remember(emoji.id) { mutableStateOf(emoji.saved) }
+    var busy by remember { mutableStateOf(false) }
+    var statusMsg by remember { mutableStateOf<String?>(null) }
     val isMine = KruzSupabaseClient.currentUserId?.let { it == emoji.creatorId } == true
+
+    LaunchedEffect(Unit) { KruzCustomEmojiRegistry.ensureHydrated() }
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -1378,25 +1501,95 @@ fun KruzEmojiInspectorDialog(
             KruzMediaImage(
                 resId = null,
                 url = emoji.imageUrl,
-                contentDescription = emoji.shortcode,
+                contentDescription = currentName,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.size(92.dp),
             )
-            Text(":${emoji.shortcode}:", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+            if (editingName) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.bgCard)
+                        .border(1.dp, p.brand, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BasicTextField(
+                        value = nameDraft,
+                        onValueChange = { raw ->
+                            nameDraft = raw.lowercase().replace(Regex("[^a-z0-9_]"), "").take(32)
+                        },
+                        singleLine = true,
+                        textStyle = TextStyle(color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                        cursorBrush = SolidColor(p.brand),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "Save",
+                        color = if (nameDraft.length >= 2 && !busy) p.brand else p.inkMuted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.clickable(enabled = nameDraft.length >= 2 && !busy) {
+                            busy = true
+                            statusMsg = null
+                            scope.launch {
+                                val res = KruzSupabaseClient.renameCustomEmoji(emoji.id, nameDraft)
+                                busy = false
+                                res.onSuccess { updated ->
+                                    currentName = updated.shortcode
+                                    KruzCustomEmojiRegistry.renameLocal(updated)
+                                    editingName = false
+                                }.onFailure { err ->
+                                    statusMsg = err.message ?: "Could not rename emoji."
+                                }
+                            }
+                        },
+                    )
+                }
+            } else {
+                Text(currentName, color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+            }
             if (!emoji.creatorHandle.isNullOrBlank()) {
                 Text("by @${emoji.creatorHandle}", color = p.inkMuted, fontSize = 12.5.sp)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+            statusMsg?.let { Text(it, color = p.crimson, fontSize = 12.sp, textAlign = TextAlign.Center) }
+            if (!isMine && !isPremium) {
+                Text(
+                    "Kruz Premium required to copy and use custom emojis",
+                    color = p.brand,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                 if (isMine) {
+                    Text(
+                        if (editingName) "Cancel" else "Rename",
+                        color = p.inkPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(p.bgCard)
+                            .clickable {
+                                editingName = !editingName
+                                nameDraft = currentName
+                                statusMsg = null
+                            }
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                    )
                     Text(
                         "Delete",
                         color = p.crimson,
-                        fontSize = 13.5.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(99.dp))
                             .background(p.crimson.copy(alpha = 0.14f))
-                            .clickable {
+                            .clickable(enabled = !busy) {
                                 scope.launch {
                                     if (KruzSupabaseClient.deleteCustomEmoji(emoji.id)) {
                                         KruzCustomEmojiRegistry.removeLocal(emoji.id)
@@ -1404,23 +1597,27 @@ fun KruzEmojiInspectorDialog(
                                     onDismiss()
                                 }
                             }
-                            .padding(horizontal = 18.dp, vertical = 9.dp),
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
                     )
-                } else {
+                } else if (isPremium) {
                     Text(
-                        if (saved) "Saved" else "Save Emoji",
+                        if (saved) "Saved" else "Copy & Save",
                         color = if (saved) p.inkPrimary else Color.White,
-                        fontSize = 13.5.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(99.dp))
                             .background(if (saved) p.bgCard else p.brand)
-                            .clickable {
+                            .clickable(enabled = !busy) {
+                                busy = true
                                 scope.launch {
                                     val res = KruzSupabaseClient.toggleSaveCustomEmoji(emoji.id)
+                                    busy = false
                                     if (res != null) {
                                         saved = res
                                         KruzCustomEmojiRegistry.refresh()
+                                    } else {
+                                        statusMsg = "Kruz Premium required to copy custom emojis."
                                     }
                                 }
                             }
@@ -1430,13 +1627,13 @@ fun KruzEmojiInspectorDialog(
                 Text(
                     "Close",
                     color = p.inkSecondary,
-                    fontSize = 13.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(99.dp))
                         .background(p.bgCard)
                         .clickable(onClick = onDismiss)
-                        .padding(horizontal = 18.dp, vertical = 9.dp),
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
                 )
             }
         }

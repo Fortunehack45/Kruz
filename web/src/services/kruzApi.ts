@@ -1126,7 +1126,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           text: isSysEvent ? sysText : rawBody,
           time: new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           createdAtIso: m.created_at ? String(m.created_at) : undefined,
-          isVoiceNote: Boolean(m.is_voice_note),
+          isVoiceNote: Boolean(m.is_voice_note) || rawMt === 'audio' || rawMt === 'voice',
           voiceDuration: m.voice_duration || undefined,
           mediaUrl: m.media_url || undefined,
           mediaType: isSysEvent ? undefined : ((m.media_type || undefined) as 'image' | 'video' | 'audio' | undefined),
@@ -2272,6 +2272,12 @@ export async function markConversationRead(conversationId: string, userId: strin
     .update({ unread_count: 0 })
     .eq('conversation_id', conversationId)
     .eq('user_id', userId);
+  return !error;
+}
+
+export async function markConversationDelivered(conversationId: string): Promise<boolean> {
+  if (!conversationId) return false;
+  const { error } = await supabase.rpc('mark_conversation_messages_delivered', { p_conversation_id: conversationId });
   return !error;
 }
 

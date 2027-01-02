@@ -3,6 +3,9 @@ package com.kruz.app.data
 import android.content.Context
 import com.kruz.app.util.KruzHandleValidator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
@@ -2503,13 +2506,42 @@ object KruzSupabaseClient {
                 "conversation_members",
                 "select=conversation_id,user_id,role&conversation_id=in.($inList)",
             )
-            val msgsDesc = fetchTable(
-                "messages",
-                "select=id,conversation_id,sender_id,body,media_url,media_type,is_voice_note,voice_duration,attachment,story_reply,reply_to_id,edited_at,unsent_at,status,created_at&conversation_id=in.($inList)&order=created_at.desc&limit=500",
-            )
+            val convSortMap = mutableMapOf<String, String>()
+            for (i in 0 until convs.length()) {
+                val c = convs.optJSONObject(i) ?: continue
+                val cid = c.optString("id")
+                if (cid.isNotBlank()) {
+                    convSortMap[cid] = optClean(c, "last_message_at")
+                        ?: optClean(c, "updated_at")
+                        ?: optClean(c, "created_at")
+                        ?: ""
+                }
+            }
+            val boundedIds = if (ids.size <= 25) {
+                ids
+            } else {
+                ids.sortedByDescending { convSortMap[it].orEmpty() }.take(25)
+            }
+            val perConvLists = coroutineScope {
+                boundedIds.map { cid ->
+                    async(Dispatchers.IO) {
+                        runCatching {
+                            val arr = fetchTable(
+                                "messages",
+                                "select=id,conversation_id,sender_id,body,media_url,media_type,is_voice_note,voice_duration,attachment,story_reply,reply_to_id,link_preview_json,edited_at,unsent_at,status,created_at&conversation_id=eq.$cid&order=created_at.desc&limit=40",
+                            )
+                            buildList {
+                                for (j in (arr.length() - 1) downTo 0) {
+                                    arr.optJSONObject(j)?.let { add(it) }
+                                }
+                            }
+                        }.getOrDefault(emptyList())
+                    }
+                }.awaitAll()
+            }
             val msgs = JSONArray()
-            for (i in (msgsDesc.length() - 1) downTo 0) {
-                msgsDesc.optJSONObject(i)?.let { msgs.put(it) }
+            perConvLists.forEach { list ->
+                list.forEach { msgs.put(it) }
             }
             val pinnedArr = runCatching {
                 fetchTable("pinned_messages", "select=conversation_id,message_id,pinned_at&conversation_id=in.($inList)&order=pinned_at.desc")
@@ -2755,6 +2787,12 @@ object KruzSupabaseClient {
             )
             res.first in 200..299
         }.getOrDefault(false)
+    }
+
+    suspend fun markConversationDelivered(conversationId: String): Boolean = withContext(Dispatchers.IO) {
+        if (currentUserId == null) return@withContext false
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@withContext false
+        rpc("mark_conversation_messages_delivered", JSONObject().put("p_conversation_id", conversationId)).isSuccess
     }
 
     suspend fun markConversationUnread(conversationId: String): Boolean = withContext(Dispatchers.IO) {
@@ -4044,13 +4082,13 @@ object KruzSupabaseClient {
         }.getOrNull()
     }
 
-    suspend fun fetchConversationMessages(conversationId: String, limit: Int = 60): List<JSONObject> =
+    suspend fun fetchConversationMessages(conversationId: String, limit: Int = 80): List<JSONObject> =
         withContext(Dispatchers.IO) {
             runCatching {
                 if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@runCatching emptyList()
                 val arr = fetchTable(
                     "messages",
-                    "select=id,conversation_id,sender_id,body,media_url,media_type,is_voice_note,voice_duration,attachment,story_reply,reply_to_id,edited_at,unsent_at,status,created_at&conversation_id=eq.$conversationId&order=created_at.desc&limit=${limit.coerceIn(1, 200)}",
+                    "select=id,conversation_id,sender_id,body,media_url,media_type,is_voice_note,voice_duration,attachment,story_reply,reply_to_id,link_preview_json,edited_at,unsent_at,status,created_at&conversation_id=eq.$conversationId&order=created_at.desc&limit=${limit.coerceIn(1, 200)}",
                 )
                 val out = ArrayList<JSONObject>(arr.length())
                 for (i in (arr.length() - 1) downTo 0) {
@@ -4117,10 +4155,28 @@ object KruzSupabaseClient {
         )
     }
 
-    suspend fun listCustomEmojis(query: String = ""): Triple<List<com.kruz.app.model.CustomEmojiItem>, List<com.kruz.app.model.CustomEmojiItem>, List<com.kruz.app.model.CustomEmojiItem>> =
+    data class CustomEmojiListResult(
+        val isPremium: Boolean = false,
+        val mine: List<com.kruz.app.model.CustomEmojiItem> = emptyList(),
+        val saved: List<com.kruz.app.model.CustomEmojiItem> = emptyList(),
+        val dmPeer: List<com.kruz.app.model.CustomEmojiItem> = emptyList(),
+    )
+
+    suspend fun listCustomEmojis(
+        query: String = "",
+        dmPeerUserId: String? = null,
+    ): CustomEmojiListResult =
         withContext(Dispatchers.IO) {
             runCatching {
-                val payload = JSONObject().put("p_query", if (query.trim().isEmpty()) JSONObject.NULL else query.trim())
+                val payload = JSONObject()
+                    .put("p_query", if (query.trim().isEmpty()) JSONObject.NULL else query.trim())
+                    .put("p_limit", 120)
+                val cleanPeer = dmPeerUserId?.trim().orEmpty()
+                if (cleanPeer.length == 36) {
+                    payload.put("p_dm_peer_id", cleanPeer)
+                } else {
+                    payload.put("p_dm_peer_id", JSONObject.NULL)
+                }
                 val raw = rpc("list_custom_emojis", payload).getOrNull().orEmpty()
                 val obj = JSONObject(raw.ifBlank { "{}" })
                 fun parseArr(arr: JSONArray?): List<com.kruz.app.model.CustomEmojiItem> {
@@ -4132,13 +4188,30 @@ object KruzSupabaseClient {
                         }
                     }
                 }
-                Triple(
-                    parseArr(obj.optJSONArray("mine")),
-                    parseArr(obj.optJSONArray("saved")),
-                    parseArr(obj.optJSONArray("community")),
+                CustomEmojiListResult(
+                    isPremium = obj.optBoolean("is_premium", false),
+                    mine = parseArr(obj.optJSONArray("mine")),
+                    saved = parseArr(obj.optJSONArray("saved")),
+                    dmPeer = parseArr(obj.optJSONArray("dm_peer")),
                 )
-            }.getOrDefault(Triple(emptyList(), emptyList(), emptyList()))
+            }.getOrDefault(CustomEmojiListResult())
         }
+
+    suspend fun renameCustomEmoji(
+        emojiId: String,
+        newShortcode: String,
+    ): Result<com.kruz.app.model.CustomEmojiItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanCode = newShortcode.trim().lowercase().replace(Regex("[^a-z0-9_]"), "").take(32)
+            val payload = JSONObject()
+                .put("p_emoji_id", emojiId)
+                .put("p_shortcode", cleanCode)
+            val raw = rpc("rename_custom_emoji", payload).getOrThrow()
+            val obj = JSONObject(raw)
+            val r = obj.optJSONObject("emoji") ?: obj
+            parseCustomEmojiJson(r) ?: throw IllegalStateException("Could not rename emoji")
+        }
+    }
 
     suspend fun createCustomEmoji(
         shortcode: String,
@@ -4157,12 +4230,12 @@ object KruzSupabaseClient {
                 .put("p_image_url", imageUrl.trim())
                 .put("p_format", cleanFmt)
                 .put("p_is_animated", isAnimated)
-                .put("p_visibility", if (isPublic) "public" else "private")
+                .put("p_visibility", "private")
                 .put("p_community_slug", JSONObject.NULL)
             val raw = rpc("create_custom_emoji", payload).getOrThrow()
             val obj = JSONObject(raw)
             val r = obj.optJSONObject("emoji") ?: obj
-            parseCustomEmojiJson(r, fallbackSaved = true)
+            parseCustomEmojiJson(r, fallbackSaved = false)
                 ?: throw IllegalStateException("Missing emoji id")
         }
     }
@@ -4202,7 +4275,7 @@ object KruzSupabaseClient {
                 shortcode = cleanCode,
                 imageUrl = directUrl,
                 isAnimated = isAnimated || format == "gif",
-                isPublic = isPublic,
+                isPublic = false,
                 format = format,
                 emojiId = emojiId,
             )
@@ -4218,7 +4291,7 @@ object KruzSupabaseClient {
                 .put("shortcode", cleanCode)
                 .put("contentType", normalizedMime)
                 .put("isAnimated", isAnimated || format == "gif")
-                .put("visibility", if (isPublic) "public" else "private")
+                .put("visibility", "private")
                 .toString()
             val req = okhttp3.Request.Builder()
                 .url("$RAILWAY_API_URL/v1/emojis/upload")
@@ -4233,7 +4306,7 @@ object KruzSupabaseClient {
                     throw IllegalStateException(j.optString("error").ifBlank { "Could not save emoji right now." })
                 }
                 val emojiObj = j.optJSONObject("emoji") ?: j
-                parseCustomEmojiJson(emojiObj, fallbackSaved = true)
+                parseCustomEmojiJson(emojiObj, fallbackSaved = false)
                     ?: throw IllegalStateException("Could not save emoji right now.")
             }
         }

@@ -1881,6 +1881,11 @@ public final class KruzBackendClient {
         return await patchTable("conversation_members", query: "conversation_id=eq.\(conversationId)&user_id=eq.\(uid)", payload: ["unread_count": 0])
     }
 
+    public func markConversationDelivered(conversationId: String) async -> Bool {
+        guard currentUserId != nil else { return false }
+        return await callRPC("mark_conversation_messages_delivered", body: ["p_conversation_id": conversationId]) != nil
+    }
+
     public func markConversationUnread(conversationId: String) async -> Bool {
         if await callRPC("mark_conversation_unread", body: ["p_conversation_id": conversationId]) != nil {
             return true
@@ -2902,12 +2907,34 @@ public extension KruzBackendClient {
         )
     }
 
-    func listCustomEmojis() async -> (mine: [CustomEmojiItem], saved: [CustomEmojiItem], community: [CustomEmojiItem]) {
-        guard let res = await callRPC("list_custom_emojis", body: [:]) else { return ([], [], []) }
+    func listCustomEmojis(query: String = "", limit: Int = 60, dmPeerUserId: String? = nil) async -> (isPremium: Bool, mine: [CustomEmojiItem], saved: [CustomEmojiItem], dmPeer: [CustomEmojiItem]) {
+        var payload: [String: Any] = ["p_query": query, "p_limit": limit]
+        if let peer = dmPeerUserId, !peer.isEmpty {
+            payload["p_dm_peer_id"] = peer
+        }
+        guard let res = await callRPC("list_custom_emojis", body: payload) else {
+            return (false, [], [], [])
+        }
+        let isPremium = (res["is_premium"] as? Bool) ?? false
         let mine = ((res["mine"] as? [[String: Any]]) ?? []).compactMap(parseCustomEmoji)
         let saved = ((res["saved"] as? [[String: Any]]) ?? []).compactMap(parseCustomEmoji)
-        let community = ((res["community"] as? [[String: Any]]) ?? []).compactMap(parseCustomEmoji)
-        return (mine, saved, community)
+        let dmPeer = ((res["dm_peer"] as? [[String: Any]]) ?? []).compactMap(parseCustomEmoji)
+        return (isPremium, mine, saved, dmPeer)
+    }
+
+    func renameCustomEmoji(emojiId: String, shortcode: String) async -> CustomEmojiItem? {
+        let clean = shortcode.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .filter { $0.isLetter || $0.isNumber || $0 == "_" }
+        guard clean.count >= 2 else { return nil }
+        guard let res = await callRPC("rename_custom_emoji", body: ["p_emoji_id": emojiId, "p_shortcode": String(clean.prefix(32))]) else {
+            return nil
+        }
+        return parseCustomEmoji(res)
+    }
+
+    func deleteCustomEmoji(emojiId: String) async -> Bool {
+        return await callRPC("delete_custom_emoji", body: ["p_emoji_id": emojiId]) != nil
     }
 
     func toggleSaveCustomEmoji(emojiId: String) async -> Bool {

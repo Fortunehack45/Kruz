@@ -30,6 +30,7 @@ class KruzRealtimeClient(
     private val onVibeMessageInsert: (JSONObject) -> Unit = {},
     private val onMessageUpdate: (JSONObject) -> Unit = {},
     private val onTypingEvent: (JSONObject) -> Unit = {},
+    private val onReconnected: () -> Unit = {},
 ) {
     private val client = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -42,10 +43,35 @@ class KruzRealtimeClient(
     private var socket: WebSocket? = null
     private var backoffMs = 1_500L
     private val topic = "realtime:kruz-mobile-$userId"
+    @Volatile private var hasOpenedOnce = false
+    @Volatile private var lastSentToken: String = accessToken
+
+    private fun currentToken(): String =
+        KruzSupabaseClient.accessToken?.takeIf { it.isNotBlank() } ?: accessToken
 
     private val heartbeatRunnable = object : Runnable {
         override fun run() {
             if (closed.get()) return
+            val fresh = currentToken()
+            if (fresh != lastSentToken && fresh.isNotBlank()) {
+                lastSentToken = fresh
+                sendJson(
+                    JSONObject()
+                        .put("topic", topic)
+                        .put("event", "access_token")
+                        .put("payload", JSONObject().put("access_token", fresh))
+                        .put("ref", refSeq.getAndIncrement().toString()),
+                )
+                activeTypingConversationId?.takeIf { it.isNotBlank() }?.let { cid ->
+                    sendJson(
+                        JSONObject()
+                            .put("topic", "realtime:kruz-typing-$cid")
+                            .put("event", "access_token")
+                            .put("payload", JSONObject().put("access_token", fresh))
+                            .put("ref", refSeq.getAndIncrement().toString()),
+                    )
+                }
+            }
             sendJson(
                 JSONObject()
                     .put("topic", "phoenix")
@@ -133,12 +159,14 @@ class KruzRealtimeClient(
     }
 
     private fun sendJoinTypingTopic(conversationId: String) {
+        val tok = currentToken()
+        lastSentToken = tok
         val config = JSONObject()
             .put("broadcast", JSONObject().put("self", false))
             .put("presence", JSONObject().put("key", ""))
         val joinPayload = JSONObject()
             .put("config", config)
-            .put("access_token", accessToken)
+            .put("access_token", tok)
         sendJson(
             JSONObject()
                 .put("topic", "realtime:kruz-typing-$conversationId")
@@ -173,6 +201,10 @@ class KruzRealtimeClient(
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     backoffMs = 1_500L
+                    val tok = currentToken()
+                    lastSentToken = tok
+                    val isReconnect = hasOpenedOnce
+                    hasOpenedOnce = true
                     val pgChanges = JSONArray()
                         .put(
                             JSONObject()
@@ -219,7 +251,7 @@ class KruzRealtimeClient(
                         .put("postgres_changes", pgChanges)
                     val joinPayload = JSONObject()
                         .put("config", config)
-                        .put("access_token", accessToken)
+                        .put("access_token", tok)
                     sendJson(
                         JSONObject()
                             .put("topic", topic)
@@ -232,6 +264,9 @@ class KruzRealtimeClient(
                     }
                     handler.removeCallbacks(heartbeatRunnable)
                     handler.postDelayed(heartbeatRunnable, 25_000L)
+                    if (isReconnect) {
+                        handler.post { onReconnected() }
+                    }
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {

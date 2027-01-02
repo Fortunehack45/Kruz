@@ -1088,21 +1088,20 @@ fun PulseFeedScreen(
                                     )
                                 } else {
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        BasicTextField(
+                                        com.kruz.app.ui.components.KruzRichTextField(
                                             value = addDraft,
                                             onValueChange = { if (it.length <= 280) addDraft = it },
+                                            placeholder = "Add another post to your thread…",
                                             textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.5.sp, lineHeight = 20.sp),
-                                            cursorBrush = SolidColor(p.brand),
+                                            placeholderColor = p.inkMuted,
+                                            maxLength = 280,
+                                            maxLines = 8,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .background(p.bgSubtle)
                                                 .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
                                                 .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            decorationBox = { inner ->
-                                                if (addDraft.isEmpty()) Text("Add another post to your thread…", color = p.inkMuted, fontSize = 14.sp)
-                                                inner()
-                                            },
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Text(
@@ -1367,24 +1366,14 @@ fun PulseFeedScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        BasicTextField(
+                        com.kruz.app.ui.components.KruzRichTextField(
                             value = replyDraftField,
                             onValueChange = { replyDraftField = it },
+                            placeholder = if (replyAnon) "Add anonymous reply..." else "Reply to @${replyTarget?.second ?: focalHandle}",
                             textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
-                            cursorBrush = SolidColor(p.brand),
+                            placeholderColor = p.inkMuted,
+                            maxLines = 5,
                             modifier = Modifier.weight(1f),
-                            decorationBox = { inner ->
-                                if (replyDraft.isEmpty()) {
-                                    Text(
-                                        if (replyAnon) "Add anonymous reply..." else "Reply to @${replyTarget?.second ?: focalHandle}",
-                                        color = p.inkMuted,
-                                        fontSize = 14.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                inner()
-                            },
                         )
                         Icon(
                             KruzIcons.At,
@@ -1968,17 +1957,32 @@ private fun AncestorRow(
     val displayBody = if (linkPreview != null && quotedPost == null) {
         com.kruz.app.ui.components.kruzStripPreviewUrl(body, linkPreview)
     } else body
+    val railColor = p.borderStrong
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
             .clickable(onClick = onClick)
+            .drawBehind {
+                val railX = 16.dp.toPx() + 20.dp.toPx()
+                val startY = 12.dp.toPx() + 44.dp.toPx()
+                val endY = size.height - 4.dp.toPx()
+                if (endY > startY) {
+                    drawLine(
+                        color = railColor,
+                        start = Offset(railX, startY),
+                        end = Offset(railX, endY),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
             .padding(start = 16.dp, end = 16.dp, top = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Column(
-            modifier = Modifier.width(40.dp).fillMaxHeight(),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Box(
+            modifier = Modifier.width(40.dp),
+            contentAlignment = Alignment.TopCenter,
         ) {
             KruzAvatar(
                 initials = initials,
@@ -1988,13 +1992,6 @@ private fun AncestorRow(
                 isSelfAvatar = isSelfAvatar,
                 size = 38.dp,
                 isSquare = isSquare,
-            )
-            Box(
-                modifier = Modifier
-                    .padding(top = 6.dp, bottom = 4.dp)
-                    .width(2.dp)
-                    .weight(1f)
-                    .background(p.borderStrong, CircleShape),
             )
         }
         Column(
@@ -2219,16 +2216,39 @@ private fun ReplyRow(
 ) {
     val p = LocalKruzPalette.current
     val isRootAuthor = reply.handle == rootAuthorHandle
+    val replyRailColor = p.borderStrong
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .clickable { onFocus(reply) },
+            .clickable { onFocus(reply) }
+            .drawBehind {
+                if (connectDown) {
+                    val railX = 19.dp.toPx()
+                    val startY = 40.dp.toPx()
+                    val endY = size.height - 4.dp.toPx()
+                    if (endY > startY) {
+                        drawLine(
+                            color = replyRailColor,
+                            start = Offset(railX, startY),
+                            end = Offset(railX, endY),
+                            strokeWidth = 2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+            },
         horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Column(
-            modifier = Modifier.width(38.dp).fillMaxHeight(),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Box(
+            modifier = Modifier
+                .width(38.dp)
+                .then(
+                    if (connectDown && repliesExpanded && onToggleExpandReplies != null) {
+                        Modifier.clickable(onClick = onToggleExpandReplies)
+                    } else Modifier,
+                ),
+            contentAlignment = Alignment.TopCenter,
         ) {
             if (reply.anonymousMask) {
                 Box(
@@ -2239,27 +2259,6 @@ private fun ReplyRow(
                 }
             } else {
                 KruzAvatar(reply.initials, reply.accentHex, reply.avatarRes, avatarUrl = reply.avatarUrl, size = 36.dp, isSquare = reply.isSquareAvatar)
-            }
-            if (connectDown) {
-                Box(
-                    modifier = Modifier
-                        .width(38.dp)
-                        .weight(1f)
-                        .then(
-                            if (repliesExpanded && onToggleExpandReplies != null) {
-                                Modifier.clickable(onClick = onToggleExpandReplies)
-                            } else Modifier,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 4.dp, bottom = 4.dp)
-                            .width(2.dp)
-                            .fillMaxHeight()
-                            .background(p.borderStrong, CircleShape),
-                    )
-                }
             }
         }
         Column(
@@ -2319,6 +2318,7 @@ private fun ReplyRow(
             if (replyMedia.isNotEmpty()) {
                 KruzMediaGrid(
                     media = replyMedia,
+                    modifier = Modifier.padding(top = 4.dp),
                     maxHeightDp = 180.dp,
                     authorName = reply.authorName,
                     authorHandle = reply.handle,

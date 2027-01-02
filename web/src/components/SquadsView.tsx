@@ -43,6 +43,7 @@ import { Avatar } from './Avatar';
 import { FlairPill, ManageCommunityFlairsModal } from './CommunityFlairModals';
 import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
 import { EmojiShortcodeSuggestions, GifAndEmojiPicker } from './GifAndEmojiPicker';
+import { RichEmojiInput } from './RichEmojiInput';
 import { activeEmojiShortcodeQuery, insertEmojiToken, trackEmojiUsageInText } from '../services/customEmojiStore';
 import { communityShareUrl, nativeShareUrl } from '../services/shareLinks';
 import { AffiliateBadge, KzCoinMark, VerifiedSeal, ViewsGlyph, VoteDownGlyph, VoteUpGlyph } from './Icons';
@@ -1430,12 +1431,13 @@ export function SquadsView({
               <EyeSlash size={17} weight={useMask ? 'fill' : 'regular'} />
             </button>
             <div style={{ flex: 1, minHeight: 38, borderRadius: 22, background: 'var(--bg-card)', display: 'flex', alignItems: 'center', padding: '0 10px 0 14px', gap: 6 }}>
-              <input
+              <RichEmojiInput
+                singleLine
                 style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', outline: 'none', fontSize: 14, color: 'var(--ink-primary)' }}
                 placeholder={useMask ? 'Add anonymous comment...' : 'Add a comment...'}
                 value={commentText}
-                onChange={(e) => setCommentText(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && submitComment()}
+                onChange={(next) => setCommentText(next)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitComment(); } }}
               />
               <button
                 type="button"

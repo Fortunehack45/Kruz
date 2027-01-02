@@ -614,8 +614,8 @@ private fun GroupedNotificationRow(
                 )
 
                 if (group.preview.isNotBlank() && group.type in setOf("like", "comment_like", "story_like", "repost", "community_post")) {
-                    Text(
-                        group.preview,
+                    com.kruz.app.ui.components.KruzRichText(
+                        text = group.preview,
                         color = p.inkMuted,
                         fontSize = 13.5.sp,
                         lineHeight = 19.sp,

@@ -35,6 +35,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -355,9 +356,15 @@ fun KruzAnimatedImage(
         }
         if (drawable != null) {
             androidx.compose.ui.viewinterop.AndroidView(
-                modifier = modifier,
+                modifier = modifier.clipToBounds(),
                 factory = { viewCtx ->
                     android.widget.ImageView(viewCtx).apply {
+                        layoutParams = android.view.ViewGroup.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        adjustViewBounds = false
+                        clipToOutline = true
                         this.contentDescription = contentDescription
                         this.scaleType = when (contentScale) {
                             ContentScale.Fit -> android.widget.ImageView.ScaleType.FIT_CENTER
@@ -400,7 +407,7 @@ fun KruzAnimatedImage(
                 delay(33L)
             }
         }
-        Canvas(modifier = modifier) {
+        Canvas(modifier = modifier.clipToBounds()) {
             val dur = movie.duration().takeIf { it > 0 } ?: 1000
             movie.setTime((tick % dur).toInt())
             val mw = movie.width().toFloat()
@@ -840,6 +847,7 @@ fun KruzMediaGrid(
                 .fillMaxWidth()
                 .heightIn(min = minOf(190.dp, effectiveMaxHeight), max = effectiveMaxHeight)
                 .clip(outerShape)
+                .clipToBounds()
                 .background(Color.Black)
                 .border(1.dp, p.borderHairline, outerShape)
                 .clickable {
@@ -1016,13 +1024,14 @@ fun KruzMediaGrid(
     }
 
     val gutter = 2.dp
+    val singleHeight = minOf(effectiveMaxHeight, if (isWide) 280.dp else 196.dp)
     when (media.size) {
         1 -> Box(
             modifier = modifier
                 .fillMaxWidth()
-                .heightIn(max = effectiveMaxHeight)
-                .aspectRatio(16f / 10f)
+                .height(singleHeight)
                 .clip(outerShape)
+                .clipToBounds()
                 .border(1.dp, p.borderHairline, outerShape),
         ) {
             MediaTile(media[0], 0, Modifier.fillMaxSize())
@@ -1032,6 +1041,7 @@ fun KruzMediaGrid(
                 .fillMaxWidth()
                 .height(minOf(effectiveMaxHeight, if (isWide) 280.dp else 192.dp))
                 .clip(outerShape)
+                .clipToBounds()
                 .border(1.dp, p.borderHairline, outerShape),
             horizontalArrangement = Arrangement.spacedBy(gutter),
         ) {
@@ -1043,6 +1053,7 @@ fun KruzMediaGrid(
                 .fillMaxWidth()
                 .height(minOf(effectiveMaxHeight, if (isWide) 300.dp else 212.dp))
                 .clip(outerShape)
+                .clipToBounds()
                 .border(1.dp, p.borderHairline, outerShape),
             horizontalArrangement = Arrangement.spacedBy(gutter),
         ) {
@@ -1057,6 +1068,7 @@ fun KruzMediaGrid(
                 .fillMaxWidth()
                 .height(minOf(effectiveMaxHeight, if (isWide) 330.dp else 224.dp))
                 .clip(outerShape)
+                .clipToBounds()
                 .border(1.dp, p.borderHairline, outerShape),
             verticalArrangement = Arrangement.spacedBy(gutter),
         ) {

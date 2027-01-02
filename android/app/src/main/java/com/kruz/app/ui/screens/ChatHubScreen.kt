@@ -34,6 +34,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -411,11 +412,9 @@ fun ChatHubScreen(
     val haptics = LocalHapticFeedback.current
     val voiceRecorder = remember { KruzVoiceRecorder(ctx) }
     val voicePlayer = remember { KruzVoicePlayer(ctx.applicationContext) }
+    val voiceState by voicePlayer.uiState.collectAsState()
     var isRecordingVoice by remember { mutableStateOf(false) }
     var recElapsedSec by remember { mutableIntStateOf(0) }
-    var voiceProgress by remember { mutableFloatStateOf(0f) }
-    var voiceElapsedMs by remember { mutableStateOf(0L) }
-    var voiceSpeedLabel by remember { mutableStateOf("1x") }
     var gifEmojiSheetTab by remember { mutableStateOf<String?>(null) }
     var lastTypingSentMs by remember { mutableStateOf(0L) }
     var isLocalTyping by remember { mutableStateOf(false) }
@@ -497,7 +496,6 @@ fun ChatHubScreen(
         if (fetched != null) draftLinkPreview = fetched
     }
     var replyTarget by remember { mutableStateOf<ReplyRef?>(null) }
-    var playingVoiceId by remember { mutableStateOf<String?>(null) }
     var reactedMap by remember { mutableStateOf(mapOf<String, Boolean>()) }
     var showTextCh by remember { mutableStateOf(true) }
     var showVoiceCh by remember { mutableStateOf(true) }
@@ -843,12 +841,12 @@ fun ChatHubScreen(
                 voiceRecorder.cancel()
                 voicePlayer.stop()
                 isRecordingVoice = false
-                playingVoiceId = null
             }
         }
-        LaunchedEffect(openThread?.id, messages.size) {
+        LaunchedEffect(openThread?.id, messages.size, openThread?.unread) {
             val tid = openThread?.id ?: return@LaunchedEffect
-            if (messages.lastOrNull()?.sender == "them") {
+            val hasUnseenIncoming = messages.any { it.sender == "them" && !it.unsent && it.status != "seen" }
+            if (hasUnseenIncoming || (openThread?.unread ?: 0) > 0) {
                 onMarkRead(tid)
             }
         }
@@ -870,18 +868,6 @@ fun ChatHubScreen(
             while (isRecordingVoice) {
                 recElapsedSec = voiceRecorder.elapsedSec()
                 kotlinx.coroutines.delay(400)
-            }
-        }
-        LaunchedEffect(playingVoiceId) {
-            if (playingVoiceId == null) {
-                voiceProgress = 0f
-                voiceElapsedMs = 0L
-                return@LaunchedEffect
-            }
-            while (playingVoiceId != null) {
-                voiceProgress = voicePlayer.progress()
-                voiceElapsedMs = voicePlayer.currentPositionMs()
-                kotlinx.coroutines.delay(120)
             }
         }
         val totalItems = messages.size + 2
@@ -1105,7 +1091,7 @@ fun ChatHubScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize().background(p.bgCanvas),
-                        contentPadding = PaddingValues(top = 12.dp, bottom = 26.dp, start = 14.dp, end = 14.dp),
+                        contentPadding = PaddingValues(top = 12.dp, bottom = 38.dp, start = 14.dp, end = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         // Centered Kruz Room Intro Card (tappable to open Conversation Info)
@@ -1253,7 +1239,7 @@ fun ChatHubScreen(
                             } else {
                                 m.reactions.map { ChatReactionItem(it, 1, true) }
                             }
-                            val isPlaying = playingVoiceId == m.id
+                            val isPlaying = voiceState.activeId == m.id && voiceState.isPlaying
                             val isLastOutgoing = isMine && messages.lastOrNull { it.sender == "me" && !it.unsent }?.id == m.id
                             val densityLocal = LocalDensity.current
                             val maxSwipePx = with(densityLocal) { 64.dp.toPx() }
@@ -1551,8 +1537,13 @@ fun ChatHubScreen(
                                                         onClick = {
                                                             if (m.isVoiceNote) {
                                                                 if (!m.mediaUrl.isNullOrBlank()) {
-                                                                    val nowPlaying = voicePlayer.toggle(m.id, m.mediaUrl) { playingVoiceId = null }
-                                                                    playingVoiceId = if (nowPlaying) m.id else null
+                                                                    voicePlayer.toggle(
+                                                                        msgId = m.id,
+                                                                        url = m.mediaUrl,
+                                                                        durationHintLabel = m.voiceDuration,
+                                                                        onFinished = {},
+                                                                        onError = { onToast(it) },
+                                                                    )
                                                                 } else {
                                                                     onToast("Audio unavailable")
                                                                 }
@@ -1624,14 +1615,21 @@ fun ChatHubScreen(
                                                     }
                                                 }
                                             if (m.isVoiceNote) {
-                                                val isActiveTrack = voicePlayer.activeId == m.id
-                                                val realProgress = if (isActiveTrack) voiceProgress else 0f
+                                                val isActiveTrack = voiceState.activeId == m.id
+                                                val isTrackPlaying = isActiveTrack && voiceState.isPlaying
+                                                val isTrackBuffering = isActiveTrack && voiceState.isBuffering
+                                                val realProgress = if (isActiveTrack) voiceState.progress else 0f
                                                 val activeBars = if (isActiveTrack) (VOICE_BAR_HEIGHTS.size * realProgress).roundToInt().coerceIn(0, VOICE_BAR_HEIGHTS.size) else 0
-                                                val elapsedSec = if (isActiveTrack) (voiceElapsedMs / 1000L).toInt() else 0
+                                                val elapsedSec = if (isActiveTrack) (voiceState.positionMs / 1000L).toInt() else 0
                                                 val timerText = if (isActiveTrack) {
                                                     String.format(java.util.Locale.US, "%d:%02d", elapsedSec / 60, elapsedSec % 60)
                                                 } else {
                                                     m.voiceDuration ?: "0:05"
+                                                }
+                                                val speedLabel = when {
+                                                    voiceState.speed < 1.25f -> "1x"
+                                                    voiceState.speed < 1.75f -> "1.5x"
+                                                    else -> "2x"
                                                 }
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
@@ -1644,15 +1642,20 @@ fun ChatHubScreen(
                                                             .background(if (isMine) Color.White else p.btnSolidBg)
                                                             .clickable {
                                                                 if (!m.mediaUrl.isNullOrBlank()) {
-                                                                    val nowPlaying = voicePlayer.toggle(m.id, m.mediaUrl) { playingVoiceId = null }
-                                                                    playingVoiceId = if (nowPlaying) m.id else null
+                                                                    voicePlayer.toggle(
+                                                                        msgId = m.id,
+                                                                        url = m.mediaUrl,
+                                                                        durationHintLabel = m.voiceDuration,
+                                                                        onFinished = {},
+                                                                        onError = { onToast(it) },
+                                                                    )
                                                                 } else {
                                                                     onToast("Audio unavailable")
                                                                 }
                                                             },
                                                         contentAlignment = Alignment.Center,
                                                     ) {
-                                                        if (isActiveTrack && voicePlayer.isBuffering && isPlaying) {
+                                                        if (isTrackBuffering) {
                                                             androidx.compose.material3.CircularProgressIndicator(
                                                                 color = if (isMine) p.brand else p.btnSolidInk,
                                                                 strokeWidth = 2.dp,
@@ -1660,14 +1663,54 @@ fun ChatHubScreen(
                                                             )
                                                         } else {
                                                             Icon(
-                                                                if (isPlaying) KruzIcons.PauseFill else KruzIcons.PlayFill,
-                                                                contentDescription = if (isPlaying) "Pause voice note" else "Play voice note",
+                                                                if (isTrackPlaying) KruzIcons.PauseFill else KruzIcons.PlayFill,
+                                                                contentDescription = if (isTrackPlaying) "Pause voice note" else "Play voice note",
                                                                 tint = if (isMine) p.brand else p.btnSolidInk,
                                                                 modifier = Modifier.size(13.dp),
                                                             )
                                                         }
                                                     }
                                                     Row(
+                                                        modifier = Modifier
+                                                            .height(32.dp)
+                                                            .pointerInput(m.id, m.mediaUrl) {
+                                                                detectTapGestures { offset ->
+                                                                    val url = m.mediaUrl
+                                                                    if (url.isNullOrBlank() || size.width <= 0) {
+                                                                        onToast("Audio unavailable")
+                                                                        return@detectTapGestures
+                                                                    }
+                                                                    val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                                                    if (voicePlayer.activeId != m.id) {
+                                                                        voicePlayer.play(
+                                                                            msgId = m.id,
+                                                                            url = url,
+                                                                            durationHintLabel = m.voiceDuration,
+                                                                            onFinished = {},
+                                                                            onError = { onToast(it) },
+                                                                        )
+                                                                    }
+                                                                    voicePlayer.seekToFraction(frac)
+                                                                }
+                                                            }
+                                                            .pointerInput(m.id, m.mediaUrl) {
+                                                                detectHorizontalDragGestures { change, _ ->
+                                                                    val url = m.mediaUrl
+                                                                    if (url.isNullOrBlank() || size.width <= 0) return@detectHorizontalDragGestures
+                                                                    change.consume()
+                                                                    val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                                                    if (voicePlayer.activeId != m.id) {
+                                                                        voicePlayer.play(
+                                                                            msgId = m.id,
+                                                                            url = url,
+                                                                            durationHintLabel = m.voiceDuration,
+                                                                            onFinished = {},
+                                                                            onError = { onToast(it) },
+                                                                        )
+                                                                    }
+                                                                    voicePlayer.seekToFraction(frac)
+                                                                }
+                                                            },
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.spacedBy(2.5.dp),
                                                     ) {
@@ -1682,33 +1725,21 @@ fun ChatHubScreen(
                                                                     .width(3.dp)
                                                                     .height(bh.dp)
                                                                     .clip(CircleShape)
-                                                                    .background(barColor)
-                                                                    .clickable {
-                                                                        if (!m.mediaUrl.isNullOrBlank()) {
-                                                                            if (!isActiveTrack) {
-                                                                                voicePlayer.play(m.id, m.mediaUrl) { playingVoiceId = null }
-                                                                                playingVoiceId = m.id
-                                                                            }
-                                                                            voicePlayer.seekToFraction((bi + 1).toFloat() / VOICE_BAR_HEIGHTS.size.toFloat())
-                                                                        }
-                                                                    },
+                                                                    .background(barColor),
                                                             )
                                                         }
                                                     }
                                                     Text(timerText, color = subtleInk, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                                     if (isActiveTrack) {
                                                         Text(
-                                                            voiceSpeedLabel,
+                                                            speedLabel,
                                                             color = if (isMine) p.brand else Color.White,
                                                             fontSize = 10.sp,
                                                             fontWeight = FontWeight.ExtraBold,
                                                             modifier = Modifier
                                                                 .clip(CircleShape)
                                                                 .background(if (isMine) Color.White else p.brand)
-                                                                .clickable {
-                                                                    val spd = voicePlayer.cycleSpeed()
-                                                                    voiceSpeedLabel = if (spd == 1.0f) "1x" else if (spd == 1.5f) "1.5x" else "2x"
-                                                                }
+                                                                .clickable { voicePlayer.cycleSpeed() }
                                                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                                                         )
                                                     }
@@ -2076,21 +2107,23 @@ fun ChatHubScreen(
                                                 Text(m.time, color = p.inkMuted, fontSize = 10.5.sp)
                                             }
                                             if (isMine) {
-                                                when (m.status) {
-                                                    "sent" -> {
-                                                        Icon(KruzIcons.CheckBold, contentDescription = "Sent", tint = p.inkMuted, modifier = Modifier.size(11.dp))
-                                                        if (isLastOutgoing) Text("Sent", color = p.inkMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                                when (m.status.lowercase()) {
+                                                    "seen" -> {
+                                                        Icon(KruzIcons.ChecksBold, contentDescription = "Seen", tint = p.brand, modifier = Modifier.size(13.dp))
+                                                        if (isLastOutgoing) {
+                                                            Text("Seen", color = p.brand, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                                            if (openThread.type != "group") {
+                                                                KruzAvatar(openThread.initials, openThread.accentHex, openThread.avatarRes, avatarUrl = openThread.avatarUrl, size = 13.dp, isSquare = openThread.isSquareAvatar)
+                                                            }
+                                                        }
                                                     }
                                                     "delivered" -> {
                                                         Icon(KruzIcons.ChecksBold, contentDescription = "Delivered", tint = p.inkMuted, modifier = Modifier.size(13.dp))
                                                         if (isLastOutgoing) Text("Delivered", color = p.inkMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                                                     }
                                                     else -> {
-                                                        Icon(KruzIcons.ChecksBold, contentDescription = "Seen", tint = p.brand, modifier = Modifier.size(13.dp))
-                                                        if (isLastOutgoing) {
-                                                            Text("Seen", color = p.brand, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                                                            KruzAvatar(openThread.initials, openThread.accentHex, openThread.avatarRes, avatarUrl = openThread.avatarUrl, size = 13.dp, isSquare = openThread.isSquareAvatar)
-                                                        }
+                                                        Icon(KruzIcons.CheckBold, contentDescription = "Sent", tint = p.inkMuted, modifier = Modifier.size(11.dp))
+                                                        if (isLastOutgoing) Text("Sent", color = p.inkMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                                                     }
                                                 }
                                             }
@@ -2470,7 +2503,14 @@ fun ChatHubScreen(
                                         KruzAffiliateBadge(orgName = rBadge.affiliatedOrg, avatarUrl = rBadge.affiliatedOrgAvatarUrl, size = 11.5.dp)
                                     }
                                 }
-                                Text(rt.text, color = p.inkSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                com.kruz.app.ui.components.KruzRichText(
+                                    text = rt.text,
+                                    color = p.inkSecondary,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 16.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                         Box(
@@ -2625,7 +2665,7 @@ fun ChatHubScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        BasicTextField(
+                        com.kruz.app.ui.components.KruzRichTextField(
                             value = draftField,
                             onValueChange = { next ->
                                 draftField = next
@@ -2655,24 +2695,16 @@ fun ChatHubScreen(
                                     }
                                 }
                             },
-                            textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.5.sp),
-                            cursorBrush = SolidColor(p.brand),
-                            modifier = Modifier.weight(1f),
-                            decorationBox = { inner ->
-                                if (draft.isEmpty()) {
-                                    Text(
-                                        when {
-                                            stagedMediaUri != null -> "Add a caption..."
-                                            isSlowModeThrottled -> "Slow mode: wait ${slowModeLeft}s..."
-                                            openThread != null -> "Message ${if (openThread.isGlobalSquare) openThread.name else openThread.name.substringBefore(" ")}"
-                                            else -> "Message #${openChannel!!.name}"
-                                        },
-                                        color = p.inkMuted,
-                                        fontSize = 14.5.sp,
-                                    )
-                                }
-                                inner()
+                            placeholder = when {
+                                stagedMediaUri != null -> "Add a caption..."
+                                isSlowModeThrottled -> "Slow mode: wait ${slowModeLeft}s..."
+                                openThread != null -> "Message ${if (openThread.isGlobalSquare) openThread.name else openThread.name.substringBefore(" ")}"
+                                else -> "Message #${openChannel!!.name}"
                             },
+                            textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.5.sp),
+                            placeholderColor = p.inkMuted,
+                            maxLines = 6,
+                            modifier = Modifier.weight(1f),
                         )
                         if (isSlowModeThrottled) {
                             Text(
@@ -2808,8 +2840,10 @@ fun ChatHubScreen(
                 }
                 val scq = com.kruz.app.ui.components.activeEmojiShortcodeQuery(draftField.text)
                 if (scq != null) {
+                    val isDirectDm = openThread != null && openThread.type != "group" && !openThread.isGlobalSquare
                     com.kruz.app.ui.components.KruzEmojiShortcodeSuggestions(
                         query = scq,
+                        dmPeerUserId = if (isDirectDm) openThread?.peerUserId else null,
                         onSelect = { em ->
                             val nextText = com.kruz.app.ui.components.insertCustomEmojiTokenAtTail(draftField.text, em)
                             draftField = androidx.compose.ui.text.input.TextFieldValue(
@@ -2825,9 +2859,12 @@ fun ChatHubScreen(
 
             gifEmojiSheetTab?.let { tab ->
                 if (openThread != null) {
+                    val isDirectDm = openThread.type != "group" && !openThread.isGlobalSquare
                     com.kruz.app.ui.components.KruzGifEmojiSheet(
                         initialTab = tab,
                         allowGif = true,
+                        dmPeerUserId = if (isDirectDm) openThread.peerUserId else null,
+                        dmPeerLabel = if (isDirectDm) openThread.name.substringBefore(" ") else null,
                         onSelectGif = { gif ->
                             onSendAttachment(
                                 openThread.id,
@@ -3552,11 +3589,12 @@ fun ChatHubScreen(
                                     if (!t.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = t.affiliatedOrg, avatarUrl = t.affiliatedOrgAvatarUrl, size = 13.dp)
                                     if (t.encrypted) Icon(KruzIcons.LockSimpleFill, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(11.dp))
                                 }
-                                Text(
-                                    t.subtitle,
+                                com.kruz.app.ui.components.KruzRichText(
+                                    text = t.subtitle,
                                     color = if (t.unread > 0) p.inkPrimary else p.inkSecondary,
                                     fontWeight = if (t.unread > 0) FontWeight.Medium else FontWeight.Normal,
                                     fontSize = 13.sp,
+                                    lineHeight = 17.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )

@@ -1529,7 +1529,7 @@ public enum KruzSupabaseDataService {
             time: relativeTime(from: optStr(m, "created_at")),
             isMe: isMe,
             isSystem: mediaType == "system",
-            isVoiceNote: optBool(m, "is_voice_note"),
+            isVoiceNote: optBool(m, "is_voice_note") || ["audio", "voice"].contains((mediaType ?? "").lowercased()),
             voiceDuration: optStr(m, "voice_duration"),
             mediaUrl: optStr(m, "media_url"),
             mediaType: mediaType,
@@ -1539,7 +1539,7 @@ public enum KruzSupabaseDataService {
             storyReply: storyReply,
             edited: optStr(m, "edited_at") != nil,
             unsent: optStr(m, "unsent_at") != nil,
-            status: optStr(m, "status") ?? "seen",
+            status: optStr(m, "status") ?? "sent",
             createdAtIso: optStr(m, "created_at") ?? ""
         )
     }

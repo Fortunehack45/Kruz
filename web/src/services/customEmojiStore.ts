@@ -103,9 +103,10 @@ function mapEmojiRow(r: any): CustomEmojiItem | null {
 // ─── Global Custom Emoji Registry ───────────────────────────────────────────
 const byId = new Map<string, CustomEmojiItem>();
 const pendingIds = new Set<string>();
+let isPremiumFlag = false;
 let mineList: CustomEmojiItem[] = [];
 let savedList: CustomEmojiItem[] = [];
-let communityList: CustomEmojiItem[] = [];
+const dmPeerMap = new Map<string, CustomEmojiItem[]>();
 let hydratedOnce = false;
 let hydratePromise: Promise<void> | null = null;
 const listeners = new Set<() => void>();
@@ -116,7 +117,7 @@ function notify() {
 
 function persistCache() {
   try {
-    const payload = { mine: mineList, saved: savedList, community: communityList };
+    const payload = { isPremium: isPremiumFlag, mine: mineList, saved: savedList };
     localStorage.setItem(CACHE_KEY, JSON.stringify(payload));
   } catch {}
 }
@@ -127,10 +128,10 @@ function loadCache() {
     const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw);
+    isPremiumFlag = Boolean(parsed.isPremium);
     mineList = Array.isArray(parsed.mine) ? parsed.mine : [];
     savedList = Array.isArray(parsed.saved) ? parsed.saved : [];
-    communityList = Array.isArray(parsed.community) ? parsed.community : [];
-    for (const e of [...mineList, ...savedList, ...communityList]) {
+    for (const e of [...mineList, ...savedList]) {
       if (e?.id) byId.set(e.id.toLowerCase(), e);
     }
   } catch {}
@@ -141,10 +142,11 @@ export function getCachedEmojiById(id: string): CustomEmojiItem | undefined {
   return byId.get((id || '').toLowerCase());
 }
 
-export function getAllKnownEmojis(): CustomEmojiItem[] {
+export function getAllKnownEmojis(dmPeerUserId?: string): CustomEmojiItem[] {
   const seen = new Set<string>();
   const out: CustomEmojiItem[] = [];
-  for (const e of [...mineList, ...savedList, ...communityList]) {
+  const peerList = dmPeerUserId ? (dmPeerMap.get(dmPeerUserId.toLowerCase()) || []) : [];
+  for (const e of [...mineList, ...peerList, ...savedList]) {
     const k = e.id.toLowerCase();
     if (!seen.has(k)) {
       seen.add(k);
@@ -154,32 +156,42 @@ export function getAllKnownEmojis(): CustomEmojiItem[] {
   return out;
 }
 
-export async function refreshCustomEmojis(query = ''): Promise<{ mine: CustomEmojiItem[]; saved: CustomEmojiItem[]; community: CustomEmojiItem[] }> {
+export async function refreshCustomEmojis(
+  query = '',
+  dmPeerUserId?: string,
+): Promise<{ isPremium: boolean; mine: CustomEmojiItem[]; saved: CustomEmojiItem[]; dmPeer: CustomEmojiItem[]; community: CustomEmojiItem[] }> {
+  const cleanPeer = (dmPeerUserId || '').trim();
+  const isUuid = cleanPeer.length === 36;
   const { data, error } = await supabase.rpc('list_custom_emojis', {
     p_query: query.trim() || null,
     p_limit: 120,
+    p_dm_peer_id: isUuid ? cleanPeer : null,
   });
   if (error || !data) {
-    return { mine: mineList, saved: savedList, community: communityList };
+    const fallbackPeer = isUuid ? (dmPeerMap.get(cleanPeer.toLowerCase()) || []) : [];
+    return { isPremium: isPremiumFlag, mine: mineList, saved: savedList, dmPeer: fallbackPeer, community: [] };
   }
+  isPremiumFlag = Boolean(data.is_premium);
   const mine = Array.isArray(data.mine) ? data.mine.map(mapEmojiRow).filter(Boolean) as CustomEmojiItem[] : [];
   const saved = Array.isArray(data.saved) ? data.saved.map(mapEmojiRow).filter(Boolean) as CustomEmojiItem[] : [];
-  const community = Array.isArray(data.community) ? data.community.map(mapEmojiRow).filter(Boolean) as CustomEmojiItem[] : [];
+  const dmPeer = Array.isArray(data.dm_peer) ? data.dm_peer.map(mapEmojiRow).filter(Boolean) as CustomEmojiItem[] : [];
   if (!query.trim()) {
     mineList = mine;
     savedList = saved;
-    communityList = community;
+    if (isUuid) dmPeerMap.set(cleanPeer.toLowerCase(), dmPeer);
     hydratedOnce = true;
-    for (const e of [...mine, ...saved, ...community]) byId.set(e.id.toLowerCase(), e);
+    for (const e of [...mine, ...saved, ...dmPeer]) byId.set(e.id.toLowerCase(), e);
     persistCache();
     notify();
   }
-  return { mine, saved, community };
+  return { isPremium: isPremiumFlag, mine, saved, dmPeer, community: [] };
 }
 
-export function ensureCustomEmojisHydrated() {
-  if (hydratedOnce || hydratePromise) return;
-  hydratePromise = refreshCustomEmojis('').then(() => undefined).finally(() => {
+export function ensureCustomEmojisHydrated(dmPeerUserId?: string) {
+  const key = (dmPeerUserId || '').toLowerCase();
+  if (hydratedOnce && (!key || dmPeerMap.has(key))) return;
+  if (hydratePromise) return;
+  hydratePromise = refreshCustomEmojis('', dmPeerUserId).then(() => undefined).finally(() => {
     hydratePromise = null;
   });
 }
@@ -193,6 +205,7 @@ export function requestEmojiById(id: string) {
   missingFetchTimer = window.setTimeout(async () => {
     missingFetchTimer = null;
     const batch = Array.from(pendingIds).slice(0, 40);
+    pendingIds.clear();
     try {
       const { data } = await supabase.rpc('get_custom_emojis_by_ids', { p_ids: batch });
       if (Array.isArray(data)) {
@@ -210,22 +223,46 @@ export function requestEmojiById(id: string) {
   }, 80);
 }
 
-export function useCustomEmojis() {
+export function useCustomEmojis(dmPeerUserId?: string) {
   const [, setTick] = useState(0);
   useEffect(() => {
-    ensureCustomEmojisHydrated();
+    ensureCustomEmojisHydrated(dmPeerUserId);
     const fn = () => setTick((t) => t + 1);
     listeners.add(fn);
     return () => { listeners.delete(fn); };
-  }, []);
+  }, [dmPeerUserId]);
+  const peerKey = (dmPeerUserId || '').toLowerCase();
   return {
+    isPremium: isPremiumFlag,
     mine: mineList,
     saved: savedList,
-    community: communityList,
-    all: getAllKnownEmojis(),
+    dmPeer: peerKey ? (dmPeerMap.get(peerKey) || []) : [],
+    community: [] as CustomEmojiItem[],
+    all: getAllKnownEmojis(dmPeerUserId),
     byId: (id: string) => getCachedEmojiById(id),
-    refresh: refreshCustomEmojis,
+    refresh: (q = '', peer?: string) => refreshCustomEmojis(q, peer ?? dmPeerUserId),
   };
+}
+
+export async function renameCustomEmoji(emojiId: string, newShortcode: string): Promise<{ ok: boolean; emoji?: CustomEmojiItem; error?: string }> {
+  const cleanCode = newShortcode.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 32);
+  if (cleanCode.length < 2) return { ok: false, error: 'Name must be at least 2 characters.' };
+  const { data, error } = await supabase.rpc('rename_custom_emoji', {
+    p_emoji_id: emojiId,
+    p_shortcode: cleanCode,
+  });
+  if (error || !data) return { ok: false, error: error?.message || 'Could not rename emoji.' };
+  const mapped = mapEmojiRow(data);
+  if (!mapped) return { ok: false, error: 'Could not rename emoji.' };
+  byId.set(mapped.id.toLowerCase(), mapped);
+  mineList = mineList.map((e) => (e.id === mapped.id ? mapped : e));
+  savedList = savedList.map((e) => (e.id === mapped.id ? mapped : e));
+  for (const [k, list] of dmPeerMap.entries()) {
+    dmPeerMap.set(k, list.map((e) => (e.id === mapped.id ? mapped : e)));
+  }
+  persistCache();
+  notify();
+  return { ok: true, emoji: mapped };
 }
 
 export async function uploadCustomEmoji({
@@ -267,7 +304,7 @@ export async function uploadCustomEmoji({
         p_image_url: pub.publicUrl,
         p_format: format,
         p_is_animated: isAnimated,
-        p_visibility: visibility,
+        p_visibility: 'private',
         p_community_slug: null,
       });
       if (!rpcErr && created) {
@@ -275,9 +312,6 @@ export async function uploadCustomEmoji({
         if (mapped) {
           byId.set(mapped.id.toLowerCase(), mapped);
           mineList = [mapped, ...mineList.filter((e) => e.id !== mapped.id)];
-          if (mapped.visibility === 'public') {
-            communityList = [mapped, ...communityList.filter((e) => e.id !== mapped.id)];
-          }
           persistCache();
           notify();
           return { ok: true, emoji: mapped };
@@ -301,7 +335,7 @@ export async function uploadCustomEmoji({
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ dataUrl, emojiId, shortcode: cleanCode, isAnimated, visibility }),
+      body: JSON.stringify({ dataUrl, emojiId, shortcode: cleanCode, isAnimated, visibility: 'private' }),
     });
     const json = await res.json();
     if (!res.ok || !json?.ok || !json?.emoji) {
@@ -311,9 +345,6 @@ export async function uploadCustomEmoji({
     if (mapped) {
       byId.set(mapped.id.toLowerCase(), mapped);
       mineList = [mapped, ...mineList.filter((e) => e.id !== mapped.id)];
-      if (mapped.visibility === 'public') {
-        communityList = [mapped, ...communityList.filter((e) => e.id !== mapped.id)];
-      }
       persistCache();
       notify();
       return { ok: true, emoji: mapped };
@@ -329,7 +360,9 @@ export async function deleteCustomEmoji(emojiId: string): Promise<boolean> {
   byId.delete(emojiId.toLowerCase());
   mineList = mineList.filter((e) => e.id !== emojiId);
   savedList = savedList.filter((e) => e.id !== emojiId);
-  communityList = communityList.filter((e) => e.id !== emojiId);
+  for (const [k, list] of dmPeerMap.entries()) {
+    dmPeerMap.set(k, list.filter((e) => e.id !== emojiId));
+  }
   persistCache();
   notify();
   return true;
@@ -342,7 +375,9 @@ export async function toggleSaveCustomEmoji(emoji: CustomEmojiItem): Promise<boo
   const updated = { ...emoji, isSaved: saved };
   byId.set(emoji.id.toLowerCase(), updated);
   mineList = mineList.map((e) => (e.id === emoji.id ? updated : e));
-  communityList = communityList.map((e) => (e.id === emoji.id ? updated : e));
+  for (const [k, list] of dmPeerMap.entries()) {
+    dmPeerMap.set(k, list.map((e) => (e.id === emoji.id ? updated : e)));
+  }
   savedList = saved ? [updated, ...savedList.filter((e) => e.id !== emoji.id)] : savedList.filter((e) => e.id !== emoji.id);
   persistCache();
   notify();

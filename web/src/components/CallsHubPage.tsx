@@ -310,7 +310,7 @@ export function CallsHubPage({
       </div>
 
       {showNew && (
-        <div className="sheet-backdrop" style={{ zIndex: 130, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowNew(false)}>
+        <div className="sheet-backdrop" style={{ zIndex: 260, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowNew(false)}>
           <div style={{ width: '100%', maxWidth: 420, borderRadius: 22, background: 'var(--bg-subtle)', padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <strong style={{ fontSize: 17 }}>{scheduleMode ? 'Schedule a Call' : 'Start a Call'}</strong>
@@ -408,7 +408,7 @@ export function CallsHubPage({
       )}
 
       {showJoinCode && (
-        <div className="sheet-backdrop" style={{ zIndex: 130, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowJoinCode(false)}>
+        <div className="sheet-backdrop" style={{ zIndex: 260, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowJoinCode(false)}>
           <div style={{ width: '100%', maxWidth: 360, borderRadius: 22, background: 'var(--bg-subtle)', padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }} onClick={(e) => e.stopPropagation()}>
             <strong style={{ fontSize: 17 }}>Join call by code</strong>
             <input
@@ -650,7 +650,7 @@ export function ActiveCallOverlay({
       </div>
 
       {showInvite && (
-        <div className="sheet-backdrop" style={{ zIndex: 210, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowInvite(false)}>
+        <div className="sheet-backdrop" style={{ zIndex: 265, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowInvite(false)}>
           <div style={{ width: '100%', maxWidth: 380, borderRadius: 22, background: '#151519', padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }} onClick={(e) => e.stopPropagation()}>
             <strong style={{ color: '#fff', fontSize: 17 }}>Add friends to call</strong>
             <div style={{ fontSize: 12.5, color: '#FF5A36', fontWeight: 700 }}>Call code: {call.invite_code}</div>

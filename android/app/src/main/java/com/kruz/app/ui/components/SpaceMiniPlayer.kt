@@ -1171,24 +1171,20 @@ fun SpaceMiniPlayer(
 
             // HOST MODERATION SHEET (Tap any speaker/listener)
             modTarget?.let { tgt ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x99000000))
-                        .clickable { modTarget = null },
-                    contentAlignment = Alignment.BottomCenter,
+                KruzDraggableSheet(
+                    defaultHeightFraction = null,
+                    allowExpand = false,
+                    scrimMaxAlpha = 0.6f,
+                    sheetBg = p.sheetBg,
+                    topCornerRadius = 24.dp,
+                    onDismiss = { modTarget = null },
                 ) {
                     Column(
                         modifier = Modifier
-                            .padding(horizontal = 12.dp)
-                            .widthIn(max = 520.dp)
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                            .background(p.sheetBg)
-                            .clickable(enabled = false) {}
-                            .navigationBarsPadding()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                            .padding(horizontal = 20.dp)
+                            .padding(top = 6.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Row(

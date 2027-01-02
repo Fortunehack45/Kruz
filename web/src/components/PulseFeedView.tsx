@@ -43,6 +43,7 @@ import { extractFirstUrl, fetchLinkPreviewClient, shouldAutoFetchPreview, stripP
 import { EmbeddedQuoteCard, PulsePostCard, RepostedCommentCard } from './PulsePostCard';
 import { PulsePostSkeleton } from './KruzSkeleton';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
+import { RichEmojiInput } from './RichEmojiInput';
 import { EmojiShortcodeSuggestions, GifAndEmojiPicker } from './GifAndEmojiPicker';
 import { activeEmojiShortcodeQuery, insertEmojiToken, trackEmojiUsageInText } from '../services/customEmojiStore';
 import { StoriesRail } from './StoriesRail';
@@ -772,7 +773,7 @@ export function PulseFeedView({
             </div>
           )}
           {extras?.mediaItems?.length ? (
-            <div style={{ marginTop: 4, marginBottom: 8 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ marginTop: 6, marginBottom: 8, overflow: 'hidden', borderRadius: 14 }} onClick={(e) => e.stopPropagation()}>
               <MediaGrid
                 media={extras.mediaItems}
                 maxHeight={220}
@@ -796,8 +797,8 @@ export function PulseFeedView({
               />
             </div>
           ) : imageUrl ? (
-            <div className="x-media-frame" style={{ marginTop: 4, marginBottom: 8 }}>
-              <img src={imageUrl} alt="" />
+            <div className="x-media-frame" style={{ marginTop: 6, marginBottom: 8, overflow: 'hidden' }}>
+              <img src={imageUrl} alt="" style={{ display: 'block', width: '100%', maxHeight: 240, objectFit: 'cover' }} />
             </div>
           ) : null}
           {!hasMedia && extras?.poll && (
@@ -1450,7 +1451,7 @@ export function PulseFeedView({
             })()}
 
             {!focalReply && activePost.mediaItems?.length ? (
-              <div style={{ margin: '2px 0' }}>
+              <div style={{ margin: '2px 0', overflow: 'hidden', borderRadius: 14 }}>
                 <MediaGrid
                   media={activePost.mediaItems}
                   maxHeight={260}
@@ -1478,8 +1479,8 @@ export function PulseFeedView({
                 />
               </div>
             ) : focalImage ? (
-              <div className="x-media-frame" style={{ margin: '2px 0' }}>
-                <img src={focalImage} alt="" />
+              <div className="x-media-frame" style={{ margin: '4px 0', overflow: 'hidden' }}>
+                <img src={focalImage} alt="" style={{ display: 'block', width: '100%', maxHeight: 320, objectFit: 'cover' }} />
               </div>
             ) : null}
 
@@ -1741,15 +1742,14 @@ export function PulseFeedView({
                       <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={currentUser.avatarUrl} shape={currentUser.avatarShape} size={24} />
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <textarea
+                      <RichEmojiInput
                         value={appendThreadDraft}
                         maxLength={280}
-                        onChange={(e) => setAppendThreadDraft(e.target.value)}
+                        onChange={(next) => setAppendThreadDraft(next)}
                         placeholder="Add another post to your thread…"
-                        rows={2}
                         style={{
                           width: '100%',
-                          resize: 'none',
+                          minHeight: 54,
                           borderRadius: 14,
                           border: '1px solid var(--border-hairline)',
                           background: 'var(--bg-subtle)',
@@ -1937,12 +1937,13 @@ export function PulseFeedView({
               <EyeSlash size={17} weight={replyAnon ? 'fill' : 'regular'} />
             </button>
             <div style={{ flex: 1, minHeight: 38, borderRadius: 20, background: 'var(--bg-input)', display: 'flex', alignItems: 'center', padding: '0 8px 0 14px', gap: 6 }}>
-              <input
+              <RichEmojiInput
+                singleLine
                 style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', outline: 'none', fontSize: 14, color: 'var(--ink-primary)' }}
                 placeholder={replyAnon ? 'Add anonymous reply...' : `Reply to @${replyTarget?.handle || focalAuthor.handle}`}
                 value={replyText}
-                onChange={(e) => setReplyText(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && submitReply()}
+                onChange={(next) => setReplyText(next)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitReply(); } }}
               />
               <button
                 type="button"

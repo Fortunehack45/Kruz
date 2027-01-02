@@ -358,6 +358,7 @@ fun ReelsScreen(
                 val rSaved = reel.bookmarked
                 val rFollowed = followedReels.contains(reel.id)
                 val rPaused = pausedReels.contains(reel.id)
+                val isSettledPage = pagerState.settledPage == page
                 val isSelfReel = currentUserHandle.isNotBlank() && reel.creatorHandle.equals(currentUserHandle, ignoreCase = true)
                 val creatorKey = reel.creatorHandle.trim().removePrefix("@").lowercase()
                 LaunchedEffect(creatorKey, isSelfReel) {
@@ -376,17 +377,34 @@ fun ReelsScreen(
                 var reelSeekTargetMs by remember(reel.id) { mutableStateOf<Long?>(null) }
                 var reelSeekNonce by remember(reel.id) { mutableIntStateOf(0) }
                 var isScrubbing by remember(reel.id) { mutableStateOf(false) }
+                var isBuffering by remember(reel.id) { mutableStateOf(false) }
                 var scrubPreviewMs by remember(reel.id) { mutableLongStateOf(0L) }
                 var lastSyncedPosMs by remember(reel.id) { mutableLongStateOf(-1L) }
                 var lastSyncedDurMs by remember(reel.id) { mutableLongStateOf(-1L) }
                 var lastSyncClockMs by remember(reel.id) { mutableLongStateOf(0L) }
                 var lastDragSeekClockMs by remember(reel.id) { mutableLongStateOf(0L) }
+                var lastSeekPerformedClockMs by remember(reel.id) { mutableLongStateOf(0L) }
                 var boxWidthPx by remember(reel.id) { mutableFloatStateOf(1f) }
                 var barWidthPx by remember(reel.id) { mutableFloatStateOf(1f) }
+
+                LaunchedEffect(isSettledPage) {
+                    if (!isSettledPage) {
+                        reelPositionMs = 0L
+                        reelProgress = 0f
+                        isBuffering = false
+                    } else if (reelPositionMs > 0L) {
+                        reelSeekTargetMs = 0L
+                        reelSeekNonce += 1
+                        reelPositionMs = 0L
+                        reelProgress = 0f
+                    }
+                }
 
                 val performSeek: (Long) -> Unit = { rawTarget ->
                     val dur = reelDurationMs.coerceAtLeast(0L)
                     val target = if (dur > 0L) rawTarget.coerceIn(0L, dur) else rawTarget.coerceAtLeast(0L)
+                    val nowClock = android.os.SystemClock.elapsedRealtime()
+                    lastSeekPerformedClockMs = nowClock
                     reelPositionMs = target
                     if (dur > 0L) reelProgress = (target.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
                     reelSeekTargetMs = target
@@ -394,7 +412,7 @@ fun ReelsScreen(
                     if (pagerState.currentPage == page) {
                         activeReelPositionMs = target
                         lastSyncedPosMs = target
-                        lastSyncClockMs = android.os.SystemClock.elapsedRealtime()
+                        lastSyncClockMs = nowClock
                         com.kruz.app.media.KruzMediaSessionBridge.syncPosition(
                             mediaId = "reel:${reel.id}",
                             positionMs = target,
@@ -412,15 +430,16 @@ fun ReelsScreen(
 
                 val handleTimeUpdate: (Long, Long) -> Unit = { pos, dur ->
                     if (dur > 0L) reelDurationMs = dur
-                    if (!isScrubbing) {
+                    val nowClock = android.os.SystemClock.elapsedRealtime()
+                    val insideSeekGuard = lastSeekPerformedClockMs > 0L && (nowClock - lastSeekPerformedClockMs) < 350L
+                    if (!isScrubbing && !insideSeekGuard) {
                         reelPositionMs = pos
                         if (dur > 0L) reelProgress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
                     }
-                    if (pagerState.currentPage == page) {
+                    if (pagerState.currentPage == page && !insideSeekGuard) {
                         activeReelPositionMs = pos
                         if (dur > 0L) activeReelDurationMs = dur
                         com.kruz.app.core.KruzFeedTelemetry.onReelProgress(reel.id, pos, dur)
-                        val nowClock = android.os.SystemClock.elapsedRealtime()
                         val durAppeared = lastSyncedDurMs <= 0L && dur > 0L
                         val wrapped = lastSyncedPosMs > 0L && pos + 1200L < lastSyncedPosMs
                         if (durAppeared || wrapped || nowClock - lastSyncClockMs >= 1200L) {
@@ -442,15 +461,16 @@ fun ReelsScreen(
                 if (reel.isLivePk && (reel.opponentPosterRes != null || !reel.opponentPosterUrl.isNullOrBlank())) {
                     Row(modifier = Modifier.fillMaxSize()) {
                         com.kruz.app.ui.components.KruzVideoPlayer(
-                            videoUrl = reel.videoUrl ?: reel.posterUrl,
+                            videoUrl = reel.videoUrl?.takeIf { it.isNotBlank() },
                             fallbackResId = reel.posterRes,
                             posterUrl = reel.thumbnailUrl ?: reel.posterUrl,
-                            isPlaying = !rPaused && pagerState.currentPage == page,
+                            isPlaying = !rPaused && isSettledPage,
                             isMuted = false,
                             looping = true,
                             seekToMs = reelSeekTargetMs,
                             seekNonce = reelSeekNonce,
                             onTimeUpdate = handleTimeUpdate,
+                            onBufferingChange = { isBuffering = it },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                         com.kruz.app.ui.components.KruzMediaImage(
@@ -463,16 +483,25 @@ fun ReelsScreen(
                     }
                 } else {
                     com.kruz.app.ui.components.KruzVideoPlayer(
-                        videoUrl = reel.videoUrl ?: reel.posterUrl,
+                        videoUrl = reel.videoUrl?.takeIf { it.isNotBlank() },
                         fallbackResId = reel.posterRes,
                         posterUrl = reel.thumbnailUrl ?: reel.posterUrl,
-                        isPlaying = !rPaused && pagerState.currentPage == page,
+                        isPlaying = !rPaused && isSettledPage,
                         isMuted = false,
                         looping = true,
                         seekToMs = reelSeekTargetMs,
                         seekNonce = reelSeekNonce,
                         onTimeUpdate = handleTimeUpdate,
+                        onBufferingChange = { isBuffering = it },
                         modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                if (isBuffering && isSettledPage && !rPaused && !inPip) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        color = Color.White.copy(alpha = 0.85f),
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.align(Alignment.Center).size(34.dp),
                     )
                 }
 
@@ -1382,13 +1411,14 @@ fun ReelsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                BasicTextField(
+                                com.kruz.app.ui.components.KruzRichTextField(
                                     value = commentDraftField,
                                     onValueChange = { commentDraftField = it },
+                                    placeholder = if (commentAnon) "Add anonymous comment..." else "Add comment...",
                                     textStyle = TextStyle(color = p.inkPrimary, fontSize = 13.5.sp),
-                                    cursorBrush = SolidColor(p.brand),
+                                    placeholderColor = p.inkMuted,
+                                    singleLine = true,
                                     modifier = Modifier.weight(1f),
-                                    decorationBox = { inner -> if (commentDraft.isEmpty()) Text(if (commentAnon) "Add anonymous comment..." else "Add comment...", color = p.inkMuted, fontSize = 13.5.sp); inner() },
                                 )
                                 Box(
                                     modifier = Modifier

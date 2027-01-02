@@ -25,18 +25,48 @@ struct KruzVideoSurface: UIViewRepresentable {
         let player = AVPlayer(playerItem: item)
         player.automaticallyWaitsToMinimizeStalling = true
         player.isMuted = isMuted
+        if isPlaying && !isMuted {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
+            try? AVAudioSession.sharedInstance().setActive(true)
+        }
         view.playerLayer?.player = player
         view.playerLayer?.videoGravity = .resizeAspectFill
+        context.coordinator.currentURL = url
+        context.coordinator.wasPlaying = isPlaying
         context.coordinator.player = player
-        context.coordinator.observe(player: player)
+        context.coordinator.observe(player: player, item: item)
         if isPlaying { player.play() }
         return view
     }
 
     func updateUIView(_ uiView: KruzPlayerView, context: Context) {
+        context.coordinator.parent = self
         guard let player = context.coordinator.player else { return }
+
+        if context.coordinator.currentURL != url {
+            context.coordinator.currentURL = url
+            let nextItem = AVPlayerItem(url: url)
+            nextItem.preferredForwardBufferDuration = KruzMemoryManager.shared.config.videoForwardBufferSeconds
+            context.coordinator.replaceItemObservers(for: nextItem)
+            player.replaceCurrentItem(with: nextItem)
+            progress = 0
+        }
+
         player.isMuted = isMuted
+        let becameActive = isPlaying && !context.coordinator.wasPlaying
+        context.coordinator.wasPlaying = isPlaying
+
         if isPlaying {
+            if !isMuted {
+                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
+                try? AVAudioSession.sharedInstance().setActive(true)
+            }
+            if becameActive {
+                if let dur = player.currentItem?.duration.seconds, dur.isFinite, dur > 0,
+                   player.currentTime().seconds >= dur - 0.3 {
+                    player.seek(to: .zero)
+                }
+            }
             if player.timeControlStatus != .playing { player.play() }
         } else {
             player.pause()
@@ -51,32 +81,29 @@ struct KruzVideoSurface: UIViewRepresentable {
     final class Coordinator: NSObject {
         var parent: KruzVideoSurface
         var player: AVPlayer?
+        var currentURL: URL?
+        var wasPlaying: Bool = false
         private var timeObserver: Any?
         private var endObserver: NSObjectProtocol?
+        private var failObserver: NSObjectProtocol?
         private var bgPauseObserver: NSObjectProtocol?
+        private var statusObservation: NSKeyValueObservation?
+        private var retriedAfterFail: Bool = false
 
         init(parent: KruzVideoSurface) {
             self.parent = parent
         }
 
-        func observe(player: AVPlayer) {
+        func observe(player: AVPlayer, item: AVPlayerItem?) {
             let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
-            timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-                guard let self, let item = player.currentItem else { return }
+            timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self, weak player] time in
+                guard let self, let item = player?.currentItem else { return }
                 let dur = item.duration.seconds
                 if dur.isFinite && dur > 0 {
                     self.parent.progress = min(1, max(0, time.seconds / dur))
                 }
             }
-            endObserver = NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemDidPlayToEndTime,
-                object: player.currentItem,
-                queue: .main
-            ) { [weak self, weak player] _ in
-                guard let self, let player else { return }
-                player.seek(to: .zero)
-                if self.parent.isPlaying { player.play() }
-            }
+            replaceItemObservers(for: item)
             bgPauseObserver = NotificationCenter.default.addObserver(
                 forName: .kruzPauseBackgroundMedia,
                 object: nil,
@@ -84,6 +111,52 @@ struct KruzVideoSurface: UIViewRepresentable {
             ) { [weak player] _ in
                 player?.pause()
             }
+        }
+
+        func replaceItemObservers(for item: AVPlayerItem?) {
+            if let endObs = endObserver {
+                NotificationCenter.default.removeObserver(endObs)
+                endObserver = nil
+            }
+            if let failObs = failObserver {
+                NotificationCenter.default.removeObserver(failObs)
+                failObserver = nil
+            }
+            statusObservation?.invalidate()
+            statusObservation = nil
+            retriedAfterFail = false
+            guard let item else { return }
+
+            endObserver = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemDidPlayToEndTime,
+                object: item,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self, let player = self.player else { return }
+                player.seek(to: .zero)
+                if self.parent.isPlaying { player.play() }
+            }
+            failObserver = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemFailedToPlayToEndTime,
+                object: item,
+                queue: .main
+            ) { [weak self] _ in
+                self?.retryOnceIfNeeded()
+            }
+            statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+                if observed.status == .failed {
+                    DispatchQueue.main.async { self?.retryOnceIfNeeded() }
+                }
+            }
+        }
+
+        private func retryOnceIfNeeded() {
+            guard !retriedAfterFail, let url = currentURL, let player else { return }
+            retriedAfterFail = true
+            let retryItem = AVPlayerItem(url: url)
+            retryItem.preferredForwardBufferDuration = KruzMemoryManager.shared.config.videoForwardBufferSeconds
+            player.replaceCurrentItem(with: retryItem)
+            if parent.isPlaying { player.play() }
         }
 
         func cleanup() {
@@ -95,10 +168,16 @@ struct KruzVideoSurface: UIViewRepresentable {
                 NotificationCenter.default.removeObserver(endObs)
                 endObserver = nil
             }
+            if let failObs = failObserver {
+                NotificationCenter.default.removeObserver(failObs)
+                failObserver = nil
+            }
             if let bgObs = bgPauseObserver {
                 NotificationCenter.default.removeObserver(bgObs)
                 bgPauseObserver = nil
             }
+            statusObservation?.invalidate()
+            statusObservation = nil
             player?.pause()
             player?.replaceCurrentItem(with: nil)
             player = nil

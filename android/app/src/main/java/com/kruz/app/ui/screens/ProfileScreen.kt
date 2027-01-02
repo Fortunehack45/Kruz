@@ -33,11 +33,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -3180,16 +3182,31 @@ private fun ProfileReplyThreadCard(
             .padding(14.dp),
     ) {
         // Ancestor Post Row + Vertical Thread Connector Line
+        val ancestorRailColor = p.borderStrong
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-                .clickable(enabled = !item.parentPostDeleted, onClick = onOpenParentPost),
+                .clickable(enabled = !item.parentPostDeleted, onClick = onOpenParentPost)
+                .drawBehind {
+                    val railX = 19.dp.toPx()
+                    val startY = 40.dp.toPx()
+                    val endY = size.height - 4.dp.toPx()
+                    if (endY > startY) {
+                        drawLine(
+                            color = ancestorRailColor,
+                            start = Offset(railX, startY),
+                            end = Offset(railX, endY),
+                            strokeWidth = 2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                },
             horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
         ) {
-            Column(
-                modifier = Modifier.width(38.dp).fillMaxHeight(),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            Box(
+                modifier = Modifier.width(38.dp),
+                contentAlignment = Alignment.TopCenter,
             ) {
                 if (item.parentPostDeleted || ppAuth == null) {
                     Box(
@@ -3207,14 +3224,6 @@ private fun ProfileReplyThreadCard(
                         isSquare = ppAuth.isSquareAvatar,
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .padding(top = 5.dp, bottom = 4.dp)
-                        .width(2.dp)
-                        .weight(1f)
-                        .heightIn(min = 18.dp)
-                        .background(p.borderStrong, CircleShape),
-                )
             }
             Column(
                 modifier = Modifier.weight(1f).padding(bottom = 14.dp),
@@ -3257,7 +3266,14 @@ private fun ProfileReplyThreadCard(
                         )
                     }
                     if (item.parentPostBody.isNotBlank()) {
-                        Text(item.parentPostBody, color = p.inkSecondary, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        com.kruz.app.ui.components.KruzRichText(
+                            text = item.parentPostBody,
+                            color = p.inkSecondary,
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     if (!item.parentPostMediaUrl.isNullOrBlank()) {
                         com.kruz.app.ui.components.KruzMediaImage(
@@ -3269,7 +3285,8 @@ private fun ProfileReplyThreadCard(
                                 .padding(top = 4.dp)
                                 .fillMaxWidth()
                                 .height(110.dp)
-                                .clip(RoundedCornerShape(12.dp)),
+                                .clip(RoundedCornerShape(12.dp))
+                                .clipToBounds(),
                         )
                     }
                 }
@@ -3336,16 +3353,31 @@ private fun ProfileReplyThreadCard(
 
         // Optional Intermediate Parent Comment Row
         if (item.parentCommentId != null && (item.parentCommentDeleted || !item.parentCommentBody.isNullOrBlank())) {
+            val parentCommentRailColor = p.borderStrong
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
-                    .clickable(onClick = onOpenReply),
+                    .clickable(onClick = onOpenReply)
+                    .drawBehind {
+                        val railX = 19.dp.toPx()
+                        val startY = 34.dp.toPx()
+                        val endY = size.height - 4.dp.toPx()
+                        if (endY > startY) {
+                            drawLine(
+                                color = parentCommentRailColor,
+                                start = Offset(railX, startY),
+                                end = Offset(railX, endY),
+                                strokeWidth = 2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    },
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top,
             ) {
-                Column(
-                    modifier = Modifier.width(38.dp).fillMaxHeight(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                Box(
+                    modifier = Modifier.width(38.dp),
+                    contentAlignment = Alignment.TopCenter,
                 ) {
                     if (item.parentCommentDeleted || pcAuth == null) {
                         Box(modifier = Modifier.size(30.dp).clip(CircleShape).background(p.bgCard))
@@ -3358,14 +3390,6 @@ private fun ProfileReplyThreadCard(
                             isSquare = pcAuth.isSquareAvatar,
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 5.dp, bottom = 4.dp)
-                            .width(2.dp)
-                            .weight(1f)
-                            .heightIn(min = 14.dp)
-                            .background(p.borderStrong, CircleShape),
-                    )
                 }
                 Column(modifier = Modifier.weight(1f).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     if (item.parentCommentDeleted) {

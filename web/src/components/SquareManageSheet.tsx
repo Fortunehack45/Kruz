@@ -130,7 +130,7 @@ export function SquareManageSheet({ authUserId, onClose, onUpdated, onToast }: S
   };
 
   return (
-    <div className="sheet-backdrop" style={{ zIndex: 150 }} onClick={onClose}>
+    <div className="sheet-backdrop" style={{ zIndex: 260 }} onClick={onClose}>
       <div
         className="sheet-panel"
         onClick={(e) => e.stopPropagation()}

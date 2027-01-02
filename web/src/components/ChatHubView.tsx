@@ -5,6 +5,7 @@ import { GamesHubModal } from './GamesHubModal';
 import { GameBoardModal } from './GameBoardModal';
 import { KruzCameraModal } from './KruzCameraModal';
 import { RichText } from './RichText';
+import { RichEmojiInput } from './RichEmojiInput';
 import { EmojiShortcodeSuggestions, GifAndEmojiPicker } from './GifAndEmojiPicker';
 import { activeEmojiShortcodeQuery, insertEmojiToken, trackEmojiUsageInText } from '../services/customEmojiStore';
 import { KRUZ_GAMES, parseGameInviteMarker } from '../games/types';
@@ -267,6 +268,7 @@ interface ChatHubViewProps {
   onLoadOlderMessages?: (threadId: string) => Promise<boolean>;
   onOpenWallet?: () => void;
   onRefreshChats?: () => void;
+  onSyncThread?: (threadId: string) => void;
   authUserId?: string | null;
   onToast?: (msg: string) => void;
 }
@@ -321,6 +323,7 @@ export function ChatHubView({
   onLoadOlderMessages,
   onOpenWallet,
   onRefreshChats,
+  onSyncThread,
   authUserId = null,
   onToast,
 }: ChatHubViewProps) {
@@ -439,9 +442,20 @@ export function ChatHubView({
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const playingVoiceUrlRef = useRef<string>('');
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recChunksRef = useRef<Blob[]>([]);
   const recStartedRef = useRef<number>(0);
+
+  const parseVoiceDurationSec = (label?: string): number => {
+    const raw = (label || '').trim();
+    if (!raw) return 0;
+    const parts = raw.split(':').map((x) => Number(x));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return 0;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return 0;
+  };
   const threadLongPressTimerRef = useRef<number | null>(null);
   const threadLongPressFiredRef = useRef(false);
 
@@ -506,13 +520,28 @@ export function ChatHubView({
       try { mr.stop(); } catch { resolve(); }
     });
     if (cancel || !openThread || !onSendRichMessage) return;
-    const blob = new Blob(recChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+    const cleanMime = (mr.mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+    const blob = new Blob(recChunksRef.current, { type: cleanMime });
     if (blob.size < 200) return;
+    const ext = cleanMime.includes('mp4') || cleanMime.includes('m4a') || cleanMime.includes('aac')
+      ? 'm4a'
+      : cleanMime.includes('ogg')
+        ? 'ogg'
+        : cleanMime.includes('wav')
+          ? 'wav'
+          : 'webm';
+    const file = new File([blob], `vn.${ext}`, { type: cleanMime });
+    if (!myAuthUid) {
+      onToast?.('Sign in to send voice notes');
+      return;
+    }
     setUploadingMedia(true);
-    const ext = (mr.mimeType || '').includes('mp4') ? 'm4a' : 'webm';
-    const file = new File([blob], `vn.${ext}`, { type: blob.type });
-    const url = (myAuthUid ? await uploadKruzMedia(myAuthUid, file, 'voice-notes') : null) || URL.createObjectURL(blob);
+    const url = await uploadKruzMedia(myAuthUid, file, 'voice-notes');
     setUploadingMedia(false);
+    if (!url) {
+      onToast?.('Could not upload voice note. Please try again.');
+      return;
+    }
     onSendRichMessage(openThread.id, { text: '', mediaUrl: url, mediaType: 'audio', isVoiceNote: true, voiceDuration: durLabel });
   };
 
@@ -529,12 +558,20 @@ export function ChatHubView({
     if (!stagedMedia || !openThread || !onSendRichMessage) return;
     const pending = stagedMedia;
     const cap = draft.trim();
+    if (!myAuthUid) {
+      onToast?.('Sign in to send media');
+      return;
+    }
+    setUploadingMedia(true);
+    const url = await uploadKruzMedia(myAuthUid, pending.file, 'chat');
+    setUploadingMedia(false);
+    if (!url) {
+      onToast?.('Could not upload media. Please try again.');
+      return;
+    }
     setStagedMedia(null);
     setDraft('');
     setReplyTarget(null);
-    setUploadingMedia(true);
-    const url = (myAuthUid ? await uploadKruzMedia(myAuthUid, pending.file, 'chat') : null) || pending.previewUrl;
-    setUploadingMedia(false);
     onSendRichMessage(openThread.id, {
       text: cap,
       mediaUrl: url,
@@ -691,8 +728,22 @@ export function ChatHubView({
 
   useEffect(() => {
     if (!openThreadId) return;
-    onMarkRead(openThreadId);
-  }, [openThreadId, activeMessages.length]);
+    const t = threads.find((x) => x.id === openThreadId);
+    const hasUnseen = activeMessages.some((m) => m.sender === 'them' && !m.unsent && m.status !== 'seen');
+    if (hasUnseen || (t?.unread || 0) > 0) {
+      onMarkRead(openThreadId);
+    }
+  }, [openThreadId, activeMessages.length, openThread?.unread]);
+
+  useEffect(() => {
+    if (!openThreadId || !onSyncThread) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        onSyncThread(openThreadId);
+      }
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [openThreadId, onSyncThread]);
 
   // ─── WHATSAPP-STYLE TYPING INDICATOR + SNAPCHAT DM-ONLY TYPING PUSH ─────────
   type TypingPeer = { userId: string; name: string; handle: string; avatarUrl?: string; expiresAt: number };
@@ -1603,7 +1654,9 @@ export function ChatHubView({
               </div>
             )}
 
-            {messages.map((m, idx) => {
+            {(() => {
+              const lastOutgoingMsgId = [...messages].reverse().find((x) => x.sender === 'me' && !x.unsent)?.id;
+              return messages.map((m, idx) => {
               if (m.sender === 'system') {
                 return (
                   <div
@@ -1650,9 +1703,9 @@ export function ChatHubView({
               const reactions = m.discordReactions || (m.reactions?.length ? m.reactions.map((e) => ({ emoji: e, count: 1, reacted: true })) : []);
 
               if (isDmRoom) {
-                const isLastMsg = idx === messages.length - 1;
-                const isLastMine = isMine && (nextAuthor !== authorName || isLastMsg);
-                const msgStatus = m.status || 'seen';
+                const isLastOutgoing = isMine && !m.unsent && m.id === lastOutgoingMsgId;
+                const isLastMine = isMine && !m.unsent && (nextAuthor !== authorName || isLastOutgoing);
+                const msgStatus = m.status || 'sent';
                 const dragDx = dragState?.id === m.id ? dragState.dx : 0;
                 const dragProgress = Math.min(1, Math.abs(dragDx) / 48);
 
@@ -1952,33 +2005,44 @@ export function ChatHubView({
                                         }
                                         if (!audioPlayerRef.current) audioPlayerRef.current = new Audio();
                                         const audio = audioPlayerRef.current;
-                                        if (playingVoiceId === m.id && !audio.paused) {
+                                        if (playingVoiceId === m.id && voicePausedId !== m.id && !audio.paused) {
                                           audio.pause();
                                           setVoicePausedId(m.id);
                                           return;
                                         }
-                                        if (voicePausedId === m.id && audio.src === m.mediaUrl) {
+                                        if (voicePausedId === m.id && playingVoiceUrlRef.current === m.mediaUrl) {
                                           audio.playbackRate = voiceSpeed;
-                                          audio.play().catch(() => { setPlayingVoiceId(null); setVoicePausedId(null); onToast?.('Could not play audio'); });
+                                          audio.play().catch(() => {
+                                            playingVoiceUrlRef.current = '';
+                                            setPlayingVoiceId(null);
+                                            setVoicePausedId(null);
+                                            onToast?.('Could not play audio');
+                                          });
                                           setVoicePausedId(null);
+                                          setPlayingVoiceId(m.id);
                                           return;
                                         }
                                         audio.pause();
+                                        playingVoiceUrlRef.current = m.mediaUrl;
                                         audio.src = m.mediaUrl;
                                         audio.playbackRate = voiceSpeed;
+                                        const fallbackDur = parseVoiceDurationSec(m.voiceDuration);
                                         audio.ontimeupdate = () => {
-                                          if (audio.duration > 0 && Number.isFinite(audio.duration)) {
-                                            setVoiceProgress(Math.max(0, Math.min(1, audio.currentTime / audio.duration)));
-                                            setVoiceElapsedSec(Math.floor(audio.currentTime));
+                                          const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : fallbackDur;
+                                          if (dur > 0) {
+                                            setVoiceProgress(Math.max(0, Math.min(1, audio.currentTime / dur)));
                                           }
+                                          setVoiceElapsedSec(Math.floor(audio.currentTime || 0));
                                         };
                                         audio.onended = () => {
+                                          playingVoiceUrlRef.current = '';
                                           setPlayingVoiceId(null);
                                           setVoicePausedId(null);
                                           setVoiceProgress(0);
                                           setVoiceElapsedSec(0);
                                         };
                                         audio.onerror = () => {
+                                          playingVoiceUrlRef.current = '';
                                           setPlayingVoiceId(null);
                                           setVoicePausedId(null);
                                           onToast?.('Could not play audio');
@@ -1988,6 +2052,7 @@ export function ChatHubView({
                                         setVoicePausedId(null);
                                         setPlayingVoiceId(m.id);
                                         audio.play().catch(() => {
+                                          playingVoiceUrlRef.current = '';
                                           setPlayingVoiceId(null);
                                           setVoicePausedId(null);
                                           onToast?.('Could not play audio');
@@ -1999,19 +2064,73 @@ export function ChatHubView({
                                       </span>
                                       <div className="kchat-voice-bars">
                                         {VOICE_BARS.map((h, bi) => {
-                                          const activeBars = isPlaying ? Math.max(1, Math.round(VOICE_BARS.length * voiceProgress)) : 0;
+                                          const activeBars = isPlaying ? Math.round(VOICE_BARS.length * voiceProgress) : 0;
                                           return (
                                             <span
                                               key={bi}
                                               onClick={(e) => {
-                                                if (playingVoiceId !== m.id || !audioPlayerRef.current?.duration) return;
                                                 e.stopPropagation();
+                                                if (!m.mediaUrl) {
+                                                  onToast?.('Audio unavailable');
+                                                  return;
+                                                }
                                                 const frac = (bi + 0.5) / VOICE_BARS.length;
-                                                audioPlayerRef.current.currentTime = frac * audioPlayerRef.current.duration;
+                                                if (!audioPlayerRef.current) audioPlayerRef.current = new Audio();
+                                                const audio = audioPlayerRef.current;
+                                                const fallbackDur = parseVoiceDurationSec(m.voiceDuration);
+                                                if (playingVoiceId !== m.id || playingVoiceUrlRef.current !== m.mediaUrl) {
+                                                  audio.pause();
+                                                  playingVoiceUrlRef.current = m.mediaUrl;
+                                                  audio.src = m.mediaUrl;
+                                                  audio.playbackRate = voiceSpeed;
+                                                  audio.ontimeupdate = () => {
+                                                    const durNow = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : fallbackDur;
+                                                    if (durNow > 0) {
+                                                      setVoiceProgress(Math.max(0, Math.min(1, audio.currentTime / durNow)));
+                                                    }
+                                                    setVoiceElapsedSec(Math.floor(audio.currentTime || 0));
+                                                  };
+                                                  audio.onended = () => {
+                                                    playingVoiceUrlRef.current = '';
+                                                    setPlayingVoiceId(null);
+                                                    setVoicePausedId(null);
+                                                    setVoiceProgress(0);
+                                                    setVoiceElapsedSec(0);
+                                                  };
+                                                  audio.onerror = () => {
+                                                    playingVoiceUrlRef.current = '';
+                                                    setPlayingVoiceId(null);
+                                                    setVoicePausedId(null);
+                                                    onToast?.('Could not play audio');
+                                                  };
+                                                  const seekOnMeta = () => {
+                                                    const d = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : fallbackDur;
+                                                    if (d > 0) {
+                                                      try { audio.currentTime = frac * d; } catch { /* ignore */ }
+                                                    }
+                                                  };
+                                                  audio.addEventListener('loadedmetadata', seekOnMeta, { once: true });
+                                                  setVoiceProgress(frac);
+                                                  setVoiceElapsedSec(fallbackDur > 0 ? Math.floor(frac * fallbackDur) : 0);
+                                                  setVoicePausedId(null);
+                                                  setPlayingVoiceId(m.id);
+                                                  audio.play().catch(() => {
+                                                    playingVoiceUrlRef.current = '';
+                                                    setPlayingVoiceId(null);
+                                                    setVoicePausedId(null);
+                                                    onToast?.('Could not play audio');
+                                                  });
+                                                  return;
+                                                }
+                                                const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : fallbackDur;
+                                                if (dur > 0) {
+                                                  try { audio.currentTime = frac * dur; } catch { /* ignore */ }
+                                                  setVoiceElapsedSec(Math.floor(frac * dur));
+                                                }
                                                 setVoiceProgress(frac);
                                               }}
                                               className={`kchat-voice-bar ${bi < activeBars ? 'active' : ''} ${isMine ? 'mine' : ''}`}
-                                              style={{ height: `${Math.round(h * 0.22)}px`, cursor: isPlaying ? 'pointer' : 'default' }}
+                                              style={{ height: `${Math.round(h * 0.22)}px`, cursor: 'pointer' }}
                                             />
                                           );
                                         })}
@@ -2247,7 +2366,12 @@ export function ChatHubView({
                               {isLastMine && (
                                 <span className={`kchat-status-wrap ${msgStatus === 'seen' ? 'seen' : ''}`} title={msgStatus === 'seen' ? 'Seen' : msgStatus === 'delivered' ? 'Delivered' : 'Sent'}>
                                   {msgStatus === 'sent' ? <Check size={12} weight="bold" /> : <Checks size={13} weight="bold" />}
-                                  {msgStatus === 'seen' && openThread && (
+                                  {isLastOutgoing && (
+                                    <span style={{ fontSize: 10, fontWeight: msgStatus === 'seen' ? 600 : 500 }}>
+                                      {msgStatus === 'seen' ? 'Seen' : msgStatus === 'delivered' ? 'Delivered' : 'Sent'}
+                                    </span>
+                                  )}
+                                  {isLastOutgoing && msgStatus === 'seen' && openThread && openThread.type !== 'group' && (
                                     <Avatar initials={openThread.initials} color={openThread.accentColor} src={openThread.avatarUrl} shape="circle" size={13} />
                                   )}
                                 </span>
@@ -2326,7 +2450,8 @@ export function ChatHubView({
                   </div>
                 </div>
               );
-            })}
+            });
+            })()}
             {openThread && typingPeers.length > 0 && (
               <div className="kruz-typing-row" role="status" aria-live="polite" aria-label={typingLabel}>
                 <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
@@ -2554,7 +2679,7 @@ export function ChatHubView({
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 11.5, color: 'var(--brand)', fontWeight: 700 }}>Editing message</div>
                 <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {editingMsg.text}
+                  <RichText text={editingMsg.text} />
                 </div>
               </div>
             </div>
@@ -2577,7 +2702,7 @@ export function ChatHubView({
                     {rb.affiliatedOrg && <AffiliateBadge orgName={rb.affiliatedOrg} avatarUrl={rb.affiliatedOrgAvatarUrl} size={11.5} />}
                   </div>
                   <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {replyTarget.text}
+                    <RichText text={replyTarget.text} />
                   </div>
                 </div>
               </div>
@@ -2853,8 +2978,8 @@ export function ChatHubView({
             {showAttach ? <X size={17} weight="bold" /> : <Plus size={17} weight="bold" />}
           </button>
           <div className="kchat-comp-input-wrap">
-            <input
-              type="text"
+            <RichEmojiInput
+              singleLine
               className="kchat-comp-input"
               placeholder={
                 stagedMedia
@@ -2866,13 +2991,13 @@ export function ChatHubView({
                       : `Message #${openChannel!.name}`
               }
               value={draft}
-              onChange={(e) => {
-                const next = e.target.value;
+              onChange={(next) => {
                 setDraft(next);
                 notifyTypingActivity(next);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
                   if (slowModeActiveForMe) {
                     onToast?.(`Slow mode active. Wait ${slowModeLeft}s.`);
                     return;
@@ -2889,9 +3014,11 @@ export function ChatHubView({
             )}
             {(() => {
               const scq = activeEmojiShortcodeQuery(draft);
+              const dmPeerUserId = openThread && openThread.type === 'dm' ? openThread.peerUserId : undefined;
               return scq ? (
                 <EmojiShortcodeSuggestions
                   query={scq}
+                  dmPeerUserId={dmPeerUserId}
                   onSelect={(em) => setDraft((d) => insertEmojiToken(d, em))}
                 />
               ) : null;
@@ -2900,6 +3027,8 @@ export function ChatHubView({
               <GifAndEmojiPicker
                 initialTab={gifEmojiTab}
                 allowGif={true}
+                dmPeerUserId={openThread.type === 'dm' ? openThread.peerUserId : undefined}
+                dmPeerLabel={openThread.type === 'dm' ? openThread.name.split(' ')[0] : undefined}
                 onSelectGif={(gif) => {
                   onSendRichMessage?.(openThread.id, {
                     text: draft.trim(),
@@ -3491,7 +3620,7 @@ export function ChatHubView({
                     {t.affiliatedOrg && <AffiliateBadge orgName={t.affiliatedOrg} avatarUrl={t.affiliatedOrgAvatarUrl} size={13.5} />}
                     {t.encrypted && <LockSimple size={11} weight="fill" color="var(--ink-muted)" />}
                   </div>
-                  <div className={`kchat-thread-sub ${t.unread > 0 ? 'unread' : ''}`}>{t.subtitle}</div>
+                  <div className={`kchat-thread-sub ${t.unread > 0 ? 'unread' : ''}`}><RichText text={t.subtitle} /></div>
                 </div>
                 <div className="kchat-thread-right">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>

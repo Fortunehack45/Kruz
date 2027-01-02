@@ -75,6 +75,7 @@ import {
   findPulseOrThreadChild,
   findThreadRootForPost,
   mapSpaceRow,
+  markConversationDelivered,
   markConversationRead,
   fetchConversationMessages,
   markConversationUnread,
@@ -376,6 +377,32 @@ export function App() {
     initialView === 'chat-room' ? 'ch-1' : null,
   );
   const [chatRoomOpen, setChatRoomOpen] = useState<boolean>(initialView === 'chat-room');
+  const chatRoomOpenRef = useRef<boolean>(chatRoomOpen);
+  useEffect(() => { chatRoomOpenRef.current = chatRoomOpen; }, [chatRoomOpen]);
+  const receiptRank = (st?: string | null): number => (st === 'seen' ? 3 : st === 'delivered' ? 2 : 1);
+  const maxReceiptStatus = (a?: string | null, b?: string | null): 'sent' | 'delivered' | 'seen' => {
+    const pick = receiptRank(a) >= receiptRank(b) ? a : b;
+    return pick === 'seen' ? 'seen' : pick === 'delivered' ? 'delivered' : 'sent';
+  };
+  const promoteOutgoingReceipts = <T extends { sender: string; unsent?: boolean; status?: 'sent' | 'delivered' | 'seen' }>(msgs: T[]): T[] => {
+    if (!msgs.length) return msgs;
+    let maxRank = 1;
+    let changed = false;
+    const out = msgs.slice();
+    for (let i = out.length - 1; i >= 0; i -= 1) {
+      const m = out[i];
+      if (m.sender === 'me' && !m.unsent) {
+        const r = receiptRank(m.status);
+        if (r > maxRank) {
+          maxRank = r;
+        } else if (r < maxRank) {
+          out[i] = { ...m, status: maxRank === 3 ? 'seen' : 'delivered' };
+          changed = true;
+        }
+      }
+    }
+    return changed ? out : msgs;
+  };
   const { setChromeHidden, resetChrome, handleMainScroll } = useChromeActions();
   const [showCampusPicker, setShowCampusPicker] = useState<boolean>(false);
   const [theme, setTheme] = useState<ThemeMode>(() => {
@@ -1461,6 +1488,9 @@ export function App() {
           const dbStatus = (row.status === 'seen' || row.status === 'delivered' || row.status === 'sent' ? row.status : 'sent') as 'sent' | 'delivered' | 'seen';
           const rowCreatedIso = row.created_at ? String(row.created_at) : new Date().toISOString();
           const rowTime = row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'now';
+          if (!isMe && isUuid(convId) && !chatRoomOpenRef.current) {
+            void markConversationDelivered(convId);
+          }
           setThreads((prev) =>
             prev.map((t) => {
               if (t.id !== convId) return t;
@@ -1476,9 +1506,9 @@ export function App() {
                     id: msgId,
                     createdAtIso: rowCreatedIso,
                     mediaUrl: mediaUrl || patched[optIdx].mediaUrl,
-                    status: dbStatus,
+                    status: maxReceiptStatus(patched[optIdx].status, dbStatus),
                   };
-                  return { ...t, messages: patched };
+                  return { ...t, messages: promoteOutgoingReceipts(patched) };
                 }
               }
               const replyToId = row.reply_to_id ? String(row.reply_to_id) : '';
@@ -1495,7 +1525,7 @@ export function App() {
                 subtitle: preview,
                 lastTime: 'now', lastActivityAtMs: Date.now(),
                 unread: isMe ? t.unread : t.unread + 1,
-                messages: [
+                messages: promoteOutgoingReceipts([
                   ...t.messages,
                   {
                     id: msgId,
@@ -1515,7 +1545,7 @@ export function App() {
                     replyTo,
                     status: dbStatus,
                   },
-                ],
+                ]),
               };
             }),
           );
@@ -1537,16 +1567,18 @@ export function App() {
               if (!t.messages.some((m) => m.id === msgId)) return t;
               return {
                 ...t,
-                messages: t.messages.map((m) => {
-                  if (m.id !== msgId) return m;
-                  return {
-                    ...m,
-                    text: unsent ? '' : (row.body !== undefined ? String(row.body || '') : m.text),
-                    edited: Boolean(row.edited_at) || m.edited,
-                    unsent: unsent || m.unsent,
-                    status: nextStatus || m.status,
-                  };
-                }),
+                messages: promoteOutgoingReceipts(
+                  t.messages.map((m) => {
+                    if (m.id !== msgId) return m;
+                    return {
+                      ...m,
+                      text: unsent ? '' : (row.body !== undefined ? String(row.body || '') : m.text),
+                      edited: Boolean(row.edited_at) || m.edited,
+                      unsent: unsent || m.unsent,
+                      status: nextStatus ? maxReceiptStatus(m.status, nextStatus) : m.status,
+                    };
+                  }),
+                ),
               };
             }),
           );
@@ -5000,17 +5032,20 @@ export function App() {
                   }}
                   onSendRichMessage={(threadId, opts) => {
                     const msgId = `m-${Date.now()}`;
+                    const nowIso = new Date().toISOString();
                     const previewLabel = opts.isVoiceNote
                       ? `Voice note (${opts.voiceDuration || '0:01'})`
-                      : opts.mediaType === 'image'
-                        ? 'Photo'
-                        : opts.mediaType === 'video'
-                          ? 'Video'
-                          : opts.attachment?.kind === 'location'
-                            ? `Location: ${opts.attachment.label || 'Pin'}`
-                            : opts.attachment?.kind === 'post'
-                              ? 'Shared a post'
-                              : opts.text;
+                      : opts.mediaType === 'gif'
+                        ? 'GIF'
+                        : opts.mediaType === 'image'
+                          ? 'Photo'
+                          : opts.mediaType === 'video'
+                            ? 'Video'
+                            : opts.attachment?.kind === 'location'
+                              ? `Location: ${opts.attachment.label || 'Pin'}`
+                              : opts.attachment?.kind === 'post'
+                                ? 'Shared a post'
+                                : opts.text;
                     setThreads((prev) =>
                       prev.map((t) =>
                         t.id !== threadId
@@ -5027,6 +5062,7 @@ export function App() {
                                   senderName: user.name,
                                   text: opts.text,
                                   time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                                  createdAtIso: nowIso,
                                   mediaUrl: opts.mediaUrl,
                                   mediaType: opts.mediaType,
                                   isVoiceNote: opts.isVoiceNote,
@@ -5039,21 +5075,36 @@ export function App() {
                       ),
                     );
                     if (authUserId && isUuid(threadId)) {
-                      void sendMessage(threadId, authUserId, opts.text, null, {
+                      void sendMessageDetailed(threadId, authUserId, opts.text, null, {
                         mediaUrl: opts.mediaUrl,
                         mediaType: opts.mediaType,
                         isVoiceNote: opts.isVoiceNote,
                         voiceDuration: opts.voiceDuration,
                         attachment: opts.attachment as Record<string, any> | undefined,
                       }).then((res) => {
-                        if (res?.id) {
+                        if (res.ok) {
+                          setThreads((prev) =>
+                            prev.map((t) => {
+                              if (t.id !== threadId) return t;
+                              if (t.messages.some((m) => m.id === res.id)) {
+                                return { ...t, messages: t.messages.filter((m) => m.id !== msgId) };
+                              }
+                              return { ...t, messages: t.messages.map((m) => (m.id === msgId ? { ...m, id: res.id } : m)) };
+                            }),
+                          );
+                        } else {
                           setThreads((prev) =>
                             prev.map((t) =>
                               t.id !== threadId
                                 ? t
-                                : { ...t, messages: t.messages.map((m) => (m.id === msgId ? { ...m, id: res.id } : m)) },
+                                : { ...t, messages: t.messages.filter((m) => m.id !== msgId) },
                             ),
                           );
+                          const rawErr = res.error || '';
+                          const msg = rawErr.includes('dm_request_media_disabled')
+                            ? 'Recipient only accepts text in message requests.'
+                            : friendlyError(rawErr, 'Message could not be sent.');
+                          showToast(msg);
                         }
                       });
                     }
@@ -5206,11 +5257,13 @@ export function App() {
                         const res = await sendMessageDetailed(targetConvId, authUserId, text, null, { replyToId: replyTo?.messageId || null, linkPreview: linkPreview ?? null });
                         if (res.ok) {
                           setThreads((prev) =>
-                            prev.map((t) =>
-                              t.id !== threadId
-                                ? t
-                                : { ...t, id: targetConvId, messages: t.messages.map((m) => (m.id === msgId ? { ...m, id: res.id } : m)) },
-                            ),
+                            prev.map((t) => {
+                              if (t.id !== threadId) return t;
+                              if (t.messages.some((m) => m.id === res.id)) {
+                                return { ...t, id: targetConvId, messages: t.messages.filter((m) => m.id !== msgId) };
+                              }
+                              return { ...t, id: targetConvId, messages: t.messages.map((m) => (m.id === msgId ? { ...m, id: res.id } : m)) };
+                            }),
                           );
                         } else {
                           setThreads((prev) =>
@@ -5253,6 +5306,7 @@ export function App() {
                                   text,
                                   linkPreview: linkPreview ?? null,
                                   time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                                  createdAtIso: new Date().toISOString(),
                                   replyTo,
                                   status: 'sent',
                                 },
@@ -5382,66 +5436,253 @@ export function App() {
                       ),
                     )
                   }
+                  onSyncThread={(threadId) => {
+                    if (!authUserId || !isUuid(threadId)) return;
+                    void fetchConversationMessages(threadId, 80).then((rows) => {
+                      if (!rows.length) return;
+                      const hasUnseenIncoming = rows.some((r) => {
+                        const sid = String(r.sender_id || '');
+                        const st = String(r.status || 'sent').toLowerCase();
+                        return sid && sid !== authUserId && !r.unsent_at && st !== 'seen';
+                      });
+                      if (hasUnseenIncoming) {
+                        void markConversationRead(threadId, authUserId);
+                      }
+                      setThreads((prev) =>
+                        prev.map((t) => {
+                          if (t.id !== threadId) return t;
+                          const nextMsgs = t.messages.slice();
+                          let changed = false;
+                          for (const r of rows) {
+                            const rid = String(r.id || '');
+                            if (!rid) continue;
+                            const isMe = String(r.sender_id || '') === authUserId;
+                            const unsent = Boolean(r.unsent_at);
+                            const edited = Boolean(r.edited_at);
+                            const rawMt = r.media_type ? String(r.media_type).toLowerCase() : undefined;
+                            const isVn = Boolean(r.is_voice_note) || rawMt === 'audio' || rawMt === 'voice';
+                            const mt = rawMt === 'image' || rawMt === 'video' || rawMt === 'audio' || rawMt === 'gif' ? (rawMt as 'image' | 'video' | 'audio' | 'gif') : undefined;
+                            const mediaUrl = r.media_url ? String(r.media_url) : undefined;
+                            const voiceDur = r.voice_duration ? String(r.voice_duration) : undefined;
+                            const status = (r.status === 'seen' || r.status === 'delivered' || r.status === 'sent' ? r.status : 'sent') as 'sent' | 'delivered' | 'seen';
+                            const bodyText = unsent ? '' : String(r.body || '');
+                            const createdIso = r.created_at ? String(r.created_at) : undefined;
+                            const idx = nextMsgs.findIndex((x) => x.id === rid);
+                            if (idx >= 0) {
+                              const prevM = nextMsgs[idx];
+                              const mergedStatus = maxReceiptStatus(prevM.status, status);
+                              if (
+                                prevM.status !== mergedStatus ||
+                                prevM.unsent !== unsent ||
+                                (edited && !prevM.edited) ||
+                                prevM.text !== bodyText ||
+                                (mediaUrl && prevM.mediaUrl !== mediaUrl) ||
+                                (isVn && !prevM.isVoiceNote) ||
+                                (createdIso && !prevM.createdAtIso)
+                              ) {
+                                nextMsgs[idx] = {
+                                  ...prevM,
+                                  text: bodyText,
+                                  mediaUrl: mediaUrl || prevM.mediaUrl,
+                                  mediaType: mt || prevM.mediaType,
+                                  isVoiceNote: isVn || prevM.isVoiceNote,
+                                  voiceDuration: voiceDur || prevM.voiceDuration,
+                                  createdAtIso: createdIso || prevM.createdAtIso,
+                                  edited: edited || prevM.edited,
+                                  unsent,
+                                  status: mergedStatus,
+                                };
+                                changed = true;
+                              }
+                            } else {
+                              const optIdx = isMe
+                                ? nextMsgs.findIndex(
+                                    (x) =>
+                                      x.sender === 'me' &&
+                                      x.id.startsWith('m-') &&
+                                      Boolean(x.isVoiceNote) === isVn &&
+                                      (x.text === bodyText || (mediaUrl && x.mediaUrl === mediaUrl)),
+                                  )
+                                : -1;
+                              const srRaw = r.story_reply && typeof r.story_reply === 'object' ? r.story_reply : null;
+                              const storyReply = srRaw
+                                ? {
+                                    storyId: String(srRaw.story_id || srRaw.storyId || ''),
+                                    authorName: String(srRaw.author_name || srRaw.authorName || ''),
+                                    authorHandle: String(srRaw.author_handle || srRaw.authorHandle || ''),
+                                    slideType: (srRaw.slide_type || srRaw.slideType || 'photo') as 'photo' | 'video' | 'text',
+                                    mediaUrl: srRaw.media_url || srRaw.mediaUrl || undefined,
+                                    caption: srRaw.caption || '',
+                                    textOverlay: srRaw.text_overlay || srRaw.textOverlay || '',
+                                    bgHexStart: srRaw.bg_hex_start || srRaw.bgHexStart || '#141720',
+                                    bgHexEnd: srRaw.bg_hex_end || srRaw.bgHexEnd || '#281816',
+                                  }
+                                : undefined;
+                              const mappedMsg = {
+                                id: rid,
+                                sender: (isMe ? 'me' : 'them') as 'me' | 'them',
+                                senderId: String(r.sender_id || ''),
+                                senderName: isMe ? user.name : t.name,
+                                text: bodyText,
+                                time: r.created_at ? new Date(r.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'now',
+                                createdAtIso: createdIso,
+                                mediaUrl,
+                                mediaType: mt,
+                                isVoiceNote: isVn,
+                                voiceDuration: voiceDur,
+                                attachment: r.attachment && typeof r.attachment === 'object' ? r.attachment : undefined,
+                                linkPreview: unsent ? null : normalizeLinkPreview(r.link_preview_json),
+                                storyReply,
+                                edited,
+                                unsent,
+                                status,
+                              };
+                              if (optIdx >= 0) {
+                                nextMsgs[optIdx] = {
+                                  ...mappedMsg,
+                                  status: maxReceiptStatus(nextMsgs[optIdx].status, status),
+                                  replyTo: nextMsgs[optIdx].replyTo,
+                                };
+                              } else {
+                                nextMsgs.push(mappedMsg);
+                              }
+                              changed = true;
+                            }
+                          }
+                          if (!changed) {
+                            const promoted = promoteOutgoingReceipts(t.messages);
+                            return promoted === t.messages ? t : { ...t, messages: promoted };
+                          }
+                          const seenIds = new Set<string>();
+                          const deduped = nextMsgs.filter((m) => {
+                            if (seenIds.has(m.id)) return false;
+                            seenIds.add(m.id);
+                            return true;
+                          });
+                          deduped.sort((a, b) => (a.createdAtIso || '9999').localeCompare(b.createdAtIso || '9999'));
+                          const promoted = promoteOutgoingReceipts(deduped);
+                          const last = promoted[promoted.length - 1];
+                          const sub = last?.unsent
+                            ? 'Message unsent'
+                            : last?.isVoiceNote
+                              ? `Voice note (${last.voiceDuration || '0:05'})`
+                              : last?.mediaType === 'gif'
+                                ? 'GIF'
+                                : last?.mediaType === 'video'
+                                  ? last.text || 'Video'
+                                  : last?.mediaType === 'image'
+                                    ? last.text || 'Photo'
+                                    : last?.text || t.subtitle;
+                          const lastTs = last?.createdAtIso ? Date.parse(last.createdAtIso) : 0;
+                          return {
+                            ...t,
+                            subtitle: sub,
+                            lastTime: last?.time || t.lastTime,
+                            lastActivityAtMs: Math.max(t.lastActivityAtMs || 0, Number.isFinite(lastTs) ? lastTs : 0),
+                            messages: promoted,
+                          };
+                        }),
+                      );
+                    });
+                  }}
                   onMarkRead={(threadId) => {
                     setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, unread: 0 } : t)));
                     if (authUserId && isUuid(threadId)) {
                       void markConversationRead(threadId, authUserId);
-                      void fetchConversationMessages(threadId, 60).then((rows) => {
+                      void fetchConversationMessages(threadId, 80).then((rows) => {
                         if (!rows.length) return;
                         setThreads((prev) =>
                           prev.map((t) => {
                             if (t.id !== threadId) return t;
-                            const existingById = new Map(t.messages.map((m) => [m.id, m]));
-                            let changed = false;
                             const nextMsgs = t.messages.slice();
+                            let changed = false;
                             for (const r of rows) {
                               const rid = String(r.id || '');
                               if (!rid) continue;
+                              const isMe = String(r.sender_id || '') === authUserId;
                               const unsent = Boolean(r.unsent_at);
+                              const edited = Boolean(r.edited_at);
                               const status = (r.status === 'seen' || r.status === 'delivered' || r.status === 'sent' ? r.status : 'sent') as 'sent' | 'delivered' | 'seen';
-                              const prevM = existingById.get(rid);
-                              if (prevM) {
-                                if (prevM.status !== status || prevM.unsent !== unsent || (r.edited_at && !prevM.edited)) {
-                                  const idx = nextMsgs.findIndex((x) => x.id === rid);
-                                  if (idx >= 0) {
-                                    nextMsgs[idx] = {
-                                      ...nextMsgs[idx],
-                                      text: unsent ? '' : String(r.body ?? nextMsgs[idx].text),
-                                      edited: Boolean(r.edited_at) || nextMsgs[idx].edited,
-                                      unsent,
-                                      status,
-                                    };
-                                    changed = true;
-                                  }
+                              const rawMt = r.media_type ? String(r.media_type).toLowerCase() : undefined;
+                              const isVn = Boolean(r.is_voice_note) || rawMt === 'audio' || rawMt === 'voice';
+                              const mt = rawMt === 'image' || rawMt === 'video' || rawMt === 'audio' || rawMt === 'gif' ? (rawMt as 'image' | 'video' | 'audio' | 'gif') : undefined;
+                              const mediaUrl = r.media_url ? String(r.media_url) : undefined;
+                              const voiceDur = r.voice_duration ? String(r.voice_duration) : undefined;
+                              const bodyText = unsent ? '' : String(r.body || '');
+                              const createdIso = r.created_at ? String(r.created_at) : undefined;
+                              const idx = nextMsgs.findIndex((x) => x.id === rid);
+                              if (idx >= 0) {
+                                const prevM = nextMsgs[idx];
+                                const mergedStatus = maxReceiptStatus(prevM.status, status);
+                                if (prevM.status !== mergedStatus || prevM.unsent !== unsent || (edited && !prevM.edited) || (isVn && !prevM.isVoiceNote) || (mediaUrl && prevM.mediaUrl !== mediaUrl)) {
+                                  nextMsgs[idx] = {
+                                    ...prevM,
+                                    text: bodyText,
+                                    mediaUrl: mediaUrl || prevM.mediaUrl,
+                                    mediaType: mt || prevM.mediaType,
+                                    isVoiceNote: isVn || prevM.isVoiceNote,
+                                    voiceDuration: voiceDur || prevM.voiceDuration,
+                                    createdAtIso: createdIso || prevM.createdAtIso,
+                                    edited: edited || prevM.edited,
+                                    unsent,
+                                    status: mergedStatus,
+                                  };
+                                  changed = true;
                                 }
                               } else {
-                                const isMe = String(r.sender_id || '') === authUserId;
-                                const rawMt = r.media_type ? String(r.media_type).toLowerCase() : undefined;
-                                const isVn = Boolean(r.is_voice_note) || rawMt === 'audio' || rawMt === 'voice';
-                                const mt = rawMt === 'image' || rawMt === 'video' || rawMt === 'audio' || rawMt === 'gif' ? (rawMt as 'image' | 'video' | 'audio' | 'gif') : undefined;
-                                nextMsgs.push({
+                                const optIdx = isMe
+                                  ? nextMsgs.findIndex(
+                                      (x) =>
+                                        x.sender === 'me' &&
+                                        x.id.startsWith('m-') &&
+                                        Boolean(x.isVoiceNote) === isVn &&
+                                        (x.text === bodyText || (mediaUrl && x.mediaUrl === mediaUrl)),
+                                    )
+                                  : -1;
+                                const mappedMsg = {
                                   id: rid,
-                                  sender: isMe ? 'me' : 'them',
+                                  sender: (isMe ? 'me' : 'them') as 'me' | 'them',
                                   senderId: String(r.sender_id || ''),
                                   senderName: isMe ? user.name : t.name,
-                                  text: unsent ? '' : String(r.body || ''),
+                                  text: bodyText,
                                   time: r.created_at ? new Date(r.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'now',
-                                  createdAtIso: r.created_at ? String(r.created_at) : undefined,
-                                  mediaUrl: r.media_url ? String(r.media_url) : undefined,
+                                  createdAtIso: createdIso,
+                                  mediaUrl,
                                   mediaType: mt,
                                   isVoiceNote: isVn,
-                                  voiceDuration: r.voice_duration ? String(r.voice_duration) : undefined,
+                                  voiceDuration: voiceDur,
                                   attachment: r.attachment && typeof r.attachment === 'object' ? r.attachment : undefined,
-                                  edited: Boolean(r.edited_at),
+                                  linkPreview: unsent ? null : normalizeLinkPreview(r.link_preview_json),
+                                  edited,
                                   unsent,
                                   status,
-                                });
+                                };
+                                if (optIdx >= 0) {
+                                  nextMsgs[optIdx] = {
+                                    ...mappedMsg,
+                                    status: maxReceiptStatus(nextMsgs[optIdx].status, status),
+                                    replyTo: nextMsgs[optIdx].replyTo,
+                                  };
+                                } else {
+                                  nextMsgs.push(mappedMsg);
+                                }
                                 changed = true;
                               }
                             }
-                            if (!changed) return t;
-                            nextMsgs.sort((a, b) => (a.createdAtIso || '').localeCompare(b.createdAtIso || ''));
-                            return { ...t, messages: nextMsgs };
+                            if (!changed) {
+                              const promoted = promoteOutgoingReceipts(t.messages);
+                              return promoted === t.messages ? t : { ...t, messages: promoted };
+                            }
+                            const seenIds = new Set<string>();
+                            const deduped = nextMsgs.filter((m) => {
+                              if (seenIds.has(m.id)) return false;
+                              seenIds.add(m.id);
+                              return true;
+                            });
+                            deduped.sort((a, b) => (a.createdAtIso || '9999').localeCompare(b.createdAtIso || '9999'));
+                            const promoted = promoteOutgoingReceipts(deduped);
+                            const last = promoted[promoted.length - 1];
+                            return { ...t, lastTime: last?.time || t.lastTime, messages: promoted };
                           }),
                         );
                       });
@@ -7346,7 +7587,7 @@ export function App() {
           />
         )}
         {showAccountSwitcher && (
-          <div className="sheet-backdrop" style={{ zIndex: 170, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={() => setShowAccountSwitcher(false)}>
+          <div className="sheet-backdrop" style={{ zIndex: 265, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={() => setShowAccountSwitcher(false)}>
             <div style={{ width: '100%', maxWidth: 390, borderRadius: 22, background: 'var(--bg-subtle)', padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }} onClick={(e) => e.stopPropagation()}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <strong style={{ fontSize: 18 }}>Accounts</strong>
@@ -8043,7 +8284,7 @@ function RepostSheetWeb({
 }) {
   const sheet = useDraggableSheet({ allowExpand: false, onDismiss: onClose });
   return (
-    <div className="sheet-backdrop" style={{ ...sheet.backdropStyle, zIndex: 98, transition: 'opacity 140ms ease' }} onClick={onClose}>
+    <div className="sheet-backdrop" style={{ ...sheet.backdropStyle, zIndex: 265, transition: 'opacity 140ms ease' }} onClick={onClose}>
       <div
         className="sheet-panel"
         style={{ ...sheet.panelStyle, paddingBottom: 'calc(18px + var(--safe-bottom))', willChange: 'transform' }}

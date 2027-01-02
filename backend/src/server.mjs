@@ -4720,7 +4720,7 @@ const server = http.createServer(async (req, res) => {
       const extMap = { 'image/png': 'png', 'image/jpeg': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
       const ext = extMap[contentType] || 'png';
       const isAnimated = Boolean(body.isAnimated) || contentType === 'image/gif' || (contentType === 'image/webp' && buffer.includes(Buffer.from('ANIM')));
-      const visibility = body.visibility === 'private' ? 'private' : 'public';
+      const visibility = 'private';
       const emojiId = isUuid(body.emojiId) ? String(body.emojiId) : crypto.randomUUID();
       const objectPath = `${user.id}/custom-emojis/${emojiId}.${ext}`;
       const upload = await uploadStorageObjectAdmin({ bucket: 'kruz-media', objectPath, buffer, contentType });
@@ -4737,7 +4737,9 @@ const server = http.createServer(async (req, res) => {
         p_community_slug: body.communitySlug || null,
       }, token);
       if (!rpc.ok) {
-        return sendJson(req, res, rpc.status || 400, { ok: false, error: sanitizeUserError(rpc.error, 'Could not save emoji.') });
+        const msg = sanitizeUserError(rpc.error, 'Could not save emoji.');
+        const status = /premium/i.test(String(rpc.error || '')) ? 403 : (rpc.status || 400);
+        return sendJson(req, res, status, { ok: false, error: msg });
       }
       return sendJson(req, res, 200, { ok: true, emoji: rpc.data });
     }

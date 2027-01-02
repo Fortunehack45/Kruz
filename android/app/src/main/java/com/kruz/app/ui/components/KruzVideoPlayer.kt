@@ -2,6 +2,7 @@ package com.kruz.app.ui.components
 
 import android.content.Context
 import android.graphics.Matrix
+import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.os.Build
 import android.view.TextureView
@@ -10,15 +11,28 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -212,24 +226,25 @@ object KruzVideoDiskCache {
 }
 
 /**
- * Bounded pool of active ExoPlayer instances so feeds keep at most 2 hardware decoders alive
- * and pause immediately when the app moves off-screen.
+ * Bounded pool of active ExoPlayer instances so feeds keep up to 4 hardware decoders alive
+ * (covering VerticalPager beyondViewportPageCount = 1 + buffer) without evicting a playing Reel.
  */
 @OptIn(UnstableApi::class)
 private object KruzVideoPlayerPool {
-    private const val MAX_ACTIVE_PLAYERS = 2
+    private const val MAX_ACTIVE_PLAYERS = 4
     private val lock = Any()
-    private val active = LinkedHashMap<ExoPlayer, () -> Unit>(4, 0.75f, true)
+    private data class Entry(val onEvict: () -> Unit, val isActivePlaying: () -> Boolean)
+    private val active = LinkedHashMap<ExoPlayer, Entry>(6, 0.75f, true)
 
-    fun register(player: ExoPlayer, onEvict: () -> Unit) {
+    fun register(player: ExoPlayer, isActivePlaying: () -> Boolean, onEvict: () -> Unit) {
         val evicted = mutableListOf<Pair<ExoPlayer, () -> Unit>>()
         synchronized(lock) {
-            active[player] = onEvict
+            active[player] = Entry(onEvict, isActivePlaying)
             while (active.size > MAX_ACTIVE_PLAYERS) {
-                val eldest = active.entries.firstOrNull() ?: break
-                if (eldest.key === player) break
-                active.remove(eldest.key)
-                evicted.add(eldest.key to eldest.value)
+                val victim = active.entries.firstOrNull { (p, entry) -> p !== player && !entry.isActivePlaying() }
+                    ?: break
+                active.remove(victim.key)
+                evicted.add(victim.key to victim.value.onEvict)
             }
         }
         evicted.forEach { (old, cleanup) ->
@@ -265,9 +280,20 @@ private object KruzVideoPlayerPool {
     }
 }
 
+private fun isImageOnlyUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    val path = url.substringBefore('?').substringBefore('#').lowercase()
+    return path.endsWith(".jpg") ||
+        path.endsWith(".jpeg") ||
+        path.endsWith(".png") ||
+        path.endsWith(".webp") ||
+        path.endsWith(".gif") ||
+        path.endsWith(".heic")
+}
+
 /**
  * Media3 ExoPlayer video renderer with SimpleCache head prefetch, instant poster cross-fade,
- * lossless aspect ratio matrix scaling, and background pause safety.
+ * lossless aspect ratio matrix scaling, audio focus coordination, eviction recovery, and retry.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -292,7 +318,7 @@ fun KruzVideoPlayer(
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
     val effectivePlaying = isPlaying && !KruzAppMediaLifecycle.isAppBackgrounded
 
-    if (isRobolectric || videoUrl.isNullOrBlank()) {
+    if (isRobolectric || videoUrl.isNullOrBlank() || isImageOnlyUrl(videoUrl)) {
         Box(modifier = modifier.background(Color.Black)) {
             KruzMediaImage(
                 resId = fallbackResId,
@@ -305,10 +331,15 @@ fun KruzVideoPlayer(
         return
     }
 
-    val playerRef = remember(videoUrl) { mutableStateOf<ExoPlayer?>(null) }
-    val textureRef = remember(videoUrl) { mutableStateOf<TextureView?>(null) }
-    val attachedTextureRef = remember(videoUrl) { mutableStateOf<TextureView?>(null) }
-    val firstFrameRendered = remember(videoUrl) { mutableStateOf(false) }
+    var playerGen by remember(videoUrl) { mutableIntStateOf(0) }
+    var bypassCache by remember(videoUrl) { mutableStateOf(false) }
+    var playbackError by remember(videoUrl) { mutableStateOf(false) }
+    var hasRetriedDirect by remember(videoUrl) { mutableStateOf(false) }
+
+    val playerRef = remember(videoUrl, playerGen) { mutableStateOf<ExoPlayer?>(null) }
+    val textureRef = remember(videoUrl, playerGen) { mutableStateOf<TextureView?>(null) }
+    val attachedTextureRef = remember(videoUrl, playerGen) { mutableStateOf<TextureView?>(null) }
+    val firstFrameRendered = remember(videoUrl, playerGen) { mutableStateOf(false) }
     val latestPlaying by rememberUpdatedState(effectivePlaying)
     val latestMuted by rememberUpdatedState(isMuted)
     val latestLooping by rememberUpdatedState(looping)
@@ -323,11 +354,22 @@ fun KruzVideoPlayer(
         label = "videoPosterFade",
     )
 
-    LaunchedEffect(effectivePlaying, playerRef.value) {
+    // Auto-recover if the pool evicted this player while paused and it becomes active again.
+    LaunchedEffect(effectivePlaying, playerRef.value, playbackError) {
+        if (effectivePlaying && playerRef.value == null && !playbackError) {
+            playerGen += 1
+        }
+    }
+
+    LaunchedEffect(effectivePlaying, isMuted, playerRef.value) {
         val player = playerRef.value ?: return@LaunchedEffect
         runCatching {
             player.playWhenReady = effectivePlaying
             if (effectivePlaying) {
+                if (!isMuted) {
+                    runCatching { KruzVoicePlayer.stopAll() }
+                    runCatching { com.kruz.app.media.KruzSpaceReplayEngine.pauseIfPlaying(ctx) }
+                }
                 if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
                 player.play()
             } else {
@@ -361,7 +403,7 @@ fun KruzVideoPlayer(
         }
     }
 
-    LaunchedEffect(videoUrl, effectivePlaying, playerRef.value) {
+    LaunchedEffect(videoUrl, playerGen, effectivePlaying, playerRef.value) {
         val player = playerRef.value ?: return@LaunchedEffect
         if (!effectivePlaying || (onProgress == null && onTimeUpdate == null)) return@LaunchedEffect
         while (effectivePlaying && playerRef.value === player) {
@@ -375,7 +417,7 @@ fun KruzVideoPlayer(
         }
     }
 
-    DisposableEffect(videoUrl) {
+    DisposableEffect(videoUrl, playerGen, bypassCache) {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ 4_000,
@@ -384,10 +426,28 @@ fun KruzVideoPlayer(
                 /* bufferForPlaybackAfterRebufferMs = */ 1_000,
             )
             .build()
-        val mediaSourceFactory = DefaultMediaSourceFactory(KruzVideoDiskCache.buildDataSourceFactory(ctx))
+        val dataSourceFactory = if (bypassCache) {
+            val directHttp = OkHttpDataSource.Factory(
+                OkHttpClient.Builder()
+                    .connectTimeout(10, TimeUnit.SECONDS)
+                    .readTimeout(25, TimeUnit.SECONDS)
+                    .retryOnConnectionFailure(true)
+                    .build(),
+            ).setUserAgent("KruzApp/1.8 (https://app.kruzsocial.xyz)")
+            DefaultDataSource.Factory(ctx.applicationContext, directHttp)
+        } else {
+            KruzVideoDiskCache.buildDataSourceFactory(ctx)
+        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
         val exo = ExoPlayer.Builder(ctx)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
             .build()
 
         var videoW = 0
@@ -402,6 +462,7 @@ fun KruzVideoPlayer(
                 when (playbackState) {
                     Player.STATE_BUFFERING -> latestBuffering?.invoke(true)
                     Player.STATE_READY -> {
+                        playbackError = false
                         latestBuffering?.invoke(false)
                         val dur = exo.duration.takeIf { it > 0L } ?: 0L
                         onTimeUpdate?.invoke(exo.currentPosition.coerceAtLeast(0L), dur)
@@ -412,6 +473,7 @@ fun KruzVideoPlayer(
 
             override fun onRenderedFirstFrame() {
                 firstFrameRendered.value = true
+                playbackError = false
                 latestBuffering?.invoke(false)
             }
 
@@ -426,6 +488,13 @@ fun KruzVideoPlayer(
 
             override fun onPlayerError(error: PlaybackException) {
                 latestBuffering?.invoke(false)
+                if (!hasRetriedDirect) {
+                    hasRetriedDirect = true
+                    bypassCache = true
+                    playerGen += 1
+                } else {
+                    playbackError = true
+                }
             }
         }
 
@@ -433,6 +502,10 @@ fun KruzVideoPlayer(
         exo.volume = if (latestMuted) 0f else 1f
         exo.repeatMode = if (latestLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         exo.playbackParameters = PlaybackParameters(latestSpeed.coerceIn(0.25f, 3f))
+        if (latestPlaying && !latestMuted) {
+            runCatching { KruzVoicePlayer.stopAll() }
+            runCatching { com.kruz.app.media.KruzSpaceReplayEngine.pauseIfPlaying(ctx) }
+        }
         exo.setMediaItem(MediaItem.fromUri(Uri.parse(videoUrl)))
         exo.playWhenReady = latestPlaying
         exo.prepare()
@@ -441,9 +514,14 @@ fun KruzVideoPlayer(
             attachedTextureRef.value = tv
         }
         playerRef.value = exo
-        KruzVideoPlayerPool.register(exo) {
-            if (playerRef.value === exo) playerRef.value = null
-        }
+        KruzVideoPlayerPool.register(
+            player = exo,
+            isActivePlaying = { latestPlaying },
+            onEvict = {
+                if (playerRef.value === exo) playerRef.value = null
+                attachedTextureRef.value = null
+            },
+        )
 
         onDispose {
             exo.removeListener(listener)
@@ -461,6 +539,29 @@ fun KruzVideoPlayer(
                 TextureView(viewCtx).apply {
                     isOpaque = false
                     textureRef.value = this
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+                            playerRef.value?.let { exo ->
+                                exo.setVideoTextureView(this@apply)
+                                attachedTextureRef.value = this@apply
+                                val vs = exo.videoSize
+                                if (vs.width > 0 && vs.height > 0) {
+                                    applyVideoScaleMatrix(this@apply, vs.width, vs.height, latestScaleMode)
+                                }
+                            }
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+                            val vs = playerRef.value?.videoSize ?: return
+                            if (vs.width > 0 && vs.height > 0) {
+                                applyVideoScaleMatrix(this@apply, vs.width, vs.height, latestScaleMode)
+                            }
+                        }
+
+                        override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean = true
+
+                        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
+                    }
                     playerRef.value?.let { exo ->
                         exo.setVideoTextureView(this)
                         attachedTextureRef.value = this
@@ -493,6 +594,42 @@ fun KruzVideoPlayer(
                 contentScale = if (scaleMode == "fill") ContentScale.Crop else ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().alpha(posterAlpha),
             )
+        }
+        if (playbackError) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000))
+                    .clickable {
+                        playbackError = false
+                        hasRetriedDirect = false
+                        bypassCache = true
+                        playerGen += 1
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xCC141418))
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                ) {
+                    Text(
+                        text = "Couldn't play video",
+                        color = Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Tap to retry",
+                        color = Color(0xFFFF4F04),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
         }
     }
 }

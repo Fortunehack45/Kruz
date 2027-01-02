@@ -75,45 +75,113 @@ struct ChatHubView: View {
             onEnterRoom?(id)
             Task {
                 _ = await KruzBackendClient.shared.markConversationRead(conversationId: id)
-                let rows = await KruzBackendClient.shared.fetchConversationMessages(conversationId: id, limit: 120)
-                if !rows.isEmpty {
-                    let myUid = KruzBackendClient.shared.currentUserId ?? ""
-                    await MainActor.run {
-                        if let ti = threads.firstIndex(where: { $0.id == id }) {
-                            var existing = threads[ti].messages
-                            var changed = false
-                            for r in rows {
-                                guard let mid = r["id"] as? String else { continue }
-                                if let ei = existing.firstIndex(where: { $0.id == mid }) {
-                                    if let st = r["status"] as? String, !st.isEmpty, existing[ei].status != st {
-                                        existing[ei].status = st
-                                        changed = true
-                                    }
-                                } else {
-                                    let sid = (r["sender_id"] as? String) ?? ""
-                                    let isMe = !myUid.isEmpty && sid == myUid
-                                    let isVn = (r["is_voice_note"] as? Bool) ?? false
-                                    existing.append(ChatMessageItem(
-                                        id: mid,
-                                        sender: isMe ? "me" : "them",
-                                        senderId: sid,
-                                        text: (r["body"] as? String) ?? "",
-                                        time: KruzSupabaseDataService.relativeTime(from: r["created_at"] as? String),
-                                        isMe: isMe,
-                                        mediaUrl: r["media_url"] as? String,
-                                        mediaType: r["media_type"] as? String,
-                                        isVoiceNote: isVn,
-                                        voiceDuration: r["voice_duration"] as? String,
-                                        status: (r["status"] as? String) ?? "sent",
-                                        createdAtIso: (r["created_at"] as? String) ?? ""
-                                    ))
-                                    changed = true
-                                }
-                            }
-                            if changed { threads[ti].messages = existing }
-                        }
+                await syncOpenThreadMessages(id: id)
+            }
+        }
+    }
+
+    private func receiptRank(_ s: String?) -> Int {
+        switch (s ?? "").lowercased() {
+        case "seen": return 3
+        case "delivered": return 2
+        default: return 1
+        }
+    }
+
+    private func syncOpenThreadMessages(id: String) async {
+        let rows = await KruzBackendClient.shared.fetchConversationMessages(conversationId: id, limit: 120)
+        guard !rows.isEmpty else { return }
+        let myUid = KruzBackendClient.shared.currentUserId ?? ""
+        let hasUnseenIncoming = rows.contains { r in
+            let sid = (r["sender_id"] as? String) ?? ""
+            let unsent = (r["unsent_at"] as? String).map { !$0.isEmpty } ?? false
+            let st = ((r["status"] as? String) ?? "sent").lowercased()
+            return !myUid.isEmpty && sid != myUid && !unsent && st != "seen"
+        }
+        if hasUnseenIncoming {
+            _ = await KruzBackendClient.shared.markConversationRead(conversationId: id)
+        }
+        await MainActor.run {
+            guard let ti = threads.firstIndex(where: { $0.id == id }) else { return }
+            var existing = threads[ti].messages
+            var changed = false
+            for r in rows {
+                guard let mid = r["id"] as? String else { continue }
+                let sid = (r["sender_id"] as? String) ?? ""
+                let isMe = !myUid.isEmpty && sid == myUid
+                let rawMt = ((r["media_type"] as? String) ?? "").lowercased()
+                let isVn = ((r["is_voice_note"] as? Bool) ?? false) || rawMt == "audio" || rawMt == "voice"
+                let unsent = (r["unsent_at"] as? String).map { !$0.isEmpty } ?? false
+                let edited = (r["edited_at"] as? String).map { !$0.isEmpty } ?? false
+                let bodyText = unsent ? "" : ((r["body"] as? String) ?? "")
+                let mediaUrl = r["media_url"] as? String
+                let voiceDur = r["voice_duration"] as? String
+                let rawStatus = (r["status"] as? String)?.lowercased() ?? "sent"
+                let status = ["sent", "delivered", "seen"].contains(rawStatus) ? rawStatus : "sent"
+                let createdIso = (r["created_at"] as? String) ?? ""
+
+                if let ei = existing.firstIndex(where: { $0.id == mid }) {
+                    let mergedStatus = receiptRank(status) >= receiptRank(existing[ei].status) ? status : existing[ei].status
+                    if existing[ei].status != mergedStatus { existing[ei].status = mergedStatus; changed = true }
+                    if existing[ei].unsent != unsent { existing[ei].unsent = unsent; changed = true }
+                    if existing[ei].edited != edited && edited { existing[ei].edited = true; changed = true }
+                    if existing[ei].text != bodyText { existing[ei].text = bodyText; changed = true }
+                    if let mUrl = mediaUrl, !mUrl.isEmpty, existing[ei].mediaUrl != mUrl { existing[ei].mediaUrl = mUrl; changed = true }
+                    if isVn && !existing[ei].isVoiceNote { existing[ei].isVoiceNote = true; changed = true }
+                    if let vd = voiceDur, !vd.isEmpty, existing[ei].voiceDuration != vd { existing[ei].voiceDuration = vd; changed = true }
+                    if !createdIso.isEmpty && existing[ei].createdAtIso.isEmpty { existing[ei].createdAtIso = createdIso; changed = true }
+                } else {
+                    if isMe, let oi = existing.firstIndex(where: {
+                        $0.isMe && $0.createdAtIso.isEmpty && $0.isVoiceNote == isVn &&
+                            ($0.text == bodyText || (mediaUrl != nil && $0.mediaUrl == mediaUrl))
+                    }) {
+                        existing[oi].id = mid
+                        existing[oi].status = receiptRank(status) >= receiptRank(existing[oi].status) ? status : existing[oi].status
+                        existing[oi].createdAtIso = createdIso
+                        if let mUrl = mediaUrl, !mUrl.isEmpty { existing[oi].mediaUrl = mUrl }
+                        changed = true
+                        continue
+                    }
+                    existing.append(ChatMessageItem(
+                        id: mid,
+                        sender: isMe ? "me" : "them",
+                        senderId: sid,
+                        text: bodyText,
+                        time: KruzSupabaseDataService.relativeTime(from: r["created_at"] as? String),
+                        isMe: isMe,
+                        mediaUrl: mediaUrl,
+                        mediaType: r["media_type"] as? String,
+                        isVoiceNote: isVn,
+                        voiceDuration: voiceDur,
+                        edited: edited,
+                        unsent: unsent,
+                        status: status,
+                        createdAtIso: createdIso
+                    ))
+                    changed = true
+                }
+            }
+            var maxOutRank = 1
+            for idx in stride(from: existing.count - 1, through: 0, by: -1) {
+                if existing[idx].isMe && !existing[idx].unsent {
+                    let r = receiptRank(existing[idx].status)
+                    if r > maxOutRank {
+                        maxOutRank = r
+                    } else if r < maxOutRank {
+                        existing[idx].status = maxOutRank == 3 ? "seen" : "delivered"
+                        changed = true
                     }
                 }
+            }
+            if changed {
+                var seen = Set<String>()
+                existing = existing.filter { seen.insert($0.id).inserted }
+                existing.sort { a, b in
+                    let ka = a.createdAtIso.isEmpty ? "9999" : a.createdAtIso
+                    let kb = b.createdAtIso.isEmpty ? "9999" : b.createdAtIso
+                    return ka < kb
+                }
+                threads[ti].messages = existing
             }
         }
     }
@@ -158,6 +226,14 @@ struct ChatHubView: View {
                 } else {
                     inboxView
                 }
+            }
+        }
+        .task(id: openThreadId) {
+            guard let cid = openThreadId, cid.count == 36 else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                if Task.isCancelled { break }
+                await syncOpenThreadMessages(id: cid)
             }
         }
         .sheet(isPresented: $showDiscoverGroups) {
@@ -818,10 +894,12 @@ struct ChatHubView: View {
                                                 if item.pinned { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundColor(palette.brand) }
                                                 if item.muted { Image(systemName: "bell.slash").font(.system(size: 10)).foregroundColor(palette.inkMuted) }
                                             }
-                                            Text(item.subtitle)
-                                                .font(.system(size: 13))
-                                                .foregroundColor(item.unread > 0 ? palette.inkPrimary : palette.inkSecondary)
-                                                .lineLimit(1)
+                                            KruzRichEmojiText(
+                                                text: item.subtitle,
+                                                fontSize: 13,
+                                                color: item.unread > 0 ? palette.inkPrimary : palette.inkSecondary
+                                            )
+                                            .lineLimit(1)
                                         }
                                         Spacer()
                                         VStack(alignment: .trailing, spacing: 5) {
@@ -1106,10 +1184,18 @@ struct ChatHubView: View {
                                                     .background(Capsule().fill(palette.bgSubtle))
                                             }
                                             if m.edited { Text("Edited").font(.system(size: 10)).foregroundColor(palette.inkMuted) }
-                                            if isLastMine {
-                                                Text(m.status == "seen" ? "Seen" : (m.status == "delivered" ? "Delivered" : "Sent"))
-                                                    .font(.system(size: 10))
-                                                    .foregroundColor(m.status == "seen" ? palette.brand : palette.inkMuted)
+                                            if isMine && !m.unsent {
+                                                let st = m.status.lowercased()
+                                                HStack(spacing: 3) {
+                                                    Image(systemName: st == "sent" ? "checkmark" : "checkmark.circle.fill")
+                                                        .font(.system(size: 10, weight: .semibold))
+                                                        .foregroundColor(st == "seen" ? palette.brand : palette.inkMuted)
+                                                    if isLastMine {
+                                                        Text(st == "seen" ? "Seen" : (st == "delivered" ? "Delivered" : "Sent"))
+                                                            .font(.system(size: 10, weight: st == "seen" ? .semibold : .regular))
+                                                            .foregroundColor(st == "seen" ? palette.brand : palette.inkMuted)
+                                                    }
+                                                }
                                             }
                                         }
                                         .padding(.horizontal, 4)
@@ -1263,6 +1349,22 @@ struct ChatHubView: View {
 
                 let slowExempt = isSlowModeExempt(isGroupAdmin: t.isAdmin, isGlobalSquare: t.isGlobalSquare, myRole: t.myRole)
                 let slowThrottled = t.type == "group" && !slowExempt && slowModeLeft > 0
+                #if canImport(UIKit)
+                KruzRichEmojiTextInput(
+                    text: $draft,
+                    placeholder: recordingVoice
+                        ? "Recording voice \(voiceSeconds)s..."
+                        : (slowThrottled
+                            ? "Slow mode: wait \(slowModeLeft)s..."
+                            : "Message \(t.isGlobalSquare ? t.name : (t.name.split(separator: " ").first.map(String.init) ?? t.name))"),
+                    fontSize: 14.5,
+                    textColor: UIColor(palette.inkPrimary),
+                    placeholderColor: UIColor(palette.inkMuted)
+                )
+                .frame(minHeight: 38, maxHeight: 84)
+                .padding(.horizontal, 10)
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(palette.bgCard))
+                #else
                 TextField(
                     recordingVoice
                         ? "Recording voice \(voiceSeconds)s..."
@@ -1276,6 +1378,7 @@ struct ChatHubView: View {
                     .padding(.horizontal, 14)
                     .frame(height: 40)
                     .background(Capsule().fill(palette.bgCard))
+                #endif
                     .onChange(of: draft) { newVal in
                         let trimmedNow = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
                         typingIdleTask?.cancel()
@@ -1362,6 +1465,8 @@ struct ChatHubView: View {
             KruzGifAndEmojiPickerSheet(
                 initialTab: gifEmojiStartTab,
                 allowGif: true,
+                dmPeerUserId: t.type == "dm" ? t.peerUserId : nil,
+                dmPeerLabel: t.type == "dm" ? t.name.split(separator: " ").first.map(String.init) : nil,
                 onSelectGif: { gif in
                     let localId = UUID().uuidString
                     thread.wrappedValue.messages.append(
@@ -1398,7 +1503,7 @@ struct ChatHubView: View {
             Image(systemName: icon).font(.system(size: 13, weight: .bold)).foregroundColor(palette.brand)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 11.5, weight: .bold)).foregroundColor(palette.brand)
-                Text(preview).font(.system(size: 12)).foregroundColor(palette.inkSecondary).lineLimit(1)
+                KruzRichEmojiText(text: preview, fontSize: 12, color: palette.inkSecondary).lineLimit(1)
             }
             Spacer()
             Button(action: onClear) {

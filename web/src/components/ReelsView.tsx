@@ -25,6 +25,8 @@ import {
   Plus,
   Repeat,
   Smiley,
+  SpeakerHigh,
+  SpeakerSlash,
   X,
 } from '@phosphor-icons/react';
 import type { ReelItem, UserProfile } from '../types';
@@ -32,6 +34,7 @@ import { fmtCompactCount } from '../utils/formatCount';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, CommentFillGlyph, KzCoinMark, ShareFatFillGlyph, VerifiedSeal, ViewsGlyph } from './Icons';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
+import { RichEmojiInput } from './RichEmojiInput';
 import { EmojiShortcodeSuggestions, GifAndEmojiPicker } from './GifAndEmojiPicker';
 import { activeEmojiShortcodeQuery, insertEmojiToken, trackEmojiUsageInText } from '../services/customEmojiStore';
 import { useDraggableSheet } from './useDraggableSheet';
@@ -122,6 +125,9 @@ export function ReelsView({
 }: ReelsViewProps) {
   const [feedTab, setFeedTab] = useState<'following' | 'for-you' | 'live'>('for-you');
   const [pausedIds, setPausedIds] = useState<string[]>([]);
+  const [isMuted, setIsMuted] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const [heartBursts, setHeartBursts] = useState<{ id: number; reelId: string; x: number; y: number; tilt: number }[]>([]);
   const singleTapTimerRef = useRef<number | null>(null);
   const [commentReelId, setCommentReelId] = useState<string | null>(initialCommentReelId);
@@ -329,18 +335,99 @@ export function ReelsView({
   };
 
   useEffect(() => {
-    const first = visible[0];
-    if (!first) return;
-    const isPaused = pausedIds.includes(first.id);
+    const active = visible.find((r) => r.id === focusedReelId) || visible[0];
+    if (!active) return;
+    const isPaused = pausedIds.includes(active.id);
     updateWebMediaSession({
-      title: first.caption || `@${first.creator.handle}`,
-      artist: `${first.creator.name || first.creator.handle} · Reel`,
-      artworkUrl: first.thumbnailUrl || first.creator.avatarUrl,
+      title: active.caption || `@${active.creator.handle}`,
+      artist: `${active.creator.name || active.creator.handle} · Reel`,
+      artworkUrl: active.thumbnailUrl || active.creator.avatarUrl,
       isPlaying: !isPaused,
       canSeek: false,
-      onPlayPause: () => setPausedIds((prev) => (prev.includes(first.id) ? prev.filter((x) => x !== first.id) : [...prev, first.id])),
+      onPlayPause: () => setPausedIds((prev) => (prev.includes(active.id) ? prev.filter((x) => x !== active.id) : [...prev, active.id])),
     });
-  }, [visible[0]?.id, pausedIds.length]);
+  }, [focusedReelId, visible[0]?.id, pausedIds]);
+
+  // Observe which reel slide is in view (threshold 0.65)
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let bestId: string | null = null;
+        let bestRatio = 0;
+        entries.forEach((entry) => {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.65 && entry.intersectionRatio > bestRatio) {
+            bestRatio = entry.intersectionRatio;
+            bestId = (entry.target as HTMLElement).getAttribute('data-reel-id');
+          }
+        });
+        if (bestId) setFocusedReelId(bestId);
+      },
+      { root: scroller, threshold: [0.25, 0.65, 0.9] },
+    );
+    const slides = scroller.querySelectorAll('.reel-slide');
+    slides.forEach((s) => observer.observe(s));
+    return () => observer.disconnect();
+  }, [visible.length, feedTab]);
+
+  // Centralized single-active-video playback controller with autoplay fallback
+  useEffect(() => {
+    const activeId = (focusedReelId && visible.some((r) => r.id === focusedReelId))
+      ? focusedReelId
+      : visible[0]?.id || null;
+    Object.entries(videoRefs.current).forEach(([id, el]) => {
+      if (!el) return;
+      if (id !== activeId) {
+        if (!el.paused) el.pause();
+        if (el.currentTime > 0) {
+          try { el.currentTime = 0; } catch {}
+        }
+        return;
+      }
+      el.muted = isMuted;
+      if (pausedIds.includes(id)) {
+        if (!el.paused) el.pause();
+        return;
+      }
+      if (document.hidden) return;
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch((err: unknown) => {
+          const name = (err as { name?: string })?.name;
+          if (name === 'NotAllowedError' && !el.muted) {
+            el.muted = true;
+            setIsMuted(true);
+            setAutoplayBlocked(true);
+            el.play().catch(() => {});
+          }
+        });
+      }
+    });
+  }, [focusedReelId, pausedIds, isMuted, visible]);
+
+  // Pause when browser tab becomes hidden & clean up all videos on unmount
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) {
+        Object.values(videoRefs.current).forEach((el) => {
+          if (el && !el.paused) el.pause();
+        });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      Object.values(videoRefs.current).forEach((el) => {
+        if (el) {
+          el.pause();
+          el.removeAttribute('src');
+          el.load();
+        }
+      });
+      videoRefs.current = {};
+    };
+  }, []);
 
   const submitCommentFor = (target: ReelItem | null) => {
     if (!target || (!commentDraft.trim() && !commentMediaUrl)) return;
@@ -732,11 +819,13 @@ export function ReelsView({
             <EyeSlash size={16} weight={commentAnon ? 'fill' : 'regular'} />
           </button>
           <div className="tt-input-pill">
-            <input
+            <RichEmojiInput
+              singleLine
+              style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', outline: 'none', fontSize: 14, color: 'var(--ink-primary)' }}
               placeholder={commentAnon ? 'Add anonymous comment...' : (replyTo ? `Reply to @${replyTo.user}...` : 'Add comment...')}
               value={commentDraft}
-              onChange={(e) => setCommentDraft(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && submitCommentFor(targetReel)}
+              onChange={(next) => setCommentDraft(next)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitCommentFor(targetReel); } }}
             />
             <button
               className="icon-btn"
@@ -852,37 +941,41 @@ export function ReelsView({
             <section key={reel.id} data-reel-id={reel.id} className="reel-slide" onClick={(e) => handleStageTap(reel, e)} style={{ background: '#000' }}>
               {reel.isLivePk && reel.pkOpponent ? (
                 <div className="pk-split-grid">
-                  {mountVideo ? (
-                    <video src={reel.videoPosterUrl} autoPlay loop muted playsInline style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />
+                  {mountVideo && reel.videoUrl ? (
+                    <video
+                      ref={(el) => { videoRefs.current[reel.id] = el; }}
+                      src={reel.videoUrl}
+                      poster={reel.thumbnailUrl || reel.videoPosterUrl || undefined}
+                      loop
+                      muted={isMuted}
+                      playsInline
+                      preload="auto"
+                      style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
+                    />
+                  ) : (reel.thumbnailUrl || reel.videoPosterUrl) ? (
+                    <img src={reel.thumbnailUrl || reel.videoPosterUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />
                   ) : (
                     <div style={{ width: '100%', height: '100%', background: '#000' }} />
                   )}
                   {reel.pkOpponent.avatarUrl ? <img src={reel.pkOpponent.avatarUrl} alt={reel.pkOpponent.name} style={{ objectFit: 'contain', background: '#000' }} /> : <span>{reel.pkOpponent.name.slice(0, 2).toUpperCase()}</span>}
                 </div>
-              ) : mountVideo ? (
+              ) : mountVideo && reel.videoUrl ? (
                 <video
-                  src={reel.videoUrl || reel.videoPosterUrl}
+                  ref={(el) => { videoRefs.current[reel.id] = el; }}
+                  src={reel.videoUrl}
                   poster={reel.thumbnailUrl || reel.videoPosterUrl || undefined}
-                  autoPlay={!paused && idx === activeIdx}
                   loop
+                  muted={isMuted}
                   playsInline
                   preload={Math.abs(idx - activeIdx) <= 1 ? 'auto' : 'metadata'}
                   onTimeUpdate={(e) => {
                     const v = e.currentTarget;
-                    if (!v || paused) return;
+                    if (!v || paused || idx !== activeIdx) return;
                     kruzFeedTelemetry.onReelProgress(
                       reel.id,
                       v.currentTime * 1000,
                       Number.isFinite(v.duration) && v.duration > 0 ? v.duration * 1000 : (reel.durationSec || 15) * 1000,
                     );
-                  }}
-                  ref={(el) => {
-                    if (!el) return;
-                    if (paused || idx !== activeIdx) {
-                      if (!el.paused) el.pause();
-                    } else if (el.paused) {
-                      el.play().catch(() => {});
-                    }
                   }}
                   style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
                 />
@@ -896,6 +989,44 @@ export function ReelsView({
                 />
               ) : (
                 <div style={{ position: 'absolute', inset: 0, background: '#000' }} />
+              )}
+
+              {(isMuted || autoplayBlocked) && idx === activeIdx && reel.videoUrl && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const nextMuted = !isMuted;
+                    setIsMuted(nextMuted);
+                    if (!nextMuted) setAutoplayBlocked(false);
+                    const el = videoRefs.current[reel.id];
+                    if (el) {
+                      el.muted = nextMuted;
+                      if (!paused) el.play().catch(() => {});
+                    }
+                  }}
+                  aria-label={isMuted ? 'Unmute reel' : 'Mute reel'}
+                  style={{
+                    position: 'absolute',
+                    top: 64,
+                    right: 14,
+                    zIndex: 14,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '6px 11px',
+                    borderRadius: 999,
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    background: 'rgba(0,0,0,0.62)',
+                    backdropFilter: 'blur(12px)',
+                    color: '#FFFFFF',
+                    fontSize: 12,
+                    fontWeight: 700,
+                  }}
+                >
+                  {isMuted ? <SpeakerSlash size={15} weight="bold" /> : <SpeakerHigh size={15} weight="bold" />}
+                  {isMuted ? 'Tap for sound' : 'Sound on'}
+                </button>
               )}
 
               <div className="reel-scrim-top" />

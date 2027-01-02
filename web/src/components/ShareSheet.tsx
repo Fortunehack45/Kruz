@@ -361,7 +361,7 @@ export function ShareSheet({
           ];
 
   return (
-    <div className="sheet-backdrop" style={{ ...backdropStyle, zIndex: 98 }} onClick={onDismiss}>
+    <div className="sheet-backdrop" style={{ ...backdropStyle, zIndex: 260 }} onClick={onDismiss}>
       <div
         className="sheet-panel verified-sheet-panel"
         style={panelStyle}
@@ -495,7 +495,7 @@ export function ReelRepostNoteSheet({
   const mentionQuery = activeMentionQuery(draft);
 
   return (
-    <div className="sheet-backdrop" style={{ ...backdropStyle, zIndex: 99 }} onClick={onDismiss}>
+    <div className="sheet-backdrop" style={{ ...backdropStyle, zIndex: 265 }} onClick={onDismiss}>
       <div
         className="sheet-panel verified-sheet-panel"
         style={panelStyle}
@@ -645,7 +645,7 @@ export function CrosspostPickerSheet({
   const targets = communities.filter((c) => c.slug !== sourceCommunity);
 
   return (
-    <div className="sheet-backdrop" style={{ ...backdropStyle, zIndex: 99 }} onClick={onDismiss}>
+    <div className="sheet-backdrop" style={{ ...backdropStyle, zIndex: 265 }} onClick={onDismiss}>
       <div
         className="sheet-panel verified-sheet-panel"
         style={panelStyle}

@@ -6,6 +6,7 @@ import android.location.Geocoder
 import android.location.LocationManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,9 +37,19 @@ import com.kruz.app.model.ChatAttachment
 import com.kruz.app.model.PulsePostItem
 import com.kruz.app.model.SquadThreadItem
 import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.URL
+import java.security.MessageDigest
 import java.util.Locale
 
 /** Real AAC `.m4a` voice note recorder using Android `MediaRecorder`. */
@@ -107,9 +118,20 @@ class KruzVoiceRecorder(private val context: Context) {
     }
 }
 
+data class KruzVoiceUiState(
+    val activeId: String? = null,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val progress: Float = 0f,
+    val speed: Float = 1.0f,
+)
+
 /**
  * Reliable remote/local voice note player backed by Media3 `ExoPlayer`
- * (supports `.m4a` AAC and `.webm` Opus seamlessly across API 24+).
+ * with SHA-256 disk caching, reactive `StateFlow` updates, and pending-seek support
+ * (handles `.m4a` AAC and `.webm` Opus seamlessly across API 24+).
  */
 class KruzVoicePlayer(private val appContext: Context? = null) {
     companion object {
@@ -119,11 +141,69 @@ class KruzVoicePlayer(private val appContext: Context? = null) {
             val snapshot = synchronized(activePlayers) { activePlayers.toList() }
             snapshot.forEach { it.stop() }
         }
+
+        private fun stopAllExcept(keep: KruzVoicePlayer) {
+            val snapshot = synchronized(activePlayers) { activePlayers.filter { it !== keep } }
+            snapshot.forEach { it.stop() }
+        }
+
+        fun parseDurationLabelMs(label: String?): Long {
+            val raw = label?.trim().orEmpty()
+            if (raw.isEmpty()) return 0L
+            val parts = raw.split(":")
+            if (parts.size == 2) {
+                val m = parts[0].toLongOrNull() ?: return 0L
+                val s = parts[1].toLongOrNull() ?: return 0L
+                return ((m * 60L) + s).coerceAtLeast(0L) * 1000L
+            }
+            if (parts.size == 3) {
+                val h = parts[0].toLongOrNull() ?: return 0L
+                val m = parts[1].toLongOrNull() ?: return 0L
+                val s = parts[2].toLongOrNull() ?: return 0L
+                return ((h * 3600L) + (m * 60L) + s).coerceAtLeast(0L) * 1000L
+            }
+            return 0L
+        }
+
+        private fun sha256Hex(input: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+            val sb = StringBuilder(digest.size * 2)
+            for (b in digest) {
+                val v = b.toInt() and 0xFF
+                sb.append("0123456789abcdef"[v ushr 4])
+                sb.append("0123456789abcdef"[v and 0x0F])
+            }
+            return sb.toString()
+        }
+
+        private fun extensionForUrl(url: String): String {
+            val clean = url.substringBefore('?').substringBefore('#').lowercase(Locale.US)
+            return when {
+                clean.endsWith(".m4a") -> ".m4a"
+                clean.endsWith(".mp4") -> ".mp4"
+                clean.endsWith(".aac") -> ".aac"
+                clean.endsWith(".mp3") -> ".mp3"
+                clean.endsWith(".ogg") || clean.endsWith(".opus") -> ".ogg"
+                clean.endsWith(".wav") -> ".wav"
+                else -> ".webm"
+            }
+        }
     }
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _uiState = MutableStateFlow(KruzVoiceUiState())
+    val uiState: StateFlow<KruzVoiceUiState> = _uiState.asStateFlow()
+
     private var exo: androidx.media3.exoplayer.ExoPlayer? = null
+    private var legacyMp: MediaPlayer? = null
     private var lastUrl: String? = null
     private var currentListener: androidx.media3.common.Player.Listener? = null
+    private var tickerJob: Job? = null
+    private var loadJob: Job? = null
+    private var playToken: Long = 0L
+    private var hintDurationMs: Long = 0L
+    private var pendingSeekFraction: Float? = null
+
     var activeId: String? = null
         private set
     var isPlaying: Boolean = false
@@ -133,178 +213,57 @@ class KruzVoicePlayer(private val appContext: Context? = null) {
     var playbackSpeed: Float = 1.0f
         private set
 
-    fun play(msgId: String, url: String, onFinished: () -> Unit) {
-        val ctx = appContext
-        if (ctx != null) {
-            // If same voice note is already loaded & paused, resume from current position
-            if (activeId == msgId && exo != null && lastUrl == url) {
-                runCatching {
-                    val player = exo!!
-                    if (player.playbackState == androidx.media3.common.Player.STATE_ENDED) {
-                        player.seekTo(0L)
-                    }
-                    player.playWhenReady = true
-                    player.play()
-                    isPlaying = true
-                    return
-                }
-            }
-            stop()
-            activeId = msgId
-            lastUrl = url
-            activePlayers.add(this)
-            runCatching {
-                val audioAttrs = androidx.media3.common.AudioAttributes.Builder()
-                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
-                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_SPEECH)
-                    .build()
-                val player = androidx.media3.exoplayer.ExoPlayer.Builder(ctx)
-                    .setAudioAttributes(audioAttrs, true)
-                    .setHandleAudioBecomingNoisy(true)
-                    .build()
-                val listener = object : androidx.media3.common.Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        isBuffering = playbackState == androidx.media3.common.Player.STATE_BUFFERING
-                        if (playbackState == androidx.media3.common.Player.STATE_ENDED) {
-                            isPlaying = false
-                            isBuffering = false
-                            activeId = null
-                            lastUrl = null
-                            activePlayers.remove(this@KruzVoicePlayer)
-                            onFinished()
-                        }
-                    }
-
-                    override fun onIsPlayingChanged(playing: Boolean) {
-                        isPlaying = playing
-                    }
-
-                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                        isPlaying = false
-                        isBuffering = false
-                        if (activeId == msgId) {
-                            activeId = null
-                            lastUrl = null
-                        }
-                        activePlayers.remove(this@KruzVoicePlayer)
-                        onFinished()
-                    }
-                }
-                currentListener = listener
-                player.addListener(listener)
-                player.setPlaybackSpeed(playbackSpeed)
-                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(url))
-                player.prepare()
-                player.playWhenReady = true
-                isBuffering = true
-                isPlaying = true
-                exo = player
-            }.onFailure {
-                activeId = null
-                lastUrl = null
-                isPlaying = false
-                isBuffering = false
-                activePlayers.remove(this)
-                onFinished()
-            }
-            return
-        }
-
-        // Legacy fallback when constructed without Context
-        stop()
-        activeId = msgId
-        lastUrl = url
-        activePlayers.add(this)
-        runCatching {
-            val mpFallback = MediaPlayer().apply {
-                setDataSource(url)
-                setOnPreparedListener { it.start(); this@KruzVoicePlayer.isPlaying = true }
-                setOnCompletionListener {
-                    this@KruzVoicePlayer.isPlaying = false
-                    if (activeId == msgId) activeId = null
-                    activePlayers.remove(this@KruzVoicePlayer)
-                    onFinished()
-                }
-                setOnErrorListener { _, _, _ ->
-                    this@KruzVoicePlayer.isPlaying = false
-                    if (activeId == msgId) activeId = null
-                    activePlayers.remove(this@KruzVoicePlayer)
-                    onFinished()
-                    true
-                }
-                prepareAsync()
-            }
-            legacyMp = mpFallback
-        }.onFailure {
-            activeId = null
-            isPlaying = false
-            activePlayers.remove(this)
-            onFinished()
-        }
+    private fun emitState(
+        activeId: String? = this.activeId,
+        isPlaying: Boolean = this.isPlaying,
+        isBuffering: Boolean = this.isBuffering,
+        positionMs: Long = currentPositionMs(),
+        durationMs: Long = effectiveDurationMs(),
+        progress: Float? = null,
+        speed: Float = this.playbackSpeed,
+    ) {
+        val safeDur = durationMs.coerceAtLeast(0L)
+        val safePos = positionMs.coerceAtLeast(0L).let { if (safeDur > 0L) it.coerceAtMost(safeDur) else it }
+        val safeProg = (progress ?: if (safeDur > 0L) safePos.toFloat() / safeDur.toFloat() else _uiState.value.progress)
+            .coerceIn(0f, 1f)
+        _uiState.value = KruzVoiceUiState(
+            activeId = activeId,
+            isPlaying = isPlaying,
+            isBuffering = isBuffering,
+            positionMs = safePos,
+            durationMs = safeDur,
+            progress = if (activeId == null) 0f else safeProg,
+            speed = speed,
+        )
     }
 
-    private var legacyMp: MediaPlayer? = null
-
-    fun pause() {
-        runCatching {
-            exo?.pause()
-            legacyMp?.pause()
-        }
-        isPlaying = false
+    private fun effectiveDurationMs(): Long {
+        val raw = runCatching {
+            val d = exo?.duration ?: legacyMp?.duration?.toLong() ?: 0L
+            if (d > 0L && d != androidx.media3.common.C.TIME_UNSET) d else 0L
+        }.getOrDefault(0L)
+        return if (raw > 0L) raw else hintDurationMs
     }
 
-    fun toggle(msgId: String, url: String, onFinished: () -> Unit): Boolean {
-        return if (activeId == msgId && isPlaying) {
-            pause()
-            false
-        } else {
-            play(msgId, url, onFinished)
-            true
-        }
-    }
-
-    fun seekToFraction(fraction: Float) {
-        val f = fraction.coerceIn(0f, 1f)
-        runCatching {
-            val e = exo
-            if (e != null && e.duration > 0L) {
-                e.seekTo((e.duration * f).toLong())
-                return
-            }
-            val lm = legacyMp
-            if (lm != null && lm.duration > 0) {
-                lm.seekTo((lm.duration * f).toInt())
+    private fun startTicker() {
+        tickerJob?.cancel()
+        tickerJob = scope.launch {
+            while (activeId != null && (isPlaying || isBuffering)) {
+                val pos = currentPositionMs()
+                val dur = effectiveDurationMs()
+                val prog = if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else _uiState.value.progress
+                emitState(positionMs = pos, durationMs = dur, progress = prog)
+                delay(60L)
             }
         }
     }
 
-    fun cycleSpeed(): Float {
-        playbackSpeed = when {
-            playbackSpeed < 1.25f -> 1.5f
-            playbackSpeed < 1.75f -> 2.0f
-            else -> 1.0f
-        }
-        runCatching { exo?.setPlaybackSpeed(playbackSpeed) }
-        return playbackSpeed
+    private fun stopTicker() {
+        tickerJob?.cancel()
+        tickerJob = null
     }
 
-    fun currentPositionMs(): Long = runCatching {
-        exo?.currentPosition?.coerceAtLeast(0L) ?: legacyMp?.currentPosition?.toLong()?.coerceAtLeast(0L) ?: 0L
-    }.getOrDefault(0L)
-
-    fun durationMs(): Long = runCatching {
-        val d = exo?.duration ?: legacyMp?.duration?.toLong() ?: 0L
-        if (d > 0L) d else 0L
-    }.getOrDefault(0L)
-
-    fun progress(): Float {
-        val d = durationMs()
-        if (d <= 0L) return 0f
-        return (currentPositionMs().toFloat() / d.toFloat()).coerceIn(0f, 1f)
-    }
-
-    fun stop() {
-        activePlayers.remove(this)
+    private fun releaseInternalPlayers() {
         runCatching {
             val e = exo
             currentListener?.let { e?.removeListener(it) }
@@ -316,10 +275,339 @@ class KruzVoicePlayer(private val appContext: Context? = null) {
         runCatching { legacyMp?.stop() }
         runCatching { legacyMp?.release() }
         legacyMp = null
+    }
+
+    private fun finishCleanly(msgId: String, callback: (() -> Unit)? = null) {
+        if (activeId != msgId) return
+        playToken++
+        loadJob?.cancel()
+        loadJob = null
+        stopTicker()
+        releaseInternalPlayers()
+        activePlayers.remove(this)
         activeId = null
         lastUrl = null
         isPlaying = false
         isBuffering = false
+        hintDurationMs = 0L
+        pendingSeekFraction = null
+        emitState(activeId = null, isPlaying = false, isBuffering = false, positionMs = 0L, durationMs = 0L, progress = 0f)
+        callback?.invoke()
+    }
+
+    private suspend fun resolvePlayableUri(ctx: Context, url: String): Uri = withContext(Dispatchers.IO) {
+        if (url.startsWith("file://") || url.startsWith("content://") || url.startsWith("/")) {
+            return@withContext if (url.startsWith("/")) Uri.fromFile(File(url)) else Uri.parse(url)
+        }
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            return@withContext Uri.parse(url)
+        }
+        val cacheDir = File(ctx.cacheDir, "kruz_vn_cache")
+        if (!cacheDir.exists()) runCatching { cacheDir.mkdirs() }
+        val target = File(cacheDir, "${sha256Hex(url)}${extensionForUrl(url)}")
+        if (target.exists() && target.length() > 64L) {
+            return@withContext Uri.fromFile(target)
+        }
+        val tmp = File(cacheDir, "${target.name}.part")
+        runCatching {
+            val conn = URL(url).openConnection().apply {
+                connectTimeout = 8000
+                readTimeout = 15000
+            }
+            conn.getInputStream().use { input ->
+                tmp.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            if (tmp.length() > 64L) {
+                if (target.exists()) target.delete()
+                if (tmp.renameTo(target)) {
+                    return@withContext Uri.fromFile(target)
+                }
+            }
+            runCatching { tmp.delete() }
+        }.onFailure {
+            runCatching { tmp.delete() }
+        }
+        Uri.parse(url)
+    }
+
+    fun play(
+        msgId: String,
+        url: String,
+        durationHintLabel: String? = null,
+        onFinished: () -> Unit = {},
+        onError: ((String) -> Unit)? = null,
+    ) {
+        val ctx = appContext
+        stopAllExcept(this)
+        com.kruz.app.media.KruzSpaceReplayEngine.pauseIfPlaying(ctx)
+
+        if (ctx != null) {
+            // If same voice note is already loaded & paused, resume from exact position
+            if (activeId == msgId && exo != null && lastUrl == url) {
+                runCatching {
+                    val player = exo!!
+                    if (player.playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                        player.seekTo(0L)
+                    }
+                    player.setPlaybackSpeed(playbackSpeed)
+                    player.playWhenReady = true
+                    player.play()
+                    isPlaying = true
+                    isBuffering = player.playbackState == androidx.media3.common.Player.STATE_BUFFERING
+                    emitState(isPlaying = true, isBuffering = isBuffering)
+                    startTicker()
+                    return
+                }
+            }
+
+            val token = ++playToken
+            loadJob?.cancel()
+            stopTicker()
+            releaseInternalPlayers()
+            activeId = msgId
+            lastUrl = url
+            hintDurationMs = parseDurationLabelMs(durationHintLabel)
+            pendingSeekFraction = null
+            isBuffering = true
+            isPlaying = true
+            activePlayers.add(this)
+            emitState(
+                activeId = msgId,
+                isPlaying = true,
+                isBuffering = true,
+                positionMs = 0L,
+                durationMs = hintDurationMs,
+                progress = 0f,
+            )
+
+            loadJob = scope.launch {
+                val playableUri = resolvePlayableUri(ctx, url)
+                if (token != playToken || activeId != msgId) return@launch
+                runCatching {
+                    val audioAttrs = androidx.media3.common.AudioAttributes.Builder()
+                        .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                        .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_SPEECH)
+                        .build()
+                    val player = androidx.media3.exoplayer.ExoPlayer.Builder(ctx)
+                        .setAudioAttributes(audioAttrs, true)
+                        .setHandleAudioBecomingNoisy(true)
+                        .build()
+                    val listener = object : androidx.media3.common.Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (token != playToken || activeId != msgId) return
+                            when (playbackState) {
+                                androidx.media3.common.Player.STATE_BUFFERING -> {
+                                    isBuffering = true
+                                    emitState(isBuffering = true)
+                                }
+                                androidx.media3.common.Player.STATE_READY -> {
+                                    isBuffering = false
+                                    val pending = pendingSeekFraction
+                                    val dur = effectiveDurationMs()
+                                    if (pending != null && dur > 0L) {
+                                        pendingSeekFraction = null
+                                        val seekMs = (dur * pending).toLong().coerceIn(0L, dur)
+                                        player.seekTo(seekMs)
+                                        emitState(
+                                            isBuffering = false,
+                                            positionMs = seekMs,
+                                            durationMs = dur,
+                                            progress = pending,
+                                        )
+                                    } else {
+                                        emitState(isBuffering = false, durationMs = dur)
+                                    }
+                                    if (isPlaying) startTicker()
+                                }
+                                androidx.media3.common.Player.STATE_ENDED -> {
+                                    finishCleanly(msgId, onFinished)
+                                }
+                                else -> Unit
+                            }
+                        }
+
+                        override fun onIsPlayingChanged(playing: Boolean) {
+                            if (token != playToken || activeId != msgId) return
+                            isPlaying = playing
+                            if (playing) {
+                                isBuffering = false
+                                emitState(isPlaying = true, isBuffering = false)
+                                startTicker()
+                            } else if (player.playbackState != androidx.media3.common.Player.STATE_BUFFERING &&
+                                player.playbackState != androidx.media3.common.Player.STATE_ENDED
+                            ) {
+                                stopTicker()
+                                emitState(isPlaying = false, isBuffering = false)
+                            }
+                        }
+
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            if (token != playToken || activeId != msgId) return
+                            finishCleanly(msgId, onFinished)
+                            onError?.invoke("Could not play voice note")
+                        }
+                    }
+                    currentListener = listener
+                    exo = player
+                    player.addListener(listener)
+                    player.setPlaybackSpeed(playbackSpeed)
+                    player.setMediaItem(androidx.media3.common.MediaItem.fromUri(playableUri))
+                    player.prepare()
+                    player.playWhenReady = true
+                }.onFailure {
+                    if (token == playToken && activeId == msgId) {
+                        finishCleanly(msgId, onFinished)
+                        onError?.invoke("Could not play voice note")
+                    }
+                }
+            }
+            return
+        }
+
+        // Legacy fallback when constructed without Context
+        val token = ++playToken
+        loadJob?.cancel()
+        stopTicker()
+        releaseInternalPlayers()
+        activeId = msgId
+        lastUrl = url
+        hintDurationMs = parseDurationLabelMs(durationHintLabel)
+        pendingSeekFraction = null
+        activePlayers.add(this)
+        isBuffering = true
+        isPlaying = true
+        emitState(activeId = msgId, isPlaying = true, isBuffering = true, positionMs = 0L, durationMs = hintDurationMs, progress = 0f)
+        runCatching {
+            val mpFallback = MediaPlayer().apply {
+                setDataSource(url)
+                setOnPreparedListener { mp ->
+                    if (token != playToken || activeId != msgId) return@setOnPreparedListener
+                    val pending = pendingSeekFraction
+                    if (pending != null && mp.duration > 0) {
+                        pendingSeekFraction = null
+                        mp.seekTo((mp.duration * pending).toInt())
+                    }
+                    mp.start()
+                    this@KruzVoicePlayer.isBuffering = false
+                    this@KruzVoicePlayer.isPlaying = true
+                    emitState(isPlaying = true, isBuffering = false)
+                    startTicker()
+                }
+                setOnCompletionListener {
+                    if (token != playToken || activeId != msgId) return@setOnCompletionListener
+                    finishCleanly(msgId, onFinished)
+                }
+                setOnErrorListener { _, _, _ ->
+                    if (token != playToken || activeId != msgId) return@setOnErrorListener true
+                    finishCleanly(msgId, onFinished)
+                    onError?.invoke("Could not play voice note")
+                    true
+                }
+                prepareAsync()
+            }
+            legacyMp = mpFallback
+        }.onFailure {
+            finishCleanly(msgId, onFinished)
+            onError?.invoke("Could not play voice note")
+        }
+    }
+
+    fun pause() {
+        stopTicker()
+        val pos = currentPositionMs()
+        val dur = effectiveDurationMs()
+        val prog = if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else _uiState.value.progress
+        runCatching {
+            exo?.playWhenReady = false
+            exo?.pause()
+            legacyMp?.pause()
+        }
+        isPlaying = false
+        isBuffering = false
+        emitState(isPlaying = false, isBuffering = false, positionMs = pos, durationMs = dur, progress = prog)
+    }
+
+    fun toggle(
+        msgId: String,
+        url: String,
+        durationHintLabel: String? = null,
+        onFinished: () -> Unit = {},
+        onError: ((String) -> Unit)? = null,
+    ): Boolean {
+        return if (activeId == msgId && (isPlaying || isBuffering)) {
+            pause()
+            false
+        } else {
+            play(msgId, url, durationHintLabel = durationHintLabel, onFinished = onFinished, onError = onError)
+            true
+        }
+    }
+
+    fun seekToFraction(fraction: Float) {
+        val f = fraction.coerceIn(0f, 1f)
+        val dur = effectiveDurationMs()
+        val optimisticPos = if (dur > 0L) (dur * f).toLong().coerceIn(0L, dur) else _uiState.value.positionMs
+        runCatching {
+            val e = exo
+            if (e != null && e.playbackState == androidx.media3.common.Player.STATE_READY && dur > 0L) {
+                pendingSeekFraction = null
+                e.seekTo(optimisticPos)
+                emitState(positionMs = optimisticPos, durationMs = dur, progress = f)
+                return
+            }
+            val lm = legacyMp
+            if (lm != null && lm.duration > 0) {
+                pendingSeekFraction = null
+                lm.seekTo((lm.duration * f).toInt())
+                emitState(positionMs = optimisticPos, durationMs = lm.duration.toLong(), progress = f)
+                return
+            }
+            pendingSeekFraction = f
+            emitState(positionMs = optimisticPos, durationMs = dur, progress = f)
+        }
+    }
+
+    fun cycleSpeed(): Float {
+        playbackSpeed = when {
+            playbackSpeed < 1.25f -> 1.5f
+            playbackSpeed < 1.75f -> 2.0f
+            else -> 1.0f
+        }
+        runCatching { exo?.setPlaybackSpeed(playbackSpeed) }
+        emitState(speed = playbackSpeed)
+        return playbackSpeed
+    }
+
+    fun currentPositionMs(): Long = runCatching {
+        exo?.currentPosition?.coerceAtLeast(0L)
+            ?: legacyMp?.currentPosition?.toLong()?.coerceAtLeast(0L)
+            ?: _uiState.value.positionMs
+    }.getOrDefault(0L)
+
+    fun durationMs(): Long = effectiveDurationMs()
+
+    fun progress(): Float {
+        val d = effectiveDurationMs()
+        if (d <= 0L) return _uiState.value.progress
+        return (currentPositionMs().toFloat() / d.toFloat()).coerceIn(0f, 1f)
+    }
+
+    fun stop() {
+        playToken++
+        loadJob?.cancel()
+        loadJob = null
+        stopTicker()
+        activePlayers.remove(this)
+        releaseInternalPlayers()
+        activeId = null
+        lastUrl = null
+        isPlaying = false
+        isBuffering = false
+        hintDurationMs = 0L
+        pendingSeekFraction = null
+        emitState(activeId = null, isPlaying = false, isBuffering = false, positionMs = 0L, durationMs = 0L, progress = 0f)
     }
 }
 
@@ -583,31 +871,19 @@ fun KruzChatPostPickerSheet(
         pulseItems + squadItems
     }
 
-    // Snug bottom sheet that wraps content cleanly with zero empty trailing whitespace
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0x88000000))
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter,
+    KruzDraggableSheet(
+        defaultHeightFraction = null,
+        allowExpand = false,
+        scrimMaxAlpha = 0.56f,
+        sheetBg = p.sheetBg,
+        topCornerRadius = 24.dp,
+        onDismiss = onDismiss,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .background(p.sheetBg)
-                .clickable(enabled = false) {}
-                .kruzImeNavPadding()
-                .padding(bottom = 10.dp),
+                .padding(bottom = 16.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 10.dp, bottom = 4.dp)
-                    .size(width = 38.dp, height = 4.dp)
-                    .clip(CircleShape)
-                    .background(p.inkMuted.copy(alpha = 0.35f))
-                    .align(Alignment.CenterHorizontally),
-            )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,

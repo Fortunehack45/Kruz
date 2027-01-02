@@ -80,18 +80,21 @@ function CategoryGlyph({ id, size = 17 }: { id: string; size?: number }) {
 export function EmojiShortcodeSuggestions({
   query,
   onSelect,
+  dmPeerUserId,
 }: {
   query: string;
   onSelect: (emoji: CustomEmojiItem) => void;
+  dmPeerUserId?: string;
 }) {
-  const { all } = useCustomEmojis();
+  const { isPremium, all } = useCustomEmojis(dmPeerUserId);
   const q = query.trim().toLowerCase();
   const matches = useMemo(() => {
+    if (!isPremium) return [];
     if (!q) return all.slice(0, 6);
     return all.filter((e) => e.shortcode.toLowerCase().includes(q)).slice(0, 6);
-  }, [all, q]);
+  }, [isPremium, all, q]);
 
-  if (!matches.length) return null;
+  if (!isPremium || !matches.length) return null;
   return (
     <div
       style={{
@@ -119,7 +122,7 @@ export function EmojiShortcodeSuggestions({
         >
           <img src={em.imageUrl} alt={em.shortcode} style={{ width: 26, height: 26, objectFit: 'contain', flexShrink: 0 }} />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <strong style={{ fontSize: 13, color: 'var(--ink-primary)' }}>:{em.shortcode}:</strong>
+            <strong style={{ fontSize: 13, color: 'var(--ink-primary)' }}>{em.shortcode}</strong>
             <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
               {em.isAnimated ? 'GIF emoji' : 'Custom'} · @{em.creatorHandle}
             </div>
@@ -130,6 +133,19 @@ export function EmojiShortcodeSuggestions({
   );
 }
 
+const EMOJI_CAT_SHORT_LABEL: Record<string, string> = {
+  recent: 'Recent',
+  smileys: 'Smileys',
+  people: 'People',
+  animals: 'Nature',
+  food: 'Food',
+  travel: 'Travel',
+  activities: 'Activity',
+  objects: 'Objects',
+  symbols: 'Symbols',
+  flags: 'Flags',
+};
+
 interface GifAndEmojiPickerProps {
   initialTab?: 'gif' | 'custom' | 'emoji';
   onSelectGif?: (gif: KruzGifItem) => void;
@@ -138,6 +154,8 @@ interface GifAndEmojiPickerProps {
   onClose: () => void;
   onToast?: (msg: string) => void;
   allowGif?: boolean;
+  dmPeerUserId?: string;
+  dmPeerLabel?: string;
 }
 
 export function GifAndEmojiPicker({
@@ -148,6 +166,8 @@ export function GifAndEmojiPicker({
   onClose,
   onToast,
   allowGif = true,
+  dmPeerUserId,
+  dmPeerLabel,
 }: GifAndEmojiPickerProps) {
   const [tab, setTab] = useState<'gif' | 'custom' | 'emoji'>(allowGif ? initialTab : initialTab === 'gif' ? 'custom' : initialTab);
   const [uid, setUid] = useState<string | null>(null);
@@ -182,8 +202,12 @@ export function GifAndEmojiPicker({
   const [giphyEmojisLoading, setGiphyEmojisLoading] = useState(false);
 
   const [showStudio, setShowStudio] = useState(false);
-  const { mine, saved, community, refresh } = useCustomEmojis();
+  const { isPremium, mine, saved, dmPeer, refresh } = useCustomEmojis(dmPeerUserId);
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    void refresh('', dmPeerUserId);
+  }, [dmPeerUserId]);
 
   useEffect(() => {
     void supabase.auth.getUser().then(({ data }) => {
@@ -272,8 +296,8 @@ export function GifAndEmojiPicker({
   };
 
   const fMine = filterEmojis(mine);
+  const fDmPeer = filterEmojis(dmPeer);
   const fSaved = filterEmojis(saved);
-  const fCommunity = filterEmojis(community);
 
   const pickCustom = (em: CustomEmojiItem) => {
     if (onSelectCustomEmoji) onSelectCustomEmoji(em);
@@ -533,46 +557,75 @@ export function GifAndEmojiPicker({
 
             {tab === 'custom' && (
               <>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
-                  <div className="search-pill" style={{ background: 'var(--bg-subtle)', height: 38, flex: 1 }}>
-                    <MagnifyingGlass size={15} weight="bold" />
-                    <input
-                      value={emojiQuery}
-                      onChange={(e) => setEmojiQuery(e.target.value)}
-                      placeholder="Search :shortcode: or animated emoji"
-                      style={{ fontSize: 13.5 }}
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    onClick={() => setShowStudio(true)}
-                    style={{ height: 38, padding: '0 13px', borderRadius: 999, fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}
-                  >
-                    <Plus size={14} weight="bold" /> Create
-                  </button>
-                </div>
-
-                {fMine.length > 0 && (
-                  <CustomEmojiSection
-                    title="Your emojis"
-                    items={fMine}
-                    onPick={pickCustom}
-                    onDelete={async (id) => {
-                      const ok = await deleteCustomEmoji(id);
-                      if (ok) onToast?.('Deleted emoji');
+                {!isPremium ? (
+                  <div
+                    style={{
+                      padding: 20,
+                      borderRadius: 16,
+                      background: 'var(--bg-card)',
+                      border: '1px solid rgba(255,79,4,0.35)',
+                      textAlign: 'center',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 8,
                     }}
-                  />
+                  >
+                    <strong style={{ fontSize: 15.5, fontWeight: 800 }}>Custom Emojis · Kruz Premium</strong>
+                    <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                      Upgrade to Kruz Premium or above to create static & animated custom emojis, copy emojis you see, and share them in 1:1 DMs.
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
+                      <div className="search-pill" style={{ background: 'var(--bg-subtle)', height: 38, flex: 1 }}>
+                        <MagnifyingGlass size={15} weight="bold" />
+                        <input
+                          value={emojiQuery}
+                          onChange={(e) => setEmojiQuery(e.target.value)}
+                          placeholder="Search custom or animated emojis"
+                          style={{ fontSize: 13.5 }}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => setShowStudio(true)}
+                        style={{ height: 38, padding: '0 13px', borderRadius: 999, fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}
+                      >
+                        <Plus size={14} weight="bold" /> Create
+                      </button>
+                    </div>
+
+                    {fMine.length > 0 && (
+                      <CustomEmojiSection
+                        title="Your emojis"
+                        items={fMine}
+                        onPick={pickCustom}
+                        onDelete={async (id) => {
+                          const ok = await deleteCustomEmoji(id);
+                          if (ok) onToast?.('Deleted emoji');
+                        }}
+                      />
+                    )}
+                    {fDmPeer.length > 0 && (
+                      <CustomEmojiSection
+                        title={`${dmPeerLabel ? `${dmPeerLabel}'s` : 'Shared in this DM'} emojis`}
+                        items={fDmPeer}
+                        onPick={pickCustom}
+                      />
+                    )}
+                    {fSaved.length > 0 && (
+                      <CustomEmojiSection title="Copied emojis" items={fSaved} onPick={pickCustom} />
+                    )}
+                    {fMine.length === 0 && fDmPeer.length === 0 && fSaved.length === 0 && (
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '6px 0' }}>
+                        No custom emojis yet. Tap Create to upload an image or animated GIF.
+                      </div>
+                    )}
+                  </>
                 )}
-                {fSaved.length > 0 && (
-                  <CustomEmojiSection title="Saved" items={fSaved} onPick={pickCustom} />
-                )}
-                <CustomEmojiSection
-                  title="Campus community"
-                  items={fCommunity}
-                  emptyHint="No custom emojis yet. Tap Create to upload an image or animated GIF."
-                  onPick={pickCustom}
-                />
 
                 <div>
                   <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
@@ -624,6 +677,52 @@ export function GifAndEmojiPicker({
                   )}
                 </div>
 
+                {!unicodeQuery.trim() && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      overflowX: 'auto',
+                      padding: '2px 0 6px',
+                      flexShrink: 0,
+                      scrollbarWidth: 'none',
+                    }}
+                  >
+                    {[...(recentStd.length > 0 ? ['recent'] : []), ...EMOJI_CATEGORIES.map((c) => c.id)].map((cid) => {
+                      const selected = activeEmojiCat === cid;
+                      return (
+                        <button
+                          key={cid}
+                          type="button"
+                          aria-label={EMOJI_CAT_SHORT_LABEL[cid] || cid}
+                          onClick={() => {
+                            setActiveEmojiCat(cid);
+                            sectionRefs.current[cid]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }}
+                          style={{
+                            flexShrink: 0,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '6px 11px',
+                            borderRadius: 999,
+                            background: selected ? 'var(--brand)' : 'var(--bg-card)',
+                            border: selected ? '1px solid var(--brand)' : '1px solid var(--border-hairline)',
+                            color: selected ? '#FFFFFF' : 'var(--ink-secondary)',
+                            fontSize: 11.5,
+                            fontWeight: selected ? 700 : 600,
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          <CategoryGlyph id={cid} size={13} />
+                          <span>{EMOJI_CAT_SHORT_LABEL[cid] || cid}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {!unicodeQuery.trim() && recentStd.length > 0 && (
                   <div ref={(el) => { sectionRefs.current.recent = el; }}>
                     <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
@@ -673,46 +772,6 @@ export function GifAndEmojiPicker({
               </>
             )}
           </div>
-
-          {tab === 'emoji' && !unicodeQuery.trim() && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                borderTop: '0.5px solid var(--border-hairline)',
-                background: 'var(--bg-canvas)',
-                height: 44,
-                padding: '0 6px',
-                flexShrink: 0,
-              }}
-            >
-              {[...(recentStd.length > 0 ? ['recent'] : []), ...EMOJI_CATEGORIES.map((c) => c.id)].map((cid) => {
-                const selected = activeEmojiCat === cid;
-                return (
-                  <button
-                    key={cid}
-                    type="button"
-                    aria-label={cid}
-                    onClick={() => {
-                      setActiveEmojiCat(cid);
-                      sectionRefs.current[cid]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }}
-                    style={{
-                      flex: 1,
-                      height: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: selected ? 'var(--brand)' : 'var(--ink-muted)',
-                      borderBottom: selected ? '2.5px solid var(--brand)' : '2.5px solid transparent',
-                    }}
-                  >
-                    <CategoryGlyph id={cid} size={17} />
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
       </div>
 
@@ -788,28 +847,26 @@ function CustomEmojiSection({
       {items.length === 0 ? (
         emptyHint ? <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '6px 0' }}>{emptyHint}</div> : null
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 8 }}>
           {items.map((em) => (
             <div key={em.id} style={{ position: 'relative' }}>
               <button
                 type="button"
+                title={em.shortcode}
                 onClick={() => onPick(em)}
                 style={{
                   width: '100%',
+                  aspectRatio: '1',
                   display: 'flex',
-                  flexDirection: 'column',
                   alignItems: 'center',
-                  gap: 4,
-                  padding: '10px 6px',
+                  justifyContent: 'center',
+                  padding: 8,
                   borderRadius: 12,
                   background: 'var(--bg-subtle)',
                   border: '1px solid var(--border-hairline)',
                 }}
               >
-                <img src={em.imageUrl} alt={em.shortcode} style={{ width: 34, height: 34, objectFit: 'contain' }} />
-                <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-secondary)', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  :{em.shortcode}:
-                </span>
+                <img src={em.imageUrl} alt={em.shortcode} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
               </button>
               {onDelete && (
                 <button

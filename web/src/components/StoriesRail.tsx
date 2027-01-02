@@ -1749,7 +1749,7 @@ export function StoryComposerModal({
       </div>
 
       {showLocationSheet && (
-        <div className="sheet-backdrop" onClick={() => setShowLocationSheet(false)} style={{ zIndex: 99 }}>
+        <div className="sheet-backdrop" onClick={() => setShowLocationSheet(false)} style={{ zIndex: 265 }}>
           <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 20px 26px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <strong style={{ fontSize: 17 }}>Location sticker</strong>
@@ -1795,7 +1795,7 @@ export function StoryComposerModal({
       )}
 
       {showMusicSheet && (
-        <div className="sheet-backdrop" onClick={() => setShowMusicSheet(false)} style={{ zIndex: 99 }}>
+        <div className="sheet-backdrop" onClick={() => setShowMusicSheet(false)} style={{ zIndex: 265 }}>
           <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 20px 26px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <strong style={{ fontSize: 17 }}>Add music</strong>
@@ -1821,7 +1821,7 @@ export function StoryComposerModal({
       )}
 
       {showStickerSheet && (
-        <div className="sheet-backdrop" onClick={() => setShowStickerSheet(false)} style={{ zIndex: 99 }}>
+        <div className="sheet-backdrop" onClick={() => setShowStickerSheet(false)} style={{ zIndex: 265 }}>
           <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 20px 26px', display: 'flex', flexDirection: 'column', gap: 12 }}>
             <strong style={{ fontSize: 17 }}>Interactive sticker</strong>
             <div style={{ display: 'flex', gap: 6 }}>

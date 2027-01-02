@@ -956,25 +956,20 @@ internal fun ChatHubRoomInfoView(
                 Triple("member", "Member", "Standard group member"),
                 Triple("remove", "Remove from group", "Remove this user from $roomTitle"),
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x99000000))
-                    .clickable { groupRoleTarget = null },
-                contentAlignment = Alignment.BottomCenter,
+            KruzDraggableSheet(
+                defaultHeightFraction = null,
+                allowExpand = false,
+                scrimMaxAlpha = 0.6f,
+                sheetBg = p.sheetBg,
+                topCornerRadius = 24.dp,
+                onDismiss = { groupRoleTarget = null },
             ) {
                 Column(
                     modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .widthIn(max = 460.dp)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                        .background(p.sheetBg)
-                        .border(1.dp, p.borderHairline, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                        .navigationBarsPadding()
-                        .clickable(enabled = false) {}
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp, vertical = 18.dp),
+                        .padding(horizontal = 18.dp)
+                        .padding(top = 6.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("Manage @${target.handle}", color = p.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
@@ -1099,7 +1094,7 @@ internal fun ChatMessageActionAndCallOverlays(
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(emoji, fontSize = 22.sp)
+                                    com.kruz.app.ui.components.KruzAppleEmoji(emoji = emoji, size = 24.dp)
                                 }
                             }
                         }

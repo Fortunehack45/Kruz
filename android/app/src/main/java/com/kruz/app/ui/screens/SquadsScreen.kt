@@ -25,9 +25,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -919,24 +923,14 @@ fun SquadsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        BasicTextField(
+                        com.kruz.app.ui.components.KruzRichTextField(
                             value = commentDraftField,
                             onValueChange = { commentDraftField = it },
+                            placeholder = if (useMask) "Add anonymous comment..." else "Add a comment...",
                             textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
-                            cursorBrush = SolidColor(p.brand),
+                            placeholderColor = p.inkMuted,
+                            maxLines = 5,
                             modifier = Modifier.weight(1f),
-                            decorationBox = { inner ->
-                                if (commentDraft.isEmpty()) {
-                                    Text(
-                                        if (useMask) "Add anonymous comment..." else "Add a comment...",
-                                        color = p.inkMuted,
-                                        fontSize = 14.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                inner()
-                            },
                         )
                         Box(
                             modifier = Modifier
@@ -2245,31 +2239,38 @@ private fun CommentBranch(
         }
 
         if (drawRail) {
+            val railColor = when {
+                comment.isOp -> p.brand.copy(alpha = 0.42f)
+                depth == 0 -> p.borderStrong
+                else -> p.borderHairline
+            }
             Row(
-                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(top = 5.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        val railX = 12.dp.toPx()
+                        val startY = 5.dp.toPx()
+                        val endY = size.height
+                        if (endY > startY) {
+                            drawLine(
+                                color = railColor,
+                                start = Offset(railX, startY),
+                                end = Offset(railX, endY),
+                                strokeWidth = 1.5.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+                    .padding(top = 5.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
             ) {
                 Box(
                     modifier = Modifier
                         .width(24.dp)
-                        .fillMaxHeight()
+                        .height(36.dp)
                         .clickable { onToggleCollapse(comment.id) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(1.5.dp)
-                            .fillMaxHeight()
-                            .background(
-                                when {
-                                    comment.isOp -> p.brand.copy(alpha = 0.42f)
-                                    depth == 0 -> p.borderStrong
-                                    else -> p.borderHairline
-                                },
-                                CircleShape,
-                            ),
-                    )
-                }
+                )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val cDisplayBody = if (comment.linkPreview != null) {
                         com.kruz.app.ui.components.kruzStripPreviewUrl(comment.body, comment.linkPreview)
@@ -2294,8 +2295,9 @@ private fun CommentBranch(
                             modifier = Modifier
                                 .padding(top = 4.dp)
                                 .widthIn(max = 220.dp)
-                                .heightIn(min = 110.dp, max = 180.dp)
-                                .clip(RoundedCornerShape(12.dp)),
+                                .height(160.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clipToBounds(),
                         )
                     }
                     if (comment.linkPreview != null) {

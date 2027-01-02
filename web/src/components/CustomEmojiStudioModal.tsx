@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookmarkSimple, Globe, LockSimple, Sparkle, Trash, UploadSimple, X } from '@phosphor-icons/react';
+import { BookmarkSimple, Sparkle, Trash, UploadSimple, X } from '@phosphor-icons/react';
 import {
   deleteCustomEmoji,
+  renameCustomEmoji,
   toggleSaveCustomEmoji,
   uploadCustomEmoji,
+  useCustomEmojis,
   type CustomEmojiItem,
 } from '../services/customEmojiStore';
 import {
@@ -30,7 +32,7 @@ export function CustomEmojiStudioModal({ onClose, onCreated, onToast }: CustomEm
   const [isSourceAnimated, setIsSourceAnimated] = useState(false);
   const [motion, setMotion] = useState<EmojiMotionPreset>('static');
   const [shortcode, setShortcode] = useState('');
-  const [visibility, setVisibility] = useState<'public' | 'private'>('public');
+  const [visibility] = useState<'public' | 'private'>('private');
   const [publishing, setPublishing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -279,43 +281,8 @@ export function CustomEmojiStudioModal({ onClose, onCreated, onToast }: CustomEm
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            <button
-              type="button"
-              onClick={() => setVisibility('public')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                height: 40,
-                borderRadius: 11,
-                fontSize: 12.5,
-                fontWeight: 700,
-                background: visibility === 'public' ? 'var(--btn-solid-bg)' : 'var(--bg-subtle)',
-                color: visibility === 'public' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)',
-              }}
-            >
-              <Globe size={14} weight="bold" /> Public
-            </button>
-            <button
-              type="button"
-              onClick={() => setVisibility('private')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                height: 40,
-                borderRadius: 11,
-                fontSize: 12.5,
-                fontWeight: 700,
-                background: visibility === 'private' ? 'var(--btn-solid-bg)' : 'var(--bg-subtle)',
-                color: visibility === 'private' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)',
-              }}
-            >
-              <LockSimple size={14} weight="bold" /> Only me
-            </button>
+          <div style={{ fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+            Owned by you. Automatically opened to Premium+ peers in your 1:1 DMs; other Premium+ users can copy it from posts.
           </div>
 
           {errorMsg && (
@@ -346,58 +313,133 @@ export function EmojiInspectorModal({
   onClose: () => void;
   onToast?: (msg: string) => void;
 }) {
+  const { isPremium } = useCustomEmojis();
   const [saved, setSaved] = useState(emoji.isSaved);
+  const [currentName, setCurrentName] = useState(emoji.shortcode);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState(emoji.shortcode);
   const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   return (
     <div className="sheet-backdrop" style={{ zIndex: 285 }} onClick={onClose}>
       <div className="sheet-panel" style={{ maxWidth: 420, margin: '0 auto' }} onClick={(e) => e.stopPropagation()}>
         <div className="sheet-handle" />
         <div className="sheet-body" style={{ alignItems: 'center', textAlign: 'center', gap: 12 }}>
-          <img src={emoji.imageUrl} alt={emoji.shortcode} style={{ width: 88, height: 88, objectFit: 'contain' }} />
-          <div>
-            <strong style={{ fontSize: 18, fontWeight: 800 }}>:{emoji.shortcode}:</strong>
-            <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3 }}>
-              {emoji.isAnimated ? 'Animated emoji' : 'Custom emoji'} · by @{emoji.creatorHandle}
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 10, width: '100%' }}>
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                const next = await toggleSaveCustomEmoji(emoji);
-                setBusy(false);
-                if (next !== null) {
-                  setSaved(next);
-                  onToast?.(next ? `Saved :${emoji.shortcode}:` : `Removed :${emoji.shortcode}:`);
-                }
-              }}
-              style={{ flex: 1, height: 42, borderRadius: 999, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
-            >
-              <BookmarkSimple size={16} weight={saved ? 'fill' : 'regular'} />
-              {saved ? 'Saved' : 'Save emoji'}
-            </button>
-            {emoji.isMine && (
+          <img src={emoji.imageUrl} alt={currentName} style={{ width: 88, height: 88, objectFit: 'contain' }} />
+          {editingName ? (
+            <div style={{ display: 'flex', gap: 8, width: '100%', alignItems: 'center' }}>
+              <input
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 32))}
+                placeholder="emoji_name"
+                style={{
+                  flex: 1,
+                  height: 40,
+                  borderRadius: 10,
+                  border: '1px solid var(--brand)',
+                  background: 'var(--bg-subtle)',
+                  color: 'var(--ink-primary)',
+                  padding: '0 12px',
+                  fontSize: 14,
+                  fontWeight: 700,
+                }}
+              />
               <button
                 type="button"
-                className="btn-danger"
+                className="btn-primary"
+                disabled={busy || nameDraft.length < 2}
+                onClick={async () => {
+                  setBusy(true);
+                  setErrorMsg('');
+                  const res = await renameCustomEmoji(emoji.id, nameDraft);
+                  setBusy(false);
+                  if (res.ok && res.emoji) {
+                    setCurrentName(res.emoji.shortcode);
+                    setEditingName(false);
+                    onToast?.(`Renamed to ${res.emoji.shortcode}`);
+                  } else {
+                    setErrorMsg(res.error || 'Could not rename emoji.');
+                  }
+                }}
+                style={{ height: 40, padding: '0 14px', borderRadius: 10, fontSize: 13 }}
+              >
+                Save
+              </button>
+            </div>
+          ) : (
+            <div>
+              <strong style={{ fontSize: 18, fontWeight: 800 }}>{currentName}</strong>
+              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3 }}>
+                {emoji.isAnimated ? 'Animated emoji' : 'Custom emoji'} · by @{emoji.creatorHandle}
+              </div>
+            </div>
+          )}
+          {errorMsg && <div style={{ fontSize: 12, color: 'var(--crimson)', fontWeight: 600 }}>{errorMsg}</div>}
+          {!emoji.isMine && !isPremium && (
+            <div style={{ fontSize: 12.5, color: 'var(--brand)', fontWeight: 600 }}>
+              Kruz Premium required to copy and use custom emojis
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 10, width: '100%' }}>
+            {emoji.isMine ? (
+              <>
+                <button
+                  type="button"
+                  className="r-chip"
+                  disabled={busy}
+                  onClick={() => {
+                    setEditingName((v) => !v);
+                    setNameDraft(currentName);
+                    setErrorMsg('');
+                  }}
+                  style={{ flex: 1, height: 42, borderRadius: 999, fontWeight: 700 }}
+                >
+                  {editingName ? 'Cancel' : 'Rename'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-danger"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    const ok = await deleteCustomEmoji(emoji.id);
+                    setBusy(false);
+                    if (ok) {
+                      onToast?.(`Deleted ${currentName}`);
+                      onClose();
+                    }
+                  }}
+                  style={{ width: 42, height: 42, borderRadius: 999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  aria-label="Delete emoji"
+                >
+                  <Trash size={16} weight="bold" />
+                </button>
+              </>
+            ) : isPremium ? (
+              <button
+                type="button"
+                className="btn-primary"
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
-                  const ok = await deleteCustomEmoji(emoji.id);
+                  const next = await toggleSaveCustomEmoji(emoji);
                   setBusy(false);
-                  if (ok) {
-                    onToast?.(`Deleted :${emoji.shortcode}:`);
-                    onClose();
+                  if (next !== null) {
+                    setSaved(next);
+                    onToast?.(next ? `Copied ${currentName}` : `Removed ${currentName}`);
+                  } else {
+                    setErrorMsg('Kruz Premium required to copy custom emojis.');
                   }
                 }}
-                style={{ width: 42, height: 42, borderRadius: 999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                aria-label="Delete emoji"
+                style={{ flex: 1, height: 42, borderRadius: 999, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
               >
-                <Trash size={16} weight="bold" />
+                <BookmarkSimple size={16} weight={saved ? 'fill' : 'regular'} />
+                {saved ? 'Saved' : 'Copy & Save'}
+              </button>
+            ) : (
+              <button type="button" className="r-chip" onClick={onClose} style={{ flex: 1, height: 42, borderRadius: 999, fontWeight: 700 }}>
+                Close
               </button>
             )}
           </div>

@@ -41,6 +41,7 @@ import com.kruz.app.push.KruzCallCapsuleEvent
 import com.kruz.app.push.KruzLiveCapsuleHelper
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzCenteredFeedContainer
+import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzPosture
 import com.kruz.app.ui.components.KruzRtcBridge
@@ -538,23 +539,22 @@ fun KruzCallsHubScreen(
             }
         }
 
-        // New Call / Schedule Call Modal (sits cleanly right above keyboard)
+        // New Call / Schedule Call Sheet (Dialog-backed above navbar & keyboard)
         if (showNewCallModal) {
-            Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xAA000000)).clickable { showNewCallModal = false },
-                contentAlignment = Alignment.BottomCenter,
+            KruzDraggableSheet(
+                defaultHeightFraction = null,
+                allowExpand = false,
+                scrimMaxAlpha = 0.66f,
+                sheetBg = p.sheetBg,
+                topCornerRadius = 24.dp,
+                onDismiss = { showNewCallModal = false },
             ) {
                 Column(
                     modifier = Modifier
-                        .padding(horizontal = if (layout.isTabletOrWide) 16.dp else 0.dp)
-                        .widthIn(max = 480.dp)
                         .fillMaxWidth()
-                        .kruzImeNavPadding()
-                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                        .background(p.sheetBg)
-                        .clickable(enabled = false) {}
                         .verticalScroll(rememberScrollState())
-                        .padding(18.dp),
+                        .padding(horizontal = 18.dp)
+                        .padding(top = 6.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
@@ -1227,23 +1227,21 @@ fun KruzActiveCallOverlay(
         }
 
         if (showInviteSheet) {
-            Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xB3000000)).clickable { showInviteSheet = false },
-                contentAlignment = Alignment.BottomCenter,
+            KruzDraggableSheet(
+                defaultHeightFraction = null,
+                allowExpand = false,
+                scrimMaxAlpha = 0.7f,
+                sheetBg = Color(0xFF151518),
+                topCornerRadius = 24.dp,
+                onDismiss = { showInviteSheet = false },
             ) {
                 Column(
                     modifier = Modifier
-                        .padding(horizontal = if (layout.isTabletOrWide) 16.dp else 0.dp)
-                        .widthIn(max = 520.dp)
                         .fillMaxWidth()
                         .heightIn(max = 480.dp)
-                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                        .background(Color(0xFF151518))
-                        .border(1.dp, Color(0xFF26262C), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                        .clickable(enabled = false) {}
-                        .navigationBarsPadding()
                         .verticalScroll(rememberScrollState())
-                        .padding(18.dp),
+                        .padding(horizontal = 18.dp)
+                        .padding(top = 6.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text("Add friends to call", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)

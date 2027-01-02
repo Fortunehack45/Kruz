@@ -778,7 +778,7 @@ export function SpaceMiniPlayer({
 
         {/* HOST MODERATION ACTION SHEET */}
         {modTarget && (
-          <div className="sheet-backdrop" onClick={() => setModTarget(null)} style={{ zIndex: 98 }}>
+          <div className="sheet-backdrop" onClick={() => setModTarget(null)} style={{ zIndex: 265 }}>
             <div
               className="sheet-card"
               onClick={(e) => e.stopPropagation()}

@@ -50,24 +50,20 @@ data class KruzAccountModerationState(
 @Composable
 fun KruzRulesSheet(onDismiss: () -> Unit) {
     val p = LocalKruzPalette.current
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xAA000000))
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter,
+    KruzDraggableSheet(
+        defaultHeightFraction = null,
+        allowExpand = false,
+        scrimMaxAlpha = 0.66f,
+        sheetBg = p.sheetBg,
+        topCornerRadius = 24.dp,
+        onDismiss = onDismiss,
     ) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 12.dp)
-                .widthIn(max = 500.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .background(p.sheetBg)
-                .clickable(enabled = false) {}
-                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(22.dp),
+                .padding(horizontal = 22.dp)
+                .padding(top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Kruz Rules", color = p.inkPrimary, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
@@ -372,21 +368,20 @@ fun KruzAccountAppealSheet(
     val existing = moderation.latestAppeal
     val hasOpen = existing != null && (existing.status == "pending" || existing.status == "under_review")
 
-    Box(
-        modifier = Modifier.fillMaxSize().background(Color(0xAA000000)).clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter,
+    KruzDraggableSheet(
+        defaultHeightFraction = null,
+        allowExpand = false,
+        scrimMaxAlpha = 0.66f,
+        sheetBg = p.sheetBg,
+        topCornerRadius = 24.dp,
+        onDismiss = onDismiss,
     ) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 12.dp)
-                .widthIn(max = 500.dp)
                 .fillMaxWidth()
-                .kruzImeNavPadding()
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .background(p.sheetBg)
-                .clickable(enabled = false) {}
                 .verticalScroll(rememberScrollState())
-                .padding(22.dp),
+                .padding(horizontal = 22.dp)
+                .padding(top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Appeal account action", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)

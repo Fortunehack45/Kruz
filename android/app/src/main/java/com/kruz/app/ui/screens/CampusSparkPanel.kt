@@ -125,7 +125,11 @@ fun CampusSparkPanel(
 
     if (!enabled || mode == "setup") {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp),
             contentPadding = PaddingValues(top = 74.dp, bottom = 36.dp + bottomChromeInsetDp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -177,6 +181,18 @@ fun CampusSparkPanel(
                     label = { Text("Spark line (optional)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFFFF4F04),
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
+                        focusedLabelColor = Color(0xFFFF7A45),
+                        unfocusedLabelColor = Color.White.copy(alpha = 0.6f),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = Color(0xFFFF4F04),
+                        focusedContainerColor = Color.White.copy(alpha = 0.06f),
+                        unfocusedContainerColor = Color.White.copy(alpha = 0.04f),
+                    ),
                 )
             }
             item {

@@ -71,28 +71,38 @@ public enum KruzEmojiTokens {
 public final class KruzCustomEmojiStore: ObservableObject {
     public static let shared = KruzCustomEmojiStore()
 
+    @Published public var isPremium: Bool = false
     @Published public var mine: [CustomEmojiItem] = []
     @Published public var saved: [CustomEmojiItem] = []
-    @Published public var community: [CustomEmojiItem] = []
+    @Published public var dmPeer: [CustomEmojiItem] = []
     @Published public var byId: [String: CustomEmojiItem] = [:]
 
     private var hydrated = false
+    private var lastDmPeerId: String? = nil
     private var requestedMissing: Set<String> = []
+    #if canImport(UIKit)
+    private var imageCache: [String: UIImage] = [:]
+    private var loadingImages: Set<String> = []
+    #endif
 
     private init() {}
 
-    public func ensureHydrated() async {
-        guard !hydrated else { return }
-        await refresh()
+    public func ensureHydrated(dmPeerUserId: String? = nil) async {
+        if !hydrated || (dmPeerUserId != nil && dmPeerUserId != lastDmPeerId) {
+            await refresh(dmPeerUserId: dmPeerUserId)
+        }
     }
 
-    public func refresh() async {
-        let res = await KruzBackendClient.shared.listCustomEmojis()
+    public func refresh(dmPeerUserId: String? = nil) async {
+        let effectivePeer = dmPeerUserId ?? lastDmPeerId
+        lastDmPeerId = effectivePeer
+        let res = await KruzBackendClient.shared.listCustomEmojis(dmPeerUserId: effectivePeer)
+        isPremium = res.isPremium
         mine = res.mine
         saved = res.saved
-        community = res.community
+        dmPeer = res.dmPeer
         var map = byId
-        for e in (res.mine + res.saved + res.community) {
+        for e in (res.mine + res.saved + res.dmPeer) {
             map[e.id.lowercased()] = e
         }
         byId = map
@@ -106,6 +116,20 @@ public final class KruzCustomEmojiStore: ObservableObject {
         }
     }
 
+    public func renameLocal(_ updated: CustomEmojiItem) {
+        byId[updated.id.lowercased()] = updated
+        if let idx = mine.firstIndex(where: { $0.id == updated.id }) { mine[idx] = updated }
+        if let idx = saved.firstIndex(where: { $0.id == updated.id }) { saved[idx] = updated }
+        if let idx = dmPeer.firstIndex(where: { $0.id == updated.id }) { dmPeer[idx] = updated }
+    }
+
+    public func removeLocal(id: String) {
+        byId.removeValue(forKey: id.lowercased())
+        mine.removeAll { $0.id == id }
+        saved.removeAll { $0.id == id }
+        dmPeer.removeAll { $0.id == id }
+    }
+
     public func requestMissing(id: String) {
         let key = id.lowercased()
         guard byId[key] == nil, !requestedMissing.contains(key) else { return }
@@ -117,7 +141,201 @@ public final class KruzCustomEmojiStore: ObservableObject {
             }
         }
     }
+
+    #if canImport(UIKit)
+    public func cachedUIImage(for id: String, urlString: String) -> UIImage? {
+        let key = id.lowercased()
+        if let img = imageCache[key] { return img }
+        guard !loadingImages.contains(key), let url = URL(string: urlString) else { return nil }
+        loadingImages.insert(key)
+        Task.detached(priority: .userInitiated) {
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let decoded = KruzAnimatedGifView.decodeAnimatedImage(from: data) else {
+                await MainActor.run { self.loadingImages.remove(key) }
+                return
+            }
+            await MainActor.run {
+                self.imageCache[key] = decoded
+                self.loadingImages.remove(key)
+                self.objectWillChange.send()
+            }
+        }
+        return nil
+    }
+    #endif
 }
+
+// MARK: - Rich Inline Custom Emoji Composer Input (never displays raw <a:name:uuid>)
+
+#if canImport(UIKit)
+public struct KruzRichEmojiTextInput: UIViewRepresentable {
+    @Binding public var text: String
+    public var placeholder: String = ""
+    public var fontSize: CGFloat = 14.5
+    public var textColor: UIColor = .white
+    public var placeholderColor: UIColor = UIColor.white.withAlphaComponent(0.45)
+
+    @ObservedObject private var store = KruzCustomEmojiStore.shared
+
+    public init(
+        text: Binding<String>,
+        placeholder: String = "",
+        fontSize: CGFloat = 14.5,
+        textColor: UIColor = .white,
+        placeholderColor: UIColor = UIColor.white.withAlphaComponent(0.45)
+    ) {
+        self._text = text
+        self.placeholder = placeholder
+        self.fontSize = fontSize
+        self.textColor = textColor
+        self.placeholderColor = placeholderColor
+    }
+
+    private static let tokenAttrKey = NSAttributedString.Key("KruzEmojiToken")
+
+    public func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.delegate = context.coordinator
+        tv.backgroundColor = .clear
+        tv.font = .systemFont(ofSize: fontSize)
+        tv.textColor = textColor
+        tv.isScrollEnabled = true
+        tv.textContainerInset = UIEdgeInsets(top: 10, left: 6, bottom: 10, right: 6)
+        tv.textContainer.lineFragmentPadding = 0
+        tv.returnKeyType = .default
+
+        let ph = UILabel()
+        ph.text = placeholder
+        ph.font = .systemFont(ofSize: fontSize)
+        ph.textColor = placeholderColor
+        ph.translatesAutoresizingMaskIntoConstraints = false
+        tv.addSubview(ph)
+        NSLayoutConstraint.activate([
+            ph.leadingAnchor.constraint(equalTo: tv.leadingAnchor, constant: 6),
+            ph.centerYAnchor.constraint(equalTo: tv.centerYAnchor),
+            ph.trailingAnchor.constraint(lessThanOrEqualTo: tv.trailingAnchor, constant: -6),
+        ])
+        context.coordinator.placeholderLabel = ph
+        return tv
+    }
+
+    public func updateUIView(_ uiView: UITextView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.placeholderLabel?.text = placeholder
+        context.coordinator.placeholderLabel?.textColor = placeholderColor
+        context.coordinator.placeholderLabel?.isHidden = !text.isEmpty
+        let needsRefresh = context.coordinator.lastRenderedText != text ||
+            context.coordinator.lastEmojiCount != store.byId.count ||
+            context.coordinator.didHavePendingAttachment
+        if needsRefresh {
+            context.coordinator.isUpdating = true
+            let rendered = buildAttributedString(from: text)
+            let prevLen = uiView.attributedText.length
+            let prevSel = uiView.selectedRange
+            uiView.attributedText = rendered.attr
+            context.coordinator.didHavePendingAttachment = rendered.hadMissing
+            context.coordinator.lastRenderedText = text
+            context.coordinator.lastEmojiCount = store.byId.count
+            if text.isEmpty {
+                uiView.selectedRange = NSRange(location: 0, length: 0)
+            } else if prevSel.location >= prevLen {
+                uiView.selectedRange = NSRange(location: rendered.attr.length, length: 0)
+            } else {
+                uiView.selectedRange = NSRange(location: min(prevSel.location, rendered.attr.length), length: 0)
+            }
+            context.coordinator.isUpdating = false
+        }
+    }
+
+    private func buildAttributedString(from raw: String) -> (attr: NSAttributedString, hadMissing: Bool) {
+        let baseAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: fontSize),
+            .foregroundColor: textColor,
+        ]
+        guard let regex = KruzEmojiTokens.regex else {
+            return (NSAttributedString(string: raw, attributes: baseAttrs), false)
+        }
+        let ns = raw as NSString
+        let matches = regex.matches(in: raw, range: NSRange(location: 0, length: ns.length))
+        if matches.isEmpty {
+            return (NSAttributedString(string: raw, attributes: baseAttrs), false)
+        }
+        let out = NSMutableAttributedString()
+        var cursor = 0
+        var hadMissing = false
+        let iconDim = max(18, fontSize + 5)
+        for m in matches {
+            if m.range.location > cursor {
+                let s = ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
+                out.append(NSAttributedString(string: s, attributes: baseAttrs))
+            }
+            let token = ns.substring(with: m.range)
+            let sc = ns.substring(with: m.range(at: 2))
+            let id = ns.substring(with: m.range(at: 3))
+            if let item = store.byId[id.lowercased()],
+               let img = store.cachedUIImage(for: id, urlString: item.imageUrl) {
+                let att = NSTextAttachment()
+                att.image = img.images?.first ?? img
+                att.bounds = CGRect(x: 0, y: -4, width: iconDim, height: iconDim)
+                let attStr = NSMutableAttributedString(attachment: att)
+                attStr.addAttribute(Self.tokenAttrKey, value: token, range: NSRange(location: 0, length: attStr.length))
+                out.append(attStr)
+            } else {
+                hadMissing = true
+                store.requestMissing(id: id)
+                let fallback = NSMutableAttributedString(string: ":\(sc):", attributes: [
+                    .font: UIFont.systemFont(ofSize: fontSize * 0.85),
+                    .foregroundColor: textColor.withAlphaComponent(0.6),
+                    Self.tokenAttrKey: token,
+                ])
+                out.append(fallback)
+            }
+            cursor = m.range.location + m.range.length
+        }
+        if cursor < ns.length {
+            let tail = ns.substring(from: cursor)
+            out.append(NSAttributedString(string: tail, attributes: baseAttrs))
+        }
+        return (out, hadMissing)
+    }
+
+    public func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    public final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: KruzRichEmojiTextInput
+        weak var placeholderLabel: UILabel?
+        var lastRenderedText: String = ""
+        var lastEmojiCount: Int = 0
+        var didHavePendingAttachment: Bool = false
+        var isUpdating: Bool = false
+
+        init(_ parent: KruzRichEmojiTextInput) {
+            self.parent = parent
+        }
+
+        public func textViewDidChange(_ textView: UITextView) {
+            guard !isUpdating else { return }
+            let raw = serialize(textView.attributedText)
+            lastRenderedText = raw
+            placeholderLabel?.isHidden = !raw.isEmpty
+            parent.text = raw
+        }
+
+        private func serialize(_ attr: NSAttributedString) -> String {
+            var out = ""
+            attr.enumerateAttributes(in: NSRange(location: 0, length: attr.length), options: []) { attrs, range, _ in
+                if let tok = attrs[KruzRichEmojiTextInput.tokenAttrKey] as? String {
+                    out += tok
+                } else {
+                    let s = (attr.string as NSString).substring(with: range)
+                    out += s.replacingOccurrences(of: "\u{FFFC}", with: "")
+                }
+            }
+            return out
+        }
+    }
+}
+#endif
 
 // MARK: - Animated GIF View (ImageIO)
 
@@ -436,54 +654,159 @@ public struct KruzEmojiInspectorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = KruzCustomEmojiStore.shared
     @State private var busy = false
+    @State private var isEditingName = false
+    @State private var draftName: String = ""
+    @State private var statusMessage: String? = nil
+
+    public init(emoji: CustomEmojiItem) {
+        self.emoji = emoji
+    }
 
     public var body: some View {
-        let isSaved = store.saved.contains { $0.id == emoji.id }
-        VStack(spacing: 16) {
+        let current = store.byId[emoji.id.lowercased()] ?? emoji
+        let isSaved = store.saved.contains { $0.id == current.id }
+        let isCreator = (current.creatorId != nil && current.creatorId == KruzBackendClient.shared.currentUserId) || store.mine.contains { $0.id == current.id }
+        VStack(spacing: 14) {
             #if canImport(UIKit)
-            KruzAnimatedGifView(urlString: emoji.imageUrl, contentMode: .scaleAspectFit)
+            KruzAnimatedGifView(urlString: current.imageUrl, contentMode: .scaleAspectFit)
                 .frame(width: 96, height: 96)
             #else
-            AsyncImage(url: URL(string: emoji.imageUrl)) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }
+            AsyncImage(url: URL(string: current.imageUrl)) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }
                 .frame(width: 96, height: 96)
             #endif
-            Text(":\(emoji.shortcode):")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundColor(.white)
-            Text(emoji.isAnimated ? "Animated Custom Emoji" : "Custom Emoji")
-                .font(.system(size: 12))
-                .foregroundColor(.white.opacity(0.6))
-            HStack(spacing: 12) {
-                Button {
-                    guard !busy else { return }
-                    busy = true
-                    Task {
-                        _ = await KruzBackendClient.shared.toggleSaveCustomEmoji(emojiId: emoji.id)
-                        await store.refresh()
-                        busy = false
-                    }
-                } label: {
-                    Text(isSaved ? "Saved" : "Save Emoji")
-                        .font(.system(size: 14, weight: .bold))
+
+            if isEditingName {
+                HStack(spacing: 8) {
+                    TextField("emoji_name", text: $draftName)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
                         .foregroundColor(.white)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 10)
-                        .background(Color(hex: 0xFF4F04))
+                    Button {
+                        guard !busy else { return }
+                        busy = true
+                        Task {
+                            if let updated = await KruzBackendClient.shared.renameCustomEmoji(emojiId: current.id, shortcode: draftName) {
+                                store.renameLocal(updated)
+                                isEditingName = false
+                                statusMessage = "Renamed to \(updated.shortcode)"
+                            } else {
+                                statusMessage = "Use 2-32 letters, numbers, or underscores"
+                            }
+                            busy = false
+                        }
+                    } label: {
+                        Text("Save")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Color(hex: 0xFF4F04))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+            } else {
+                Text(current.shortcode)
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(.white)
+            }
+
+            Text(current.isAnimated ? "Animated Custom Emoji" : "Custom Emoji")
+                .font(.system(size: 12))
+                .foregroundColor(.white.opacity(0.55))
+
+            if let msg = statusMessage {
+                Text(msg)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color(hex: 0xFF4F04))
+            }
+
+            HStack(spacing: 10) {
+                if isCreator {
+                    Button {
+                        draftName = current.shortcode
+                        isEditingName.toggle()
+                    } label: {
+                        Text(isEditingName ? "Cancel" : "Rename")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Color.white.opacity(0.12))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        guard !busy else { return }
+                        busy = true
+                        Task {
+                            let ok = await KruzBackendClient.shared.deleteCustomEmoji(emojiId: current.id)
+                            if ok {
+                                store.removeLocal(id: current.id)
+                                dismiss()
+                            } else {
+                                statusMessage = "Could not delete emoji"
+                            }
+                            busy = false
+                        }
+                    } label: {
+                        Text("Delete")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Color.red.opacity(0.8))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else if store.isPremium {
+                    Button {
+                        guard !busy else { return }
+                        busy = true
+                        Task {
+                            _ = await KruzBackendClient.shared.toggleSaveCustomEmoji(emojiId: current.id)
+                            await store.refresh()
+                            busy = false
+                        }
+                    } label: {
+                        Text(isSaved ? "Copied" : "Copy & Save")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 10)
+                            .background(Color(hex: 0xFF4F04))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text("Kruz Premium required to copy")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.6))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(Color.white.opacity(0.08))
                         .clipShape(Capsule())
                 }
+
                 Button("Close") { dismiss() }
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.white.opacity(0.75))
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(Color.white.opacity(0.1))
+                    .background(Color.white.opacity(0.08))
                     .clipShape(Capsule())
             }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(hex: 0x0E1015).ignoresSafeArea())
-        .presentationDetents([.height(320), .medium])
+        .presentationDetents([.height(340), .medium])
     }
 }
 
@@ -492,16 +815,18 @@ public struct KruzEmojiInspectorSheet: View {
 public struct KruzGifAndEmojiPickerSheet: View {
     public var initialTab: String = "gif"
     public var allowGif: Bool = true
+    public var dmPeerUserId: String? = nil
+    public var dmPeerLabel: String? = nil
     public let onSelectGif: (KruzGifItem) -> Void
     public let onSelectEmoji: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var activeTab: String = "gif"
     @State private var searchQuery: String = ""
+    @State private var selectedCategoryId: String = ""
     @State private var gifs: [KruzGifItem] = []
     @State private var loadingGifs = false
-    @State private var giphyEmojis: [KruzGifItem] = []
-    @State private var showStudio = false
+    @State private var inspectedEmoji: CustomEmojiItem? = nil
     @ObservedObject private var store = KruzCustomEmojiStore.shared
 
     private let standardEmojis: [String] = [
@@ -514,11 +839,15 @@ public struct KruzGifAndEmojiPickerSheet: View {
     public init(
         initialTab: String = "gif",
         allowGif: Bool = true,
+        dmPeerUserId: String? = nil,
+        dmPeerLabel: String? = nil,
         onSelectGif: @escaping (KruzGifItem) -> Void,
         onSelectEmoji: @escaping (String) -> Void
     ) {
         self.initialTab = initialTab
         self.allowGif = allowGif
+        self.dmPeerUserId = dmPeerUserId
+        self.dmPeerLabel = dmPeerLabel
         self.onSelectGif = onSelectGif
         self.onSelectEmoji = onSelectEmoji
         _activeTab = State(initialValue: (!allowGif && initialTab == "gif") ? "custom" : initialTab)
@@ -556,6 +885,45 @@ public struct KruzGifAndEmojiPickerSheet: View {
                         }
                     }
 
+                if activeTab == "emoji" {
+                    let allCats = KruzEmojiCatalogIOS.shared.categories
+                    if !allCats.isEmpty {
+                        ScrollViewReader { pillProxy in
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(allCats) { cat in
+                                        let isSelected = (selectedCategoryId.isEmpty ? allCats.first?.id : selectedCategoryId) == cat.id
+                                        Button {
+                                            selectedCategoryId = cat.id
+                                            withAnimation(.easeInOut(duration: 0.2)) {
+                                                pillProxy.scrollTo(cat.id, anchor: .center)
+                                            }
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                if let first = cat.items.first?.emoji {
+                                                    Text(first).font(.system(size: 14))
+                                                }
+                                                Text(cat.label)
+                                                    .font(.system(size: 12, weight: isSelected ? .bold : .medium))
+                                                    .lineLimit(1)
+                                            }
+                                            .foregroundColor(isSelected ? .white : .white.opacity(0.7))
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 7)
+                                            .background(isSelected ? Color(hex: 0xFF4F04) : Color.white.opacity(0.08))
+                                            .clipShape(Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .id(cat.id)
+                                    }
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                            }
+                        }
+                    }
+                }
+
                 ScrollView {
                     if activeTab == "gif" {
                         if loadingGifs {
@@ -590,70 +958,65 @@ public struct KruzGifAndEmojiPickerSheet: View {
                                     .buttonStyle(.plain)
                                 }
                             }
-                            .padding(16)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 12)
+                            .padding(.bottom, 28)
                         }
                     } else if activeTab == "custom" {
                         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                        let all = (store.mine + store.saved + store.community)
-                            .reduce(into: [CustomEmojiItem]()) { acc, e in
-                                if !acc.contains(where: { $0.id == e.id }) { acc.append(e) }
+                        let mineFiltered = store.mine.filter { q.isEmpty || $0.shortcode.lowercased().contains(q) }
+                        let peerFiltered = store.dmPeer.filter { q.isEmpty || $0.shortcode.lowercased().contains(q) }
+                        let savedFiltered = store.saved.filter { q.isEmpty || $0.shortcode.lowercased().contains(q) }
+
+                        if !store.isPremium {
+                            VStack(spacing: 12) {
+                                Image(systemName: "crown.fill")
+                                    .font(.system(size: 28))
+                                    .foregroundColor(Color(hex: 0xFF4F04))
+                                Text("Custom Emojis are for Kruz Premium")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundColor(.white)
+                                Text("Upgrade to Premium or above to create, copy, and use custom static or animated emojis — including your friend's custom emojis in 1:1 DMs.")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(.white.opacity(0.65))
+                                    .multilineTextAlignment(.center)
                             }
-                            .filter { q.isEmpty || $0.shortcode.lowercased().contains(q) }
-                        VStack(alignment: .leading, spacing: 14) {
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 5), spacing: 12) {
-                                ForEach(all) { em in
-                                    Button {
-                                        onSelectEmoji(KruzEmojiTokens.format(em))
-                                        Task { _ = await KruzBackendClient.shared.incrementCustomEmojiUsage(emojiId: em.id) }
-                                        dismiss()
-                                    } label: {
-                                        VStack(spacing: 4) {
-                                            #if canImport(UIKit)
-                                            KruzAnimatedGifView(urlString: em.imageUrl, contentMode: .scaleAspectFit)
-                                                .frame(width: 40, height: 40)
-                                            #else
-                                            AsyncImage(url: URL(string: em.imageUrl)) { $0.resizable().scaledToFit() } placeholder: { Color.white.opacity(0.06) }
-                                                .frame(width: 40, height: 40)
-                                            #endif
-                                            Text(":\(em.shortcode):")
-                                                .font(.system(size: 9))
-                                                .foregroundColor(.white.opacity(0.55))
-                                                .lineLimit(1)
-                                        }
-                                    }
-                                    .buttonStyle(.plain)
+                            .padding(24)
+                            .frame(maxWidth: .infinity)
+                            .background(Color.white.opacity(0.06))
+                            .clipShape(RoundedRectangle(cornerRadius: 16))
+                            .padding(16)
+                        } else {
+                            VStack(alignment: .leading, spacing: 18) {
+                                if !mineFiltered.isEmpty {
+                                    customEmojiSection(title: "Your Emojis", items: mineFiltered)
+                                }
+                                if !peerFiltered.isEmpty {
+                                    let label = dmPeerLabel.map { "\($0)'s Emojis" } ?? "Shared in this DM"
+                                    customEmojiSection(title: label, items: peerFiltered)
+                                }
+                                if !savedFiltered.isEmpty {
+                                    customEmojiSection(title: "Copied Emojis", items: savedFiltered)
+                                }
+                                if mineFiltered.isEmpty && peerFiltered.isEmpty && savedFiltered.isEmpty {
+                                    Text(q.isEmpty ? "No custom emojis yet." : "No matching custom emojis.")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(.white.opacity(0.5))
+                                        .frame(maxWidth: .infinity, alignment: .center)
+                                        .padding(.vertical, 28)
                                 }
                             }
-                            if !giphyEmojis.isEmpty {
-                                Text("ANIMATED EMOJI · GIPHY")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(.white.opacity(0.55))
-                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 10) {
-                                    ForEach(giphyEmojis) { g in
-                                        Button {
-                                            if allowGif {
-                                                onSelectGif(g)
-                                                dismiss()
-                                            }
-                                        } label: {
-                                            #if canImport(UIKit)
-                                            KruzAnimatedGifView(urlString: g.previewUrl ?? g.url, contentMode: .scaleAspectFit)
-                                                .frame(width: 44, height: 44)
-                                            #else
-                                            AsyncImage(url: URL(string: g.previewUrl ?? g.url)) { $0.resizable().scaledToFit() } placeholder: { Color.white.opacity(0.06) }
-                                                .frame(width: 44, height: 44)
-                                            #endif
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 12)
+                            .padding(.bottom, 28)
                         }
-                        .padding(16)
                     } else {
                         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                        let cats = KruzEmojiCatalogIOS.shared.categories.compactMap { cat -> KruzEmojiCatalogIOS.Category? in
-                            let filtered = q.isEmpty ? cat.items : cat.items.filter { $0.name.contains(q) || $0.emoji == q }
+                        let allCats = KruzEmojiCatalogIOS.shared.categories
+                        let activeCatId = selectedCategoryId.isEmpty ? (allCats.first?.id ?? "") : selectedCategoryId
+                        let cats = allCats.compactMap { cat -> KruzEmojiCatalogIOS.Category? in
+                            if q.isEmpty && !activeCatId.isEmpty && cat.id != activeCatId { return nil }
+                            let filtered = q.isEmpty ? cat.items : cat.items.filter { $0.name.lowercased().contains(q) || $0.emoji == q }
                             return filtered.isEmpty ? nil : KruzEmojiCatalogIOS.Category(id: cat.id, label: cat.label, items: filtered)
                         }
                         if cats.isEmpty {
@@ -668,7 +1031,8 @@ public struct KruzGifAndEmojiPickerSheet: View {
                                     .buttonStyle(.plain)
                                 }
                             }
-                            .padding(16)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 28)
                         } else {
                             VStack(alignment: .leading, spacing: 14) {
                                 ForEach(cats) { cat in
@@ -690,9 +1054,14 @@ public struct KruzGifAndEmojiPickerSheet: View {
                                     }
                                 }
                             }
-                            .padding(16)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
+                            .padding(.bottom, 28)
                         }
                     }
+                }
+                .safeAreaInset(edge: .bottom) {
+                    Color.clear.frame(height: 8)
                 }
             }
             .background(Color(hex: 0x0E1015).ignoresSafeArea())
@@ -703,22 +1072,56 @@ public struct KruzGifAndEmojiPickerSheet: View {
                     Button("Close") { dismiss() }
                 }
             }
-            .task {
-                await store.ensureHydrated()
+            .sheet(item: $inspectedEmoji) { item in
+                KruzEmojiInspectorSheet(emoji: item)
+            }
+            .task(id: dmPeerUserId) {
+                await store.refresh(dmPeerUserId: dmPeerUserId)
                 if activeTab == "gif" { await loadGifs(query: "") }
-                if giphyEmojis.isEmpty {
-                    giphyEmojis = await KruzBackendClient.shared.fetchGiphyEmojis()
-                }
             }
             .onChange(of: activeTab) { tab in
                 if tab == "gif" && gifs.isEmpty {
                     Task { await loadGifs(query: searchQuery) }
-                } else if tab == "custom" && giphyEmojis.isEmpty {
-                    Task { giphyEmojis = await KruzBackendClient.shared.fetchGiphyEmojis(query: searchQuery) }
                 }
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder
+    private func customEmojiSection(title: String, items: [CustomEmojiItem]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased())
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.white.opacity(0.55))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 5), spacing: 12) {
+                ForEach(items) { em in
+                    Button {
+                        onSelectEmoji(KruzEmojiTokens.format(em))
+                        Task { _ = await KruzBackendClient.shared.incrementCustomEmojiUsage(emojiId: em.id) }
+                        dismiss()
+                    } label: {
+                        #if canImport(UIKit)
+                        KruzAnimatedGifView(urlString: em.imageUrl, contentMode: .scaleAspectFit)
+                            .frame(width: 44, height: 44)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.05))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        #else
+                        AsyncImage(url: URL(string: em.imageUrl)) { $0.resizable().scaledToFit() } placeholder: { Color.white.opacity(0.06) }
+                            .frame(width: 44, height: 44)
+                        #endif
+                    }
+                    .buttonStyle(.plain)
+                    .simultaneousGesture(
+                        LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                            inspectedEmoji = em
+                        }
+                    )
+                }
+            }
+        }
     }
 
     @ViewBuilder

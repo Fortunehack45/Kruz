@@ -145,10 +145,16 @@ object KruzNotificationHelper {
 
     private val GAME_MARKER_REGEX = Regex("^\\[KRUZ_GAME:([0-9a-fA-F-]+):([a-z0-9_]+)\\]$")
     private val TICKER_DOLLAR_REGEX = Regex("\\$([A-Z0-9]{2,10})")
+    private val CUSTOM_EMOJI_PLAIN_REGEX = Regex("<a?:([a-zA-Z0-9_]{2,32}):[0-9a-fA-F-]{36}>")
 
     fun sanitizeGameBody(raw: String): String {
         val trimmed = raw.trim()
-        val m = GAME_MARKER_REGEX.matchEntire(trimmed) ?: return raw.replace(TICKER_DOLLAR_REGEX, "$1")
+        val m = GAME_MARKER_REGEX.matchEntire(trimmed)
+        if (m == null) {
+            return raw
+                .replace(CUSTOM_EMOJI_PLAIN_REGEX) { ":${it.groupValues[1]}:" }
+                .replace(TICKER_DOLLAR_REGEX, "$1")
+        }
         return when (m.groupValues[2].lowercase()) {
             "chess" -> "Challenged you to a 3D Chess match"
             "checkers" -> "Challenged you to Checkers"

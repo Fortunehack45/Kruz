@@ -136,11 +136,21 @@ fun KruzDraggableSheet(
 
     // Capture host Activity insets BEFORE entering the Dialog subwindow, because Android 11-15
     // often reports 0.dp for WindowInsets.navigationBars inside decorFitsSystemWindows=false Dialogs.
+    val hostView = LocalView.current
+    val hostRootInsets = remember(hostView) { ViewCompat.getRootWindowInsets(hostView) }
+    val rawNavBottomPx = hostRootInsets?.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+    val rawGestureBottomPx = hostRootInsets?.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemGestures())?.bottom ?: 0
+    val rawCutoutBottomPx = hostRootInsets?.getInsets(androidx.core.view.WindowInsetsCompat.Type.displayCutout())?.bottom ?: 0
+    val rawStatusTopPx = hostRootInsets?.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.statusBars())?.top ?: 0
+    val rawNavBottomDp = with(density) { rawNavBottomPx.toDp() }
+    val rawGestureBottomDp = with(density) { rawGestureBottomPx.toDp() }
+    val rawCutoutBottomDp = with(density) { rawCutoutBottomPx.toDp() }
+    val rawStatusTopDp = with(density) { rawStatusTopPx.toDp() }
+
     val hostNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val hostDisplayCutoutBottom = WindowInsets.displayCutout.asPaddingValues().calculateBottomPadding()
     val hostImeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     val hostStatusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val guaranteedNavBottom = maxOf(hostNavBottom, hostDisplayCutoutBottom, 20.dp)
 
     Dialog(
         onDismissRequest = { if (!isDismissing) onDismiss() },
@@ -152,18 +162,50 @@ fun KruzDraggableSheet(
         ),
     ) {
         val view = LocalView.current
-        SideEffect {
-            (view.parent as? DialogWindowProvider)?.window?.let { win ->
+        var dialogImeBottomPx by remember { mutableIntStateOf(0) }
+        var dialogNavBottomPx by remember { mutableIntStateOf(0) }
+        var dialogStatusTopPx by remember { mutableIntStateOf(0) }
+
+        DisposableEffect(view) {
+            val win = (view.parent as? DialogWindowProvider)?.window
+            if (win != null) {
                 win.setDimAmount(0f)
+                win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                win.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
+                win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
                 win.setBackgroundDrawableResource(android.R.color.transparent)
-                win.setLayout(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                )
+                @Suppress("DEPRECATION")
+                win.statusBarColor = android.graphics.Color.TRANSPARENT
+                @Suppress("DEPRECATION")
+                win.navigationBarColor = android.graphics.Color.TRANSPARENT
+                win.setGravity(android.view.Gravity.BOTTOM or android.view.Gravity.FILL_HORIZONTAL)
+                val lp = win.attributes
+                lp.width = WindowManager.LayoutParams.MATCH_PARENT
+                lp.height = WindowManager.LayoutParams.MATCH_PARENT
+                lp.x = 0
+                lp.y = 0
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+                win.attributes = lp
                 @Suppress("DEPRECATION")
                 win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                 WindowCompat.setDecorFitsSystemWindows(win, false)
+                ViewCompat.setOnApplyWindowInsetsListener(win.decorView) { _, insets ->
+                    dialogImeBottomPx = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom
+                    val nav = insets.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.navigationBars()).bottom
+                    val gest = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemGestures()).bottom
+                    val cut = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.displayCutout()).bottom
+                    dialogNavBottomPx = maxOf(nav, gest, cut)
+                    dialogStatusTopPx = insets.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.statusBars()).top
+                    insets
+                }
                 ViewCompat.requestApplyInsets(win.decorView)
+            }
+            onDispose {
+                win?.decorView?.let { ViewCompat.setOnApplyWindowInsetsListener(it, null) }
             }
         }
 
@@ -186,8 +228,23 @@ fun KruzDraggableSheet(
 
         val innerNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val innerImeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-        val effectiveBottomInset = maxOf(innerImeBottom, hostImeBottom, innerNavBottom, guaranteedNavBottom)
-        val safeMaxSheetH = (containerMaxH - hostStatusTop - 18.dp).coerceAtLeast(240.dp)
+        val dialogNavBottomDp = with(density) { dialogNavBottomPx.toDp() }
+        val dialogImeBottomDp = with(density) { dialogImeBottomPx.toDp() }
+        val dialogStatusTopDp = with(density) { dialogStatusTopPx.toDp() }
+        val safeNavBottom = maxOf(
+            hostNavBottom,
+            innerNavBottom,
+            rawNavBottomDp,
+            rawGestureBottomDp,
+            rawCutoutBottomDp,
+            hostDisplayCutoutBottom,
+            dialogNavBottomDp,
+            24.dp,
+        )
+        val safeImeBottom = maxOf(innerImeBottom, hostImeBottom, dialogImeBottomDp)
+        val effectiveBottomInset = maxOf(safeImeBottom, safeNavBottom + 10.dp)
+        val effectiveStatusTop = maxOf(hostStatusTop, rawStatusTopDp, dialogStatusTopDp)
+        val safeMaxSheetH = (containerMaxH - effectiveStatusTop - 18.dp).coerceAtLeast(240.dp)
 
         val targetHeight = if (defaultHeightFraction != null) {
             if (expanded) minOf(containerMaxH * expandedHeightFraction, safeMaxSheetH)

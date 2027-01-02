@@ -32,6 +32,7 @@ import { LinkPreviewCard } from './LinkPreviewCard';
 import { extractFirstUrl, fetchLinkPreviewClient, shouldAutoFetchPreview, type LinkPreviewData } from '../utils/linkPreview';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions } from './RichText';
 import { EmojiShortcodeSuggestions, GifAndEmojiPicker } from './GifAndEmojiPicker';
+import { RichEmojiInput } from './RichEmojiInput';
 import { activeEmojiShortcodeQuery, insertEmojiToken, trackEmojiUsageInText } from '../services/customEmojiStore';
 import { useDraggableSheet } from './useDraggableSheet';
 import { KruzCameraModal } from './KruzCameraModal';
@@ -256,13 +257,21 @@ export function ComposeModal({
   const reelChunksRef = useRef<Blob[]>([]);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
-  const postTextareaRefs = useRef<(HTMLTextAreaElement | null)[]>([]);
-  const focusPostCursor = (idx: number, pos: number) => {
+  const postTextareaRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const focusPostCursor = (idx: number, _pos: number) => {
     window.requestAnimationFrame(() => {
       const el = postTextareaRefs.current[idx];
       if (!el) return;
       el.focus();
-      el.setSelectionRange(pos, pos);
+      try {
+        const sel = window.getSelection();
+        if (!sel) return;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } catch {}
     });
   };
 
@@ -729,7 +738,7 @@ export function ComposeModal({
   );
 
   const scheduleSheetOverlay = showScheduleSheet && (
-    <div className="sheet-backdrop" style={{ ...schedSheet.backdropStyle, zIndex: 112 }} onClick={() => setShowScheduleSheet(false)}>
+    <div className="sheet-backdrop" style={{ ...schedSheet.backdropStyle, zIndex: 265 }} onClick={() => setShowScheduleSheet(false)}>
       <div className="sheet-panel verified-sheet-panel" style={schedSheet.panelStyle} onClick={(e) => e.stopPropagation()}>
         <div {...schedSheet.handleProps}><div className="sheet-handle" /></div>
         <div style={{ padding: '6px 20px max(28px, calc(18px + var(--safe-bottom)))', display: 'flex', flexDirection: 'column', gap: 14, overflowY: 'auto', flex: '1 1 auto' }}>
@@ -1020,12 +1029,13 @@ export function ComposeModal({
                   );
                 })()}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <input
+                  <RichEmojiInput
+                    singleLine
                     className="input-field"
                     style={{ flex: 1, minWidth: 0, background: 'rgba(18,18,22,0.9)', color: '#FFFFFF', borderRadius: 12 }}
                     placeholder="Write a caption for your reel (optional)..."
                     value={reelCaption}
-                    onChange={(e) => setReelCaption(e.target.value)}
+                    onChange={(next) => setReelCaption(next)}
                   />
                   <button
                     type="button"
@@ -1323,22 +1333,17 @@ export function ComposeModal({
                       )}
                     </div>
 
-                    <textarea
-                      ref={(el) => { postTextareaRefs.current[idx] = el; }}
+                    <RichEmojiInput
+                      inputRef={(el) => { postTextareaRefs.current[idx] = el; }}
                       className="composer-textarea"
-                      rows={1}
                       style={{
                         minHeight: item.mediaItems.length > 0 || (idx === 0 && (quotedPost || addPoll || locationTag)) ? 24 : 52,
-                        fieldSizing: 'content' as const,
-                      } as React.CSSProperties}
+                      }}
                       placeholder={idx === 0 ? (quotedPost ? 'Add a comment...' : addPoll ? 'Ask a question...' : "What's happening?") : 'Add to this thread...'}
                       value={item.text}
                       onFocus={() => setActiveThreadIdx(idx)}
-                      onChange={(e) => {
+                      onChange={(nextText) => {
                         setActiveThreadIdx(idx);
-                        const nextText = e.target.value;
-                        e.currentTarget.style.height = 'auto';
-                        e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
                         setThreadItems((prev) => prev.map((x, i) => (i === idx ? { ...x, text: nextText } : x)));
                       }}
                     />
@@ -1663,12 +1668,12 @@ export function ComposeModal({
               </div>
             )}
 
-            <textarea
+            <RichEmojiInput
               className="composer-textarea"
-              rows={5}
+              style={{ minHeight: 110 }}
               placeholder="Body text (optional)"
               value={squadBody}
-              onChange={(e) => setSquadBody(e.target.value)}
+              onChange={(next) => setSquadBody(next)}
             />
 
             {squadMedia.length > 0 && (
@@ -2073,7 +2078,7 @@ export function ComposeModal({
       )}
 
       {showReplyPolicySheet && (
-        <div className="sheet-backdrop" style={{ ...policySheet.backdropStyle, zIndex: 112 }} onClick={() => setShowReplyPolicySheet(false)}>
+        <div className="sheet-backdrop" style={{ ...policySheet.backdropStyle, zIndex: 265 }} onClick={() => setShowReplyPolicySheet(false)}>
           <div className="sheet-panel verified-sheet-panel" style={policySheet.panelStyle} onClick={(e) => e.stopPropagation()}>
             <div {...policySheet.handleProps}><div className="sheet-handle" /></div>
             <div style={{ padding: '6px 20px max(28px, calc(18px + var(--safe-bottom)))', display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto', flex: '1 1 auto' }}>

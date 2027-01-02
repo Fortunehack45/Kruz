@@ -287,9 +287,10 @@ private data class ComposeThreadDraft(
 private val RICH_INPUT_REGEX = Regex("(^|[\\s(\\[\"'])(([@#])[A-Za-z0-9_]{1,32})")
 
 private fun richInputTransformation(brandColor: Color): VisualTransformation = VisualTransformation { raw ->
+    val sanitized = com.kruz.app.ui.components.sanitizeCustomEmojisForPlainText(raw.text)
     val annotated = buildAnnotatedString {
-        append(raw.text)
-        RICH_INPUT_REGEX.findAll(raw.text).forEach { m ->
+        append(sanitized)
+        RICH_INPUT_REGEX.findAll(sanitized).forEach { m ->
             val g = m.groups[2] ?: return@forEach
             addStyle(
                 SpanStyle(color = brandColor, fontWeight = FontWeight.SemiBold),
@@ -298,7 +299,11 @@ private fun richInputTransformation(brandColor: Color): VisualTransformation = V
             )
         }
     }
-    TransformedText(annotated, OffsetMapping.Identity)
+    val offsetMapping = if (sanitized.length == raw.text.length) OffsetMapping.Identity else object : OffsetMapping {
+        override fun originalToTransformed(offset: Int): Int = offset.coerceIn(0, sanitized.length)
+        override fun transformedToOriginal(offset: Int): Int = offset.coerceIn(0, raw.text.length)
+    }
+    TransformedText(annotated, offsetMapping)
 }
 
 private fun formatPollDuration(days: Int, hours: Int, minutes: Int): String = buildList {
@@ -1401,33 +1406,24 @@ fun ComposeScreen(
                                     }
 
                                     val hasBelow = item.mediaItems.isNotEmpty() || (idx == 0 && (quotedPost != null || addPoll))
-                                    BasicTextField(
+                                    com.kruz.app.ui.components.KruzRichTextField(
                                         value = item.field,
                                         onValueChange = { next ->
                                             activeThreadIdx = idx
                                             threadItems = threadItems.mapIndexed { i, old -> if (i == idx) old.copy(field = next) else old }
                                         },
+                                        placeholder = if (idx == 0) {
+                                            if (quotedPost != null) "Add a comment..."
+                                            else if (addPoll) "Ask a question..."
+                                            else "What's happening?"
+                                        } else "Add to this thread...",
                                         textStyle = TextStyle(color = p.inkPrimary, fontSize = 16.sp, lineHeight = 22.sp),
-                                        cursorBrush = SolidColor(p.brand),
-                                        visualTransformation = richTrans,
+                                        placeholderColor = p.inkMuted,
+                                        maxLines = 14,
+                                        onFocusChanged = { focused -> if (focused) activeThreadIdx = idx },
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .onFocusChanged { if (it.isFocused) activeThreadIdx = idx }
                                             .heightIn(min = if (hasBelow) 24.dp else if (idx == 0) 44.dp else 28.dp),
-                                        decorationBox = { inner ->
-                                            if (item.text.isEmpty()) {
-                                                Text(
-                                                    if (idx == 0) {
-                                                        if (quotedPost != null) "Add a comment..."
-                                                        else if (addPoll) "Ask a question..."
-                                                        else "What's happening?"
-                                                    } else "Add to this thread...",
-                                                    color = p.inkMuted,
-                                                    fontSize = 16.sp,
-                                                )
-                                            }
-                                            inner()
-                                        },
                                     )
 
                                     // Per-thread-item multi-photo (1-4) or video preview hugs right beneath text (ZERO dead gap!)
@@ -3250,19 +3246,19 @@ private fun ComposeReelModeContent(
                         Text("Scheduled: $scheduledLabel", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                BasicTextField(
+                com.kruz.app.ui.components.KruzRichTextField(
                     value = reelCaption,
                     onValueChange = onCaptionChange,
+                    placeholder = "Write a caption for your reel...",
                     textStyle = TextStyle(color = Color.White, fontSize = 14.5.sp),
-                    cursorBrush = SolidColor(Color.White),
-                    visualTransformation = richTrans,
+                    placeholderColor = Color(0x99FFFFFF),
+                    maxLines = 6,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xD9121216))
                         .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
                         .padding(horizontal = 14.dp, vertical = 12.dp),
-                    decorationBox = { inner -> if (reelCaption.isEmpty()) Text("Write a caption for your reel...", color = Color(0x99FFFFFF), fontSize = 14.5.sp); inner() },
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -3619,17 +3615,14 @@ private fun ComposeSquadBody(
             }
             KruzSwitch(checked = maskMode, onCheckedChange = onMaskModeChange)
         }
-        BasicTextField(
+        com.kruz.app.ui.components.KruzRichTextField(
             value = squadBodyField,
             onValueChange = onSquadBodyFieldChange,
+            placeholder = "Body text (optional)",
             textStyle = TextStyle(color = p.inkPrimary, fontSize = 15.5.sp, lineHeight = 22.sp),
-            cursorBrush = SolidColor(p.brand),
-            visualTransformation = richTrans,
+            placeholderColor = p.inkMuted,
+            maxLines = 14,
             modifier = Modifier.fillMaxWidth().heightIn(min = if (squadMedia.isNotEmpty()) 36.dp else 110.dp),
-            decorationBox = { inner ->
-                if (squadBody.isEmpty()) Text("Body text (optional)", color = p.inkMuted, fontSize = 15.5.sp)
-                inner()
-            },
         )
         if (squadMedia.isNotEmpty()) {
             KruzMediaGrid(
