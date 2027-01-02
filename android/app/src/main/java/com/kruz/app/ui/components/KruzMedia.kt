@@ -49,9 +49,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +66,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /** Holds the user's real picked profile picture bitmap (when selected via Photo Picker). */
 val LocalUserAvatarBitmap = staticCompositionLocalOf<ImageBitmap?> { null }
@@ -1204,41 +1208,50 @@ fun KruzMediaGrid(
                     mutableFloatStateOf(if (flush) 16f / 9f else 16f / 10f)
                 }
                 val clampedRatio = natRatio.coerceIn(if (flush) 1.35f else 0.75f, 2.0f)
-                val singleMinH = if (flush) 110.dp else 150.dp
                 val singleMaxH = if (flush) minOf(effectiveMaxHeight, 185.dp) else minOf(effectiveMaxHeight, 460.dp)
-                BoxWithConstraints(modifier = frameMod) {
-                    val desiredH = if (maxWidth > 0.dp && clampedRatio > 0f) {
-                        (maxWidth / clampedRatio).coerceIn(singleMinH, singleMaxH)
-                    } else {
-                        singleMaxH
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(desiredH)
-                            .background(p.bgSubtle)
-                            .clickable(enabled = onRemoveAt == null || onItemClick != null) { handleTileTap(0) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        KruzMediaImage(
-                            resId = media[0].resId,
-                            url = media[0].url,
-                            contentDescription = media[0].altText.ifBlank { "Photo" },
-                            contentScale = ContentScale.Crop,
-                            onImageLoaded = { w, h ->
-                                if (w > 0 && h > 0) {
-                                    val r = w.toFloat() / h.toFloat()
-                                    if (kotlin.math.abs(r - natRatio) > 0.02f) natRatio = r
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        if (onRemoveAt != null) {
-                            RemoveMediaChip(
-                                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-                                onClick = { onRemoveAt(0) },
+                val singleMinH = minOf(if (flush) 110.dp else 150.dp, singleMaxH)
+                Box(
+                    modifier = frameMod
+                        .layout { measurable, constraints ->
+                            val w = if (constraints.hasBoundedWidth) constraints.maxWidth else 320.dp.roundToPx()
+                            val minH = singleMinH.roundToPx()
+                            val maxH = singleMaxH.roundToPx().coerceAtLeast(minH)
+                            val desiredH = if (w > 0 && clampedRatio > 0f) {
+                                (w / clampedRatio).roundToInt().coerceIn(minH, maxH)
+                            } else {
+                                maxH
+                            }
+                            val h = desiredH.coerceIn(
+                                constraints.minHeight,
+                                constraints.maxHeight.coerceAtLeast(constraints.minHeight),
                             )
+                            val placeable = measurable.measure(Constraints.fixed(w, h))
+                            layout(placeable.width, placeable.height) {
+                                placeable.placeRelative(0, 0)
+                            }
                         }
+                        .background(p.bgSubtle)
+                        .clickable(enabled = onRemoveAt == null || onItemClick != null) { handleTileTap(0) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KruzMediaImage(
+                        resId = media[0].resId,
+                        url = media[0].url,
+                        contentDescription = media[0].altText.ifBlank { "Photo" },
+                        contentScale = ContentScale.Crop,
+                        onImageLoaded = { w, h ->
+                            if (w > 0 && h > 0) {
+                                val r = w.toFloat() / h.toFloat()
+                                if (kotlin.math.abs(r - natRatio) > 0.02f) natRatio = r
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (onRemoveAt != null) {
+                        RemoveMediaChip(
+                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                            onClick = { onRemoveAt(0) },
+                        )
                     }
                 }
             }
@@ -1253,19 +1266,32 @@ fun KruzMediaGrid(
                     }
                 } else {
                     // X-style 2-up tall side-by-side portrait cards (~7:8 per tile, 4dp gap, 16dp outer corners)
-                    BoxWithConstraints(modifier = frameMod) {
-                        val twoUpH = if (maxWidth > 0.dp) {
-                            (maxWidth / 1.45f).coerceIn(200.dp, minOf(effectiveMaxHeight, if (isWide) 360.dp else 300.dp))
-                        } else {
-                            minOf(effectiveMaxHeight, 260.dp)
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().height(twoUpH),
-                            horizontalArrangement = Arrangement.spacedBy(gutter),
-                        ) {
-                            MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
-                            MediaTile(media[1], 1, Modifier.weight(1f).fillMaxHeight())
-                        }
+                    val twoUpMaxH = minOf(effectiveMaxHeight, if (isWide) 360.dp else 300.dp)
+                    val twoUpMinH = minOf(200.dp, twoUpMaxH)
+                    Row(
+                        modifier = frameMod
+                            .layout { measurable, constraints ->
+                                val w = if (constraints.hasBoundedWidth) constraints.maxWidth else 320.dp.roundToPx()
+                                val minH = twoUpMinH.roundToPx()
+                                val maxH = twoUpMaxH.roundToPx().coerceAtLeast(minH)
+                                val desiredH = if (w > 0) {
+                                    (w / 1.45f).roundToInt().coerceIn(minH, maxH)
+                                } else {
+                                    minOf(effectiveMaxHeight, 260.dp).roundToPx().coerceIn(minH, maxH)
+                                }
+                                val h = desiredH.coerceIn(
+                                    constraints.minHeight,
+                                    constraints.maxHeight.coerceAtLeast(constraints.minHeight),
+                                )
+                                val placeable = measurable.measure(Constraints.fixed(w, h))
+                                layout(placeable.width, placeable.height) {
+                                    placeable.placeRelative(0, 0)
+                                }
+                            },
+                        horizontalArrangement = Arrangement.spacedBy(gutter),
+                    ) {
+                        MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
+                        MediaTile(media[1], 1, Modifier.weight(1f).fillMaxHeight())
                     }
                 }
             }
@@ -1299,45 +1325,40 @@ fun KruzMediaGrid(
                     }
                 } else {
                     // Modern X-style horizontal scrollable multi-media carousel (3+ items) with peek of next card
-                    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-                        val cardW = if (maxWidth > 0.dp) {
-                            (maxWidth * 0.72f).coerceIn(200.dp, if (isWide) 320.dp else 280.dp)
-                        } else {
-                            240.dp
-                        }
-                        val cardH = minOf(effectiveMaxHeight, (cardW * 1.15f).coerceIn(230.dp, if (isWide) 360.dp else 320.dp))
-                        val carouselState = androidx.compose.foundation.lazy.rememberLazyListState()
-                        val flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(lazyListState = carouselState)
-                        androidx.compose.foundation.lazy.LazyRow(
-                            state = carouselState,
-                            flingBehavior = flingBehavior,
-                            horizontalArrangement = Arrangement.spacedBy(gutter),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            items(media.size, key = { idx -> "${media[idx].url.orEmpty()}-${media[idx].resId ?: 0}-$idx" }) { idx ->
-                                val itemShape = RoundedCornerShape(14.dp)
-                                Box(
-                                    modifier = Modifier
-                                        .width(cardW)
-                                        .height(cardH)
-                                        .clip(itemShape)
-                                        .border(1.dp, p.borderHairline, itemShape),
-                                ) {
-                                    MediaTile(media[idx], idx, Modifier.fillMaxSize())
-                                    if (media.size > 1) {
-                                        Text(
-                                            "${idx + 1}/${media.size}",
-                                            color = Color.White,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(8.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0x99000000))
-                                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                                        )
-                                    }
+                    val availW = (LocalConfiguration.current.screenWidthDp.dp - if (isWide) 120.dp else 72.dp).coerceAtLeast(220.dp)
+                    val cardW = (availW * 0.72f).coerceIn(200.dp, if (isWide) 320.dp else 280.dp)
+                    val cardH = minOf(effectiveMaxHeight, (cardW * 1.15f).coerceIn(230.dp, if (isWide) 360.dp else 320.dp))
+                    val carouselState = androidx.compose.foundation.lazy.rememberLazyListState()
+                    val flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(lazyListState = carouselState)
+                    androidx.compose.foundation.lazy.LazyRow(
+                        state = carouselState,
+                        flingBehavior = flingBehavior,
+                        horizontalArrangement = Arrangement.spacedBy(gutter),
+                        modifier = modifier.fillMaxWidth(),
+                    ) {
+                        items(media.size, key = { idx -> "${media[idx].url.orEmpty()}-${media[idx].resId ?: 0}-$idx" }) { idx ->
+                            val itemShape = RoundedCornerShape(14.dp)
+                            Box(
+                                modifier = Modifier
+                                    .width(cardW)
+                                    .height(cardH)
+                                    .clip(itemShape)
+                                    .border(1.dp, p.borderHairline, itemShape),
+                            ) {
+                                MediaTile(media[idx], idx, Modifier.fillMaxSize())
+                                if (media.size > 1) {
+                                    Text(
+                                        "${idx + 1}/${media.size}",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(8.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x99000000))
+                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
                                 }
                             }
                         }

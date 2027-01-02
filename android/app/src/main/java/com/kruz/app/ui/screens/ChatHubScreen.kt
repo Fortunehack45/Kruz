@@ -887,7 +887,11 @@ fun ChatHubScreen(
             }
         }
         val totalItems = messages.size + 2
-        val imeBottomPx = WindowInsets.ime.getBottom(LocalDensity.current)
+        val chatDensity = LocalDensity.current
+        val chatImeInsets = WindowInsets.ime
+        val chatImeOpen by remember(chatImeInsets, chatDensity) {
+            derivedStateOf { chatImeInsets.getBottom(chatDensity) > 0 }
+        }
         var prevMsgCount by remember(roomKey) { mutableIntStateOf(messages.size) }
 
         val showScrollToBottom by remember(totalItems, initialScrollTop) {
@@ -914,8 +918,8 @@ fun ChatHubScreen(
             }
             prevMsgCount = messages.size
         }
-        LaunchedEffect(imeBottomPx) {
-            if (imeBottomPx > 0 && !showScrollToBottom && totalItems > 0) {
+        LaunchedEffect(chatImeOpen) {
+            if (chatImeOpen && !showScrollToBottom && totalItems > 0) {
                 listState.animateScrollToItem(totalItems - 1)
             }
         }

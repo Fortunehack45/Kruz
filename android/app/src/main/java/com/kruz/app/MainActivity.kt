@@ -1335,7 +1335,9 @@ fun KruzAppRoot(
 
     LaunchedEffect(Unit) {
         if (!isRobolectric && com.kruz.app.update.KruzAppUpdater.isSupported) {
-            val pending = com.kruz.app.update.KruzAppUpdater.getPendingDownloadedUpdate(ctx)
+            val pending = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.kruz.app.update.KruzAppUpdater.getPendingDownloadedUpdate(ctx)
+            }
             if (pending != null) {
                 if (com.kruz.app.update.KruzAppUpdater.canInstallPackages(ctx)) {
                     appUpdateState = com.kruz.app.update.KruzUpdateState.ReadyToInstall(pending.info, pending.filePath)
@@ -1361,7 +1363,9 @@ fun KruzAppRoot(
             delay(2500L)
             val result = com.kruz.app.update.KruzAppUpdater.checkForUpdate(ctx, force = false)
             if (result is com.kruz.app.update.KruzUpdateState.Available) {
-                val cached = com.kruz.app.update.KruzAppUpdater.getPendingDownloadedUpdate(ctx)
+                val cached = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.kruz.app.update.KruzAppUpdater.getPendingDownloadedUpdate(ctx)
+                }
                 appUpdateState = if (cached != null && cached.info.versionCode == result.info.versionCode) {
                     if (com.kruz.app.update.KruzAppUpdater.canInstallPackages(ctx)) {
                         com.kruz.app.update.KruzUpdateState.ReadyToInstall(cached.info, cached.filePath)
@@ -3580,8 +3584,11 @@ fun KruzAppRoot(
         chatInputBg = animChatInputBg,
         chatCardBg = animChatCardBg,
     )
-    val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val density = LocalDensity.current
+    val imeInsets = WindowInsets.ime
+    val imeOpen by remember(imeInsets, density) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
     val layoutInfo = rememberKruzLayoutInfo(ctx as? android.app.Activity)
     val isCompact = layoutInfo.widthClass == KruzWidthClass.COMPACT
     val isMedium = layoutInfo.widthClass == KruzWidthClass.MEDIUM
@@ -3649,13 +3656,14 @@ fun KruzAppRoot(
     val view = LocalView.current
     val darkOverlayOpen = isFullBleed || openStoryIdx != null || showStoryComposer || (activeSpace != null && spaceExpanded) || (showCompose && composeInitialMode == "Reel")
     val useLightSystemBars = !palette.isDark && !darkOverlayOpen
+    val useLightNavBars = !palette.isDark && !isFullBleed
     if (!view.isInEditMode) {
-        SideEffect {
+        LaunchedEffect(view, useLightSystemBars, useLightNavBars) {
             val activity = view.context as? android.app.Activity
             if (activity != null) {
                 val controller = WindowCompat.getInsetsController(activity.window, view)
                 controller.isAppearanceLightStatusBars = useLightSystemBars
-                controller.isAppearanceLightNavigationBars = !palette.isDark && !isFullBleed
+                controller.isAppearanceLightNavigationBars = useLightNavBars
             }
         }
     }
@@ -6661,7 +6669,8 @@ fun KruzAppRoot(
                         )
                     }
 
-                    val floatElseBottomBar = isCompact && !isThreadOpen && !isChatRoomOpen && !reelsCommentOpen && !imeOpen
+                    val useElseHaze = isCompact && !isThreadOpen && !isChatRoomOpen && !reelsCommentOpen
+                    val floatElseBottomBar = useElseHaze && !imeOpen
                     val elseBottomInset = if (floatElseBottomBar) bottomBarHeightDp else 0.dp
 
                     val renderBottomChrome: @Composable (HazeState?) -> Unit = { hz ->
@@ -6800,7 +6809,7 @@ fun KruzAppRoot(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .then(if (floatElseBottomBar) Modifier.haze(state = chromeHazeState) else Modifier),
+                                .then(if (useElseHaze) Modifier.haze(state = chromeHazeState) else Modifier),
                         ) {
                             if (isCompact && !isFullBleed && !isThreadOpen && activeTab != KruzTab.CHAT) {
                                 renderTopBar(null)
@@ -10200,7 +10209,9 @@ fun KruzAppRoot(
                                         val res = com.kruz.app.update.KruzAppUpdater.checkForUpdate(ctx, force = true)
                                         when (res) {
                                             is com.kruz.app.update.KruzUpdateState.Available -> {
-                                                val cached = com.kruz.app.update.KruzAppUpdater.getPendingDownloadedUpdate(ctx)
+                                                val cached = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                    com.kruz.app.update.KruzAppUpdater.getPendingDownloadedUpdate(ctx)
+                                                }
                                                 appUpdateState = if (cached != null && cached.info.versionCode == res.info.versionCode) {
                                                     if (com.kruz.app.update.KruzAppUpdater.canInstallPackages(ctx)) {
                                                         com.kruz.app.update.KruzUpdateState.ReadyToInstall(cached.info, cached.filePath)
@@ -10611,7 +10622,7 @@ fun KruzAppRoot(
                                         affiliatedOrgAvatarUrl = if (sqTarget.anonymousMask) null else sqTarget.affiliatedOrgAvatarUrl,
                                         timeAgo = sqTarget.timeAgo,
                                         timestampFull = sqTarget.timeAgo,
-                                        body = "${sqTarget.title}\n${sqTarget.body}",
+                                        body = listOf(sqTarget.title, sqTarget.body).filter { it.isNotBlank() }.joinToString("\n"),
                                         imageRes = sqTarget.imageRes,
                                         mediaItems = sqTarget.mediaItems,
                                         views = sqTarget.score * 14,

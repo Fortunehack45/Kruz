@@ -18,8 +18,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,13 +115,32 @@ fun KruzThreadPreviewRail(
             val partText = if (idx == 0 && linkPreview != null) kruzStripPreviewUrl(part.body, linkPreview) else part.body
             val partMedia = part.mediaUrls.map { u -> PostMediaItem(url = u, isVideo = videoExt.containsMatchIn(u)) }
 
+            val avatarSize = if (idx == 0) 38.dp else 30.dp
+            val railColor = p.borderStrong
             Row(
-                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        if (hasLineBelow) {
+                            val railX = 19.dp.toPx()
+                            val startY = (avatarSize + 4.dp).toPx()
+                            val endY = size.height - 4.dp.toPx()
+                            if (endY > startY) {
+                                drawLine(
+                                    color = railColor,
+                                    start = Offset(railX, startY),
+                                    end = Offset(railX, endY),
+                                    strokeWidth = 2.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                        }
+                    },
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(
-                    modifier = Modifier.width(38.dp).fillMaxHeight(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                Box(
+                    modifier = Modifier.width(38.dp),
+                    contentAlignment = Alignment.TopCenter,
                 ) {
                     KruzAvatar(
                         initials = initials,
@@ -126,19 +148,8 @@ fun KruzThreadPreviewRail(
                         avatarUrl = authorAvatarUrl,
                         isSquare = authorIsSquare,
                         isSelfAvatar = true,
-                        size = if (idx == 0) 38.dp else 30.dp,
+                        size = avatarSize,
                     )
-                    if (hasLineBelow) {
-                        Box(
-                            modifier = Modifier
-                                .padding(vertical = 4.dp)
-                                .width(2.dp)
-                                .weight(1f)
-                                .heightIn(min = 16.dp)
-                                .clip(CircleShape)
-                                .background(p.borderStrong),
-                        )
-                    }
                 }
 
                 Column(

@@ -28,7 +28,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -1340,26 +1342,34 @@ fun ComposeScreen(
                         threadItems.forEachIndexed { idx, item ->
                             val isActive = idx == safeActiveIdx
                             val dimAlpha = if (threadItems.size > 1 && !isActive) 0.58f else 1f
+                            val avatarSize = if (idx == 0) 40.dp else 34.dp
+                            val railColor = p.borderStrong
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(IntrinsicSize.Min)
+                                    .drawBehind {
+                                        val railX = 20.dp.toPx()
+                                        val startY = (avatarSize + 6.dp).toPx()
+                                        val endY = size.height - 4.dp.toPx()
+                                        if (endY > startY) {
+                                            drawLine(
+                                                color = railColor,
+                                                start = Offset(railX, startY),
+                                                end = Offset(railX, endY),
+                                                strokeWidth = 2.dp.toPx(),
+                                                cap = StrokeCap.Round,
+                                            )
+                                        }
+                                    }
                                     .alpha(dimAlpha)
                                     .clickable { activeThreadIdx = idx },
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Column(
-                                    modifier = Modifier.width(40.dp).fillMaxHeight(),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                Box(
+                                    modifier = Modifier.width(40.dp),
+                                    contentAlignment = Alignment.TopCenter,
                                 ) {
-                                    KruzAvatar(selfInitials, 0xFF2E323B, userAvatarRes, isSelfAvatar = true, size = if (idx == 0) 40.dp else 34.dp)
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(top = 6.dp, bottom = 4.dp)
-                                            .width(2.dp)
-                                            .weight(1f)
-                                            .background(p.borderStrong, CircleShape),
-                                    )
+                                    KruzAvatar(selfInitials, 0xFF2E323B, userAvatarRes, isSelfAvatar = true, size = avatarSize)
                                 }
 
                                 Column(
