@@ -579,7 +579,7 @@ fun KruzGifEmojiSheet(
                                     activeTab = id
                                     skinTonePopup = null
                                 }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                                .padding(horizontal = 11.dp, vertical = 7.dp),
                         ) {
                             Text(
                                 label,
@@ -652,6 +652,7 @@ fun KruzGifEmojiSheet(
                         searchQuery = searchQuery,
                         onSelectSticker = onSelectSticker,
                         onToast = onToast,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
                     )
                 }
             }

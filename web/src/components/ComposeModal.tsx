@@ -1444,9 +1444,9 @@ export function ComposeModal({
                               </div>
                             )}
                             {quotedPost.mediaItems?.length ? (
-                              <MediaGrid media={quotedPost.mediaItems} maxHeight={200} flush />
+                              <MediaGrid media={quotedPost.mediaItems} maxHeight={155} flush />
                             ) : quotedPost.imageUrl ? (
-                              <MediaGrid media={[{ url: quotedPost.imageUrl, type: 'image' }]} maxHeight={200} flush />
+                              <MediaGrid media={[{ url: quotedPost.imageUrl, type: 'image' }]} maxHeight={155} flush />
                             ) : null}
                           </div>
                         )}

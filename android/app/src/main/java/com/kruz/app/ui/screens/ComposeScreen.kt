@@ -2115,7 +2115,7 @@ private fun ComposeQuotedPostPreview(quotedPost: PulsePostItem) {
         }
         val previewMedia = quotedPost.effectiveMedia
         if (previewMedia.isNotEmpty()) {
-            KruzMediaGrid(media = previewMedia, maxHeightDp = 200.dp, flush = true)
+            KruzMediaGrid(media = previewMedia, maxHeightDp = 150.dp, flush = true)
         }
     }
 }

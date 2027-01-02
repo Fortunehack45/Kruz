@@ -1,6 +1,9 @@
 import Foundation
 import SwiftUI
 import PhotosUI
+import AVFoundation
+import ImageIO
+import UniformTypeIdentifiers
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -17,6 +20,63 @@ public struct KruzStickerItem: Identifiable, Hashable {
     public var usageCount: Int = 0
     public var isSaved: Bool = false
     public var isMine: Bool = false
+}
+
+public struct KruzPickedStickerVideo: Transferable {
+    public let url: URL
+
+    public static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { movie in
+            SentTransferredFile(movie.url)
+        } importing: { received in
+            let ext = received.file.pathExtension.isEmpty ? "mp4" : received.file.pathExtension
+            let dest = FileManager.default.temporaryDirectory
+                .appendingPathComponent("kruz_stk_\(UUID().uuidString).\(ext)")
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.copyItem(at: received.file, to: dest)
+            return Self(url: dest)
+        }
+    }
+}
+
+public struct KruzStickerMediaView: View {
+    public let urlString: String
+    public var isAnimated: Bool = false
+
+    public init(urlString: String, isAnimated: Bool = false) {
+        self.urlString = urlString
+        self.isAnimated = isAnimated
+    }
+
+    private var looksAnimated: Bool {
+        if isAnimated { return true }
+        let clean = urlString.components(separatedBy: "?").first?.lowercased() ?? ""
+        return clean.hasSuffix(".gif")
+    }
+
+    public var body: some View {
+        #if canImport(UIKit)
+        if looksAnimated {
+            KruzAnimatedGifView(urlString: urlString, contentMode: .scaleAspectFit)
+        } else {
+            AsyncImage(url: URL(string: urlString)) { phase in
+                if let img = phase.image {
+                    img.resizable().scaledToFit()
+                } else {
+                    Color.clear
+                }
+            }
+        }
+        #else
+        AsyncImage(url: URL(string: urlString)) { phase in
+            if let img = phase.image {
+                img.resizable().scaledToFit()
+            } else {
+                Color.clear
+            }
+        }
+        #endif
+    }
 }
 
 @MainActor
@@ -99,7 +159,7 @@ public struct KruzStickerTabContent: View {
                             Text("Create sticker")
                                 .font(.system(size: 14, weight: .heavy))
                                 .foregroundColor(palette.inkPrimary)
-                            Text("Turn any photo into a sticker — free for everyone")
+                            Text("Turn any photo or short video (up to 10s) into a sticker — free for everyone")
                                 .font(.system(size: 11.5))
                                 .foregroundColor(palette.inkMuted)
                         }
@@ -124,16 +184,21 @@ public struct KruzStickerTabContent: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
                         ForEach(filteredMine) { st in
                             Button { onSelectSticker(st) } label: {
-                                AsyncImage(url: URL(string: st.imageUrl)) { phase in
-                                    if let img = phase.image {
-                                        img.resizable().scaledToFit()
-                                    } else {
-                                        Color.clear
+                                ZStack(alignment: .bottomTrailing) {
+                                    KruzStickerMediaView(urlString: st.imageUrl, isAnimated: st.isAnimated)
+                                        .frame(height: 76)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(6)
+                                    if st.isAnimated {
+                                        Text("GIF")
+                                            .font(.system(size: 8, weight: .heavy))
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.7)))
+                                            .padding(4)
                                     }
                                 }
-                                .frame(height: 76)
-                                .frame(maxWidth: .infinity)
-                                .padding(6)
                                 .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgCard))
                             }
                             .buttonStyle(.plain)
@@ -156,16 +221,21 @@ public struct KruzStickerTabContent: View {
                                     }
                                 }
                             } label: {
-                                AsyncImage(url: URL(string: st.imageUrl)) { phase in
-                                    if let img = phase.image {
-                                        img.resizable().scaledToFit()
-                                    } else {
-                                        Color.clear
+                                ZStack(alignment: .bottomTrailing) {
+                                    KruzStickerMediaView(urlString: st.imageUrl, isAnimated: st.isAnimated)
+                                        .frame(height: 76)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(6)
+                                    if st.isAnimated {
+                                        Text("GIF")
+                                            .font(.system(size: 8, weight: .heavy))
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.7)))
+                                            .padding(4)
                                     }
                                 }
-                                .frame(height: 76)
-                                .frame(maxWidth: .infinity)
-                                .padding(6)
                                 .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgCard))
                             }
                             .buttonStyle(.plain)
@@ -193,6 +263,12 @@ public struct KruzStickerCreatorSheet: View {
 
     @State private var pickedItem: PhotosPickerItem? = nil
     @State private var sourceData: Data? = nil
+    @State private var pickedVideoUrl: URL? = nil
+    @State private var isVideo: Bool = false
+    @State private var videoDurationSec: Double = 0
+    @State private var trimStartSec: Double = 0
+    @State private var clipDurationSec: Double = 10
+    @State private var videoPreviewFrame: Data? = nil
     @State private var shape: String = "rounded"
     @State private var whiteBorder: Bool = true
     @State private var caption: String = ""
@@ -200,95 +276,183 @@ public struct KruzStickerCreatorSheet: View {
 
     public var body: some View {
         NavigationStack {
-            VStack(spacing: 14) {
-                PhotosPicker(selection: $pickedItem, matching: .images) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 18)
-                            .fill(palette.bgCard)
-                            .frame(width: 176, height: 176)
-                        #if canImport(UIKit)
-                        if let data = sourceData, let uiImg = renderStickerImage(data: data, shape: shape, whiteBorder: whiteBorder, caption: caption) {
-                            Image(uiImage: uiImg)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 164, height: 164)
-                        } else {
-                            VStack(spacing: 8) {
-                                Image(systemName: "photo.badge.plus")
-                                    .font(.system(size: 28))
-                                    .foregroundColor(palette.brand)
-                                Text("Tap to pick photo")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(palette.inkSecondary)
+            ScrollView {
+                VStack(spacing: 14) {
+                    PhotosPicker(selection: $pickedItem, matching: .any(of: [.images, .videos])) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 18)
+                                .fill(palette.bgCard)
+                                .frame(width: 176, height: 176)
+                            #if canImport(UIKit)
+                            if let data = isVideo ? videoPreviewFrame : sourceData,
+                               let uiImg = renderStickerImage(data: data, sizePx: 384, shape: shape, whiteBorder: whiteBorder, caption: caption) {
+                                Image(uiImage: uiImg)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 164, height: 164)
+                                if isVideo {
+                                    VStack {
+                                        Text(String(format: "ANIMATED · %.1fs", clipDurationSec))
+                                            .font(.system(size: 9.5, weight: .heavy))
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Capsule().fill(Color.black.opacity(0.75)))
+                                            .padding(.top, 8)
+                                        Spacer()
+                                    }
+                                    .frame(width: 176, height: 176)
+                                }
+                            } else {
+                                VStack(spacing: 6) {
+                                    Image(systemName: "photo.badge.plus")
+                                        .font(.system(size: 28))
+                                        .foregroundColor(palette.brand)
+                                    Text("Tap to pick photo or video")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundColor(palette.inkSecondary)
+                                        .multilineTextAlignment(.center)
+                                    Text("Videos up to 10s")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(palette.inkMuted)
+                                }
+                                .padding(12)
+                            }
+                            #endif
+                        }
+                    }
+                    .onChange(of: pickedItem) { item in
+                        Task {
+                            guard let item else { return }
+                            if let movie = try? await item.loadTransferable(type: KruzPickedStickerVideo.self) {
+                                let asset = AVURLAsset(url: movie.url)
+                                let dur = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) } ?? 0
+                                let safeClip = min(max(0.5, dur > 0 ? dur : 10), 10.0)
+                                let frameBytes = await extractVideoPreviewFrame(url: movie.url, atSec: 0)
+                                await MainActor.run {
+                                    pickedVideoUrl = movie.url
+                                    sourceData = nil
+                                    isVideo = true
+                                    videoDurationSec = max(0, dur)
+                                    trimStartSec = 0
+                                    clipDurationSec = safeClip
+                                    videoPreviewFrame = frameBytes
+                                }
+                            } else if let d = try? await item.loadTransferable(type: Data.self) {
+                                await MainActor.run {
+                                    pickedVideoUrl = nil
+                                    isVideo = false
+                                    videoPreviewFrame = nil
+                                    sourceData = d
+                                }
                             }
                         }
-                        #endif
                     }
-                }
-                .onChange(of: pickedItem) { item in
-                    Task {
-                        if let d = try? await item?.loadTransferable(type: Data.self) {
-                            await MainActor.run { sourceData = d }
+
+                    if isVideo && videoDurationSec > 10.0 {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Short video sticker (trim up to 10s)")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(palette.inkPrimary)
+                            Text(String(format: "Start: %.1fs", trimStartSec))
+                                .font(.system(size: 11))
+                                .foregroundColor(palette.inkMuted)
+                            Slider(value: $trimStartSec, in: 0...max(0.1, videoDurationSec - clipDurationSec))
+                                .tint(palette.brand)
+                                .onChange(of: trimStartSec) { val in
+                                    if let u = pickedVideoUrl {
+                                        Task {
+                                            let f = await extractVideoPreviewFrame(url: u, atSec: val)
+                                            await MainActor.run { videoPreviewFrame = f }
+                                        }
+                                    }
+                                }
+                            Text(String(format: "Length: %.1fs", clipDurationSec))
+                                .font(.system(size: 11))
+                                .foregroundColor(palette.inkMuted)
+                            Slider(value: $clipDurationSec, in: 1.0...10.0)
+                                .tint(palette.brand)
                         }
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgCard))
                     }
-                }
 
-                Picker("Shape", selection: $shape) {
-                    Text("Rounded").tag("rounded")
-                    Text("Circle").tag("circle")
-                    Text("Square").tag("square")
-                }
-                .pickerStyle(.segmented)
+                    Picker("Shape", selection: $shape) {
+                        Text("Rounded").tag("rounded")
+                        Text("Circle").tag("circle")
+                        Text("Square").tag("square")
+                    }
+                    .pickerStyle(.segmented)
 
-                Toggle("White sticker outline", isOn: $whiteBorder)
-                    .tint(palette.brand)
+                    Toggle("White sticker outline", isOn: $whiteBorder)
+                        .tint(palette.brand)
 
-                TextField("Optional sticker text (e.g. LMAO)", text: $caption)
-                    .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgCard))
+                    TextField("Optional sticker text (e.g. LMAO)", text: $caption)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgCard))
 
-                Button {
-                    guard let data = sourceData, !saving else { return }
-                    saving = true
-                    Task {
-                        var uploadBytes = data
-                        #if canImport(UIKit)
-                        if let img = renderStickerImage(data: data, shape: shape, whiteBorder: whiteBorder, caption: caption),
-                           let png = img.pngData() {
-                            uploadBytes = png
-                        }
-                        #endif
-                        if let url = await KruzBackendClient.shared.uploadMedia(
-                            folder: "stickers",
-                            fileName: "sticker_\(Int(Date().timeIntervalSince1970)).png",
-                            data: uploadBytes,
-                            contentType: "image/png"
-                        ),
-                           let created = await KruzBackendClient.shared.createSticker(
-                            imageUrl: url,
-                            title: String(caption.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40)),
-                            packName: "My Stickers"
-                           ) {
-                            await MainActor.run {
-                                saving = false
-                                onCreated(created)
+                    Button {
+                        guard (isVideo ? pickedVideoUrl != nil : sourceData != nil), !saving else { return }
+                        saving = true
+                        Task {
+                            var uploadBytes: Data? = nil
+                            var fileExt = "png"
+                            var mimeType = "image/png"
+                            var animatedFlag = false
+
+                            #if canImport(UIKit)
+                            if isVideo, let vUrl = pickedVideoUrl {
+                                uploadBytes = await encodeVideoStickerGif(
+                                    url: vUrl,
+                                    startSec: trimStartSec,
+                                    clipSec: clipDurationSec,
+                                    shape: shape,
+                                    whiteBorder: whiteBorder,
+                                    caption: caption
+                                )
+                                fileExt = "gif"
+                                mimeType = "image/gif"
+                                animatedFlag = true
+                            } else if let data = sourceData,
+                                      let img = renderStickerImage(data: data, sizePx: 512, shape: shape, whiteBorder: whiteBorder, caption: caption),
+                                      let png = img.pngData() {
+                                uploadBytes = png
                             }
-                        } else {
-                            await MainActor.run { saving = false }
+                            #endif
+
+                            if let bytes = uploadBytes,
+                               let url = await KruzBackendClient.shared.uploadMedia(
+                                folder: "stickers",
+                                fileName: "sticker_\(Int(Date().timeIntervalSince1970)).\(fileExt)",
+                                data: bytes,
+                                contentType: mimeType
+                               ),
+                               let created = await KruzBackendClient.shared.createSticker(
+                                imageUrl: url,
+                                title: String(caption.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40)),
+                                packName: "My Stickers",
+                                isAnimated: animatedFlag
+                               ) {
+                                await MainActor.run {
+                                    saving = false
+                                    onCreated(created)
+                                }
+                            } else {
+                                await MainActor.run { saving = false }
+                            }
                         }
+                    } label: {
+                        Text(saving ? "Saving..." : "Save to My Stickers")
+                            .font(.system(size: 14, weight: .heavy))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Capsule().fill(((isVideo ? pickedVideoUrl != nil : sourceData != nil) && !saving) ? palette.brand : palette.bgCard))
                     }
-                } label: {
-                    Text(saving ? "Saving..." : "Save to My Stickers")
-                        .font(.system(size: 14, weight: .heavy))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(Capsule().fill(sourceData != nil && !saving ? palette.brand : palette.bgCard))
+                    .disabled((isVideo ? pickedVideoUrl == nil : sourceData == nil) || saving)
                 }
-                .disabled(sourceData == nil || saving)
-                Spacer()
+                .padding(18)
             }
-            .padding(18)
             .background(palette.bgCanvas)
             .navigationTitle("Create Sticker")
             .navigationBarTitleDisplayMode(.inline)
@@ -300,22 +464,77 @@ public struct KruzStickerCreatorSheet: View {
     }
 
     #if canImport(UIKit)
-    private func renderStickerImage(data: Data, shape: String, whiteBorder: Bool, caption: String) -> UIImage? {
+    private func extractVideoPreviewFrame(url: URL, atSec: Double) async -> Data? {
+        let asset = AVURLAsset(url: url)
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 512, height: 512)
+        let cm = CMTime(seconds: max(0, atSec), preferredTimescale: 600)
+        guard let cg = try? gen.copyCGImage(at: cm, actualTime: nil) else { return nil }
+        return UIImage(cgImage: cg).jpegData(compressionQuality: 0.85)
+    }
+
+    private func encodeVideoStickerGif(
+        url: URL,
+        startSec: Double,
+        clipSec: Double,
+        shape: String,
+        whiteBorder: Bool,
+        caption: String
+    ) async -> Data? {
+        let safeClip = min(max(0.5, clipSec), 10.0)
+        let frameCount = max(8, min(48, Int(round(safeClip * 6.0))))
+        let delay = max(0.06, min(0.25, safeClip / Double(frameCount)))
+        let asset = AVURLAsset(url: url)
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 320, height: 320)
+        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.08, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = CMTime(seconds: 0.08, preferredTimescale: 600)
+
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.gif.identifier as CFString, frameCount, nil) else {
+            return nil
+        }
+        let fileProps: [CFString: Any] = [
+            kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]
+        ]
+        CGImageDestinationSetProperties(dest, fileProps as CFDictionary)
+        var written = 0
+        for i in 0..<frameCount {
+            let t = max(0, startSec) + (Double(i) / Double(frameCount)) * safeClip
+            let cm = CMTime(seconds: t, preferredTimescale: 600)
+            guard let cg = try? gen.copyCGImage(at: cm, actualTime: nil),
+                  let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8),
+                  let styled = renderStickerImage(data: jpeg, sizePx: 240, shape: shape, whiteBorder: whiteBorder, caption: caption),
+                  let frameCg = styled.cgImage else { continue }
+            let frameProps: [CFString: Any] = [
+                kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: delay]
+            ]
+            CGImageDestinationAddImage(dest, frameCg, frameProps as CFDictionary)
+            written += 1
+        }
+        guard written > 0, CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
+    }
+
+    private func renderStickerImage(data: Data, sizePx: CGFloat, shape: String, whiteBorder: Bool, caption: String) -> UIImage? {
         guard let src = UIImage(data: data) else { return nil }
-        let size = CGSize(width: 512, height: 512)
-        let margin: CGFloat = 20
-        let stroke: CGFloat = whiteBorder ? 14 : 0
+        let s = sizePx / 512.0
+        let size = CGSize(width: sizePx, height: sizePx)
+        let margin: CGFloat = 20.0 * s
+        let stroke: CGFloat = whiteBorder ? (14.0 * s) : 0
         let inset = margin + stroke
         let format = UIGraphicsImageRendererFormat()
         format.opaque = false
         format.scale = 1
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
-            let borderRect = CGRect(x: margin, y: margin, width: 512 - margin * 2, height: 512 - margin * 2)
-            let clipRect = CGRect(x: inset, y: inset, width: 512 - inset * 2, height: 512 - inset * 2)
+            let borderRect = CGRect(x: margin, y: margin, width: sizePx - margin * 2, height: sizePx - margin * 2)
+            let clipRect = CGRect(x: inset, y: inset, width: sizePx - inset * 2, height: sizePx - inset * 2)
             let pathFor: (CGRect) -> UIBezierPath = { r in
                 if shape == "circle" { return UIBezierPath(ovalIn: r) }
-                if shape == "square" { return UIBezierPath(roundedRect: r, cornerRadius: 18) }
-                return UIBezierPath(roundedRect: r, cornerRadius: 76)
+                if shape == "square" { return UIBezierPath(roundedRect: r, cornerRadius: 18 * s) }
+                return UIBezierPath(roundedRect: r, cornerRadius: 76 * s)
             }
             if whiteBorder {
                 UIColor.white.setFill()
@@ -323,7 +542,7 @@ public struct KruzStickerCreatorSheet: View {
             }
             ctx.cgContext.saveGState()
             pathFor(clipRect).addClip()
-            let scale = max(clipRect.width / src.size.width, clipRect.height / src.size.height)
+            let scale = max(clipRect.width / max(1, src.size.width), clipRect.height / max(1, src.size.height))
             let drawW = src.size.width * scale
             let drawH = src.size.height * scale
             let drawRect = CGRect(
@@ -338,14 +557,14 @@ public struct KruzStickerCreatorSheet: View {
             let clean = String(caption.trimmingCharacters(in: .whitespacesAndNewlines).prefix(26))
             if !clean.isEmpty {
                 let attrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 48, weight: .heavy),
+                    .font: UIFont.systemFont(ofSize: 48 * s, weight: .heavy),
                     .foregroundColor: UIColor.white,
                     .strokeColor: UIColor.black,
                     .strokeWidth: -4.0,
                 ]
                 let str = NSAttributedString(string: clean, attributes: attrs)
                 let sz = str.size()
-                str.draw(at: CGPoint(x: (512 - sz.width) / 2, y: 512 - margin - sz.height - 16))
+                str.draw(at: CGPoint(x: (sizePx - sz.width) / 2, y: sizePx - margin - sz.height - (16 * s)))
             }
         }
     }
@@ -372,11 +591,8 @@ public struct KruzStickerInfoSheet: View {
 
     public var body: some View {
         VStack(spacing: 14) {
-            AsyncImage(url: URL(string: imageUrl)) { phase in
-                if let img = phase.image { img.resizable().scaledToFit() }
-                else { ProgressView() }
-            }
-            .frame(width: 156, height: 156)
+            KruzStickerMediaView(urlString: imageUrl)
+                .frame(width: 156, height: 156)
 
             Text(title.isEmpty ? (packName.isEmpty ? "Sticker" : packName) : title)
                 .font(.system(size: 16, weight: .heavy))

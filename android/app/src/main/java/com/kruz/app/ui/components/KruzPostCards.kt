@@ -176,6 +176,7 @@ fun EmbeddedQuoteCard(
     quote: QuotedPostSnapshot,
     currentUserId: String? = null,
     activeSpaceId: String? = null,
+    compactMedia: Boolean = false,
     onJoinSpace: (com.kruz.app.model.SpaceItem) -> Unit = {},
     onStartScheduledSpace: (com.kruz.app.model.SpaceItem) -> Unit = {},
     onToggleSpaceReminder: (com.kruz.app.model.SpaceItem) -> Unit = {},
@@ -206,10 +207,10 @@ fun EmbeddedQuoteCard(
                 .padding(
                     start = 12.dp,
                     end = 12.dp,
-                    top = 11.dp,
-                    bottom = if (qMedia.isNotEmpty()) 10.dp else 12.dp,
+                    top = if (qMedia.isNotEmpty()) 10.dp else 11.dp,
+                    bottom = if (qMedia.isNotEmpty()) 8.dp else 12.dp,
                 ),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(if (qMedia.isNotEmpty()) 5.dp else 6.dp),
         ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             KruzAvatar(
@@ -246,7 +247,7 @@ fun EmbeddedQuoteCard(
             )
         }
         if (quote.body.isNotBlank()) {
-            Text(quote.body, color = p.inkSecondary, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Text(quote.body, color = p.inkSecondary, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = if (qMedia.isNotEmpty()) 3 else 4, overflow = TextOverflow.Ellipsis)
         }
         if (quote.space != null) {
             KruzEmbeddedSpaceCard(
@@ -263,7 +264,7 @@ fun EmbeddedQuoteCard(
         if (qMedia.isNotEmpty()) {
             KruzMediaGrid(
                 media = qMedia,
-                maxHeightDp = 260.dp,
+                maxHeightDp = if (compactMedia) 148.dp else 180.dp,
                 flush = true,
                 postId = quote.id,
                 authorName = quote.authorName,
@@ -411,6 +412,7 @@ fun KruzPulsePostCard(
                 quote = part.quotedPost,
                 currentUserId = currentUserId,
                 activeSpaceId = activeSpaceId,
+                compactMedia = media.isNotEmpty(),
                 onJoinSpace = onJoinSpace,
                 onStartScheduledSpace = onStartScheduledSpace,
                 onToggleSpaceReminder = onToggleSpaceReminder,

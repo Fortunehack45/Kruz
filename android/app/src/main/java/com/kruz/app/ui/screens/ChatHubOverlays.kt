@@ -1055,6 +1055,7 @@ internal fun ChatMessageActionAndCallOverlays(
             val menuMsg = actionMenuMsgId?.let { id -> messages.find { it.id == id && !it.unsent } }
             if (menuMsg != null) {
                 val menuIsMine = menuMsg.sender == "me"
+                val menuIsSticker = menuMsg.mediaType == "sticker" || menuMsg.attachment?.kind == "sticker"
                 val menuAuthor = menuMsg.senderName ?: if (menuIsMine) currentUserName.ifBlank { "You" } else (openThread?.name ?: "Member")
                 Box(
                     modifier = Modifier
@@ -1108,7 +1109,10 @@ internal fun ChatMessageActionAndCallOverlays(
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                         ) {
                             Text(
-                                menuMsg.text.ifBlank { "Voice note (${menuMsg.voiceDuration ?: "0:18"})" },
+                                menuMsg.text.ifBlank {
+                                    if (menuIsSticker) menuMsg.attachment?.label?.ifBlank { "Sticker" } ?: "Sticker"
+                                    else "Voice note (${menuMsg.voiceDuration ?: "0:18"})"
+                                },
                                 color = if (menuIsMine) Color.White else p.inkPrimary,
                                 fontSize = 14.sp,
                                 maxLines = 3,
@@ -1264,7 +1268,7 @@ internal fun ChatMessageActionAndCallOverlays(
                                     Icon(KruzIcons.ChecksBold, contentDescription = null, tint = p.brand, modifier = Modifier.size(16.dp))
                                 }
                             }
-                            if (!menuMsg.isVoiceNote) {
+                            if (!menuMsg.isVoiceNote && !menuIsSticker) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1281,7 +1285,7 @@ internal fun ChatMessageActionAndCallOverlays(
                                     Icon(KruzIcons.LinkSimple, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(16.dp))
                                 }
                             }
-                            if (menuIsMine && !menuMsg.isVoiceNote && (menuMsg.createdAtIso.isBlank() || com.kruz.app.util.isWithinKruzEditWindow(menuMsg.createdAtIso))) {
+                            if (menuIsMine && !menuMsg.isVoiceNote && !menuIsSticker && (menuMsg.createdAtIso.isBlank() || com.kruz.app.util.isWithinKruzEditWindow(menuMsg.createdAtIso))) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

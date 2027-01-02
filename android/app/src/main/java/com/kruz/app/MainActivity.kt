@@ -3342,6 +3342,7 @@ fun KruzAppRoot(
                     rUnsent -> "Message unsent"
                     replyRefObj.optString("body").isNotBlank() -> replyRefObj.optString("body")
                     replyRefObj.optBoolean("is_voice_note", false) -> "Voice note"
+                    KruzSupabaseClient.optClean(replyRefObj, "media_type") == "sticker" -> "Sticker"
                     KruzSupabaseClient.optClean(replyRefObj, "media_type") == "video" -> "Video"
                     KruzSupabaseClient.optClean(replyRefObj, "media_type") == "image" -> "Photo"
                     else -> "Message"
@@ -3423,6 +3424,7 @@ fun KruzAppRoot(
                     subtitle = when {
                         last?.unsent == true -> "Message unsent"
                         last?.isVoiceNote == true -> "Voice note (${last.voiceDuration ?: "0:05"})"
+                        last?.mediaType == "sticker" || last?.attachment?.kind == "sticker" -> "Sticker"
                         last?.mediaType == "gif" -> "GIF"
                         last?.mediaType == "video" -> if (!last.text.isNullOrBlank()) last.text else "Video"
                         last?.mediaType == "image" -> if (!last.text.isNullOrBlank()) last.text else "Photo"
@@ -4241,6 +4243,7 @@ fun KruzAppRoot(
                                 rUnsent -> "Message unsent"
                                 rRaw.optString("body").isNotBlank() -> rRaw.optString("body")
                                 rRaw.optBoolean("is_voice_note", false) -> "Voice note"
+                                KruzSupabaseClient.optClean(rRaw, "media_type") == "sticker" -> "Sticker"
                                 KruzSupabaseClient.optClean(rRaw, "media_type") == "video" -> "Video"
                                 KruzSupabaseClient.optClean(rRaw, "media_type") == "image" -> "Photo"
                                 else -> "Message"
@@ -4358,6 +4361,7 @@ fun KruzAppRoot(
                     subtitle = when {
                         last?.unsent == true -> "Message unsent"
                         last?.isVoiceNote == true -> "Voice note (${last.voiceDuration ?: "0:05"})"
+                        last?.mediaType == "sticker" || last?.attachment?.kind == "sticker" -> "Sticker"
                         last?.mediaType == "gif" -> "GIF"
                         last?.mediaType == "video" -> if (!last.text.isNullOrBlank()) last.text else "Video"
                         last?.mediaType == "image" -> if (!last.text.isNullOrBlank()) last.text else "Photo"
@@ -4630,6 +4634,7 @@ fun KruzAppRoot(
                                         subtitle = when {
                                             unsent -> "Message unsent"
                                             newMsg.isVoiceNote -> "Voice note (${newMsg.voiceDuration ?: "0:05"})"
+                                            newMsg.mediaType == "sticker" || newMsg.attachment?.kind == "sticker" -> "Sticker"
                                             newMsg.mediaType == "gif" -> "GIF"
                                             newMsg.mediaType == "video" -> if (newMsg.text.isNotBlank()) newMsg.text else "Video"
                                             newMsg.mediaType == "image" -> if (newMsg.text.isNotBlank()) newMsg.text else "Photo"
@@ -7273,6 +7278,7 @@ fun KruzAppRoot(
                                             val nowIso = utcNowIso()
                                             val previewLabel = when {
                                                 isVoiceNote -> "Voice note (${voiceDuration ?: "0:01"})"
+                                                mediaType == "sticker" || attachment?.kind == "sticker" -> "Sticker"
                                                 mediaType == "gif" -> "GIF"
                                                 mediaType == "image" -> "Photo"
                                                 mediaType == "video" -> "Video"

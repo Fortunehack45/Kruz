@@ -440,11 +440,12 @@ export function PulseFeedView({
     ];
   };
 
-  const renderQuotedCard = (qp: NonNullable<PulsePost['quotedPost']>) => (
+  const renderQuotedCard = (qp: NonNullable<PulsePost['quotedPost']>, compactMedia = false) => (
     <EmbeddedQuoteCard
       quoted={qp}
       currentUserId={currentUserId}
       activeSpaceId={activeSpaceId}
+      compactMedia={compactMedia}
       onJoinSpace={onJoinSpace}
       onStartScheduledSpace={onStartScheduledSpace}
       onToggleSpaceReminder={onToggleSpaceReminder}
@@ -844,7 +845,7 @@ export function PulseFeedView({
           {extras?.quotedPost && (
             <div style={{ marginTop: 2, marginBottom: 8 }} onClick={(e) => e.stopPropagation()}>
               <div onClick={() => onOpenQuotedPost?.(extras.quotedPost!)} style={{ cursor: 'pointer' }}>
-                <EmbeddedQuoteCard quoted={extras.quotedPost} />
+                <EmbeddedQuoteCard quoted={extras.quotedPost} compactMedia={Boolean(extras?.mediaItems?.length)} />
               </div>
             </div>
           )}
@@ -1548,7 +1549,7 @@ export function PulseFeedView({
               />
             )}
 
-            {!focalReply && activePost.quotedPost && renderQuotedCard(activePost.quotedPost)}
+            {!focalReply && activePost.quotedPost && renderQuotedCard(activePost.quotedPost, Boolean(activePost.mediaItems?.length || activePost.imageUrl))}
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, color: 'var(--ink-muted)', paddingTop: 2 }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

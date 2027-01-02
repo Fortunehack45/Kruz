@@ -56,6 +56,114 @@ object KruzGifEncoder {
         return Triple(gifBytes, "image/gif", true)
     }
 
+    /**
+     * Memory-safe streaming GIF89a encoder with 2x2 Bayer ordered dithering.
+     * Reuses a single pixel/index buffer so long (up to 10s) animated video stickers
+     * stay well under 3 MB peak RAM.
+     */
+    fun encodeStreamingAnimatedGif(
+        width: Int,
+        height: Int,
+        frameCount: Int,
+        delayCs: Int,
+        onProgress: ((Int) -> Unit)? = null,
+        renderFrameAt: (Int) -> Bitmap?,
+    ): ByteArray? {
+        if (width <= 0 || height <= 0 || frameCount <= 0) return null
+        val safeDelay = delayCs.coerceIn(2, 200)
+        val out = ByteArrayOutputStream(64 * 1024)
+        out.write("GIF89a".toByteArray(Charsets.US_ASCII))
+        writeShort(out, width)
+        writeShort(out, height)
+        out.write(0xF7) // Global Color Table flag, 256 colors
+        out.write(0)    // Background color index (transparent)
+        out.write(0)    // Pixel aspect ratio
+
+        val palette = IntArray(256)
+        palette[0] = Color.TRANSPARENT
+        var idx = 1
+        for (r in 0..5) {
+            for (g in 0..5) {
+                for (b in 0..5) {
+                    if (idx < 256) palette[idx++] = Color.rgb(r * 51, g * 51, b * 51)
+                }
+            }
+        }
+        while (idx < 256) {
+            val v = ((idx - 217).coerceAtLeast(0) * 255) / 38
+            palette[idx++] = Color.rgb(v, v, v)
+        }
+        for (c in palette) {
+            out.write(Color.red(c))
+            out.write(Color.green(c))
+            out.write(Color.blue(c))
+        }
+
+        // Netscape 2.0 infinite loop extension
+        out.write(0x21)
+        out.write(0xFF)
+        out.write(11)
+        out.write("NETSCAPE2.0".toByteArray(Charsets.US_ASCII))
+        out.write(3)
+        out.write(1)
+        writeShort(out, 0)
+        out.write(0)
+
+        val pixels = IntArray(width * height)
+        val indexed = ByteArray(width * height)
+        val bayer2x2 = floatArrayOf(0f, 2f, 3f, 1f)
+        var writtenFrames = 0
+
+        for (f in 0 until frameCount) {
+            val frame = renderFrameAt(f)
+            if (frame != null && !frame.isRecycled && frame.width == width && frame.height == height) {
+                frame.getPixels(pixels, 0, width, 0, 0, width, height)
+                var pi = 0
+                for (y in 0 until height) {
+                    val rowOff = (y and 1) * 2
+                    for (x in 0 until width) {
+                        val p = pixels[pi]
+                        if (Color.alpha(p) < 96) {
+                            indexed[pi] = 0
+                        } else {
+                            val d = (bayer2x2[rowOff + (x and 1)] - 1.5f) * 12f
+                            val r = ((Color.red(p) + d + 25f) / 51f).toInt().coerceIn(0, 5)
+                            val g = ((Color.green(p) + d + 25f) / 51f).toInt().coerceIn(0, 5)
+                            val b = ((Color.blue(p) + d + 25f) / 51f).toInt().coerceIn(0, 5)
+                            indexed[pi] = (1 + (r * 36) + (g * 6) + b).toByte()
+                        }
+                        pi++
+                    }
+                }
+
+                out.write(0x21)
+                out.write(0xF9)
+                out.write(4)
+                out.write(0x09) // disposal=2 (restore bg), transparent flag=1
+                writeShort(out, safeDelay)
+                out.write(0)
+                out.write(0)
+
+                out.write(0x2C)
+                writeShort(out, 0)
+                writeShort(out, 0)
+                writeShort(out, width)
+                writeShort(out, height)
+                out.write(0)
+
+                out.write(8)
+                writeLzwSubBlocks(out, indexed, 8)
+                out.write(0)
+                writtenFrames++
+            }
+            onProgress?.invoke(((f + 1) * 100) / frameCount)
+        }
+
+        if (writtenFrames == 0) return null
+        out.write(0x3B)
+        return out.toByteArray()
+    }
+
     private fun fitCenterSquare(src: Bitmap, size: Int): Bitmap {
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)

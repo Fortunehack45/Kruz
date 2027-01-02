@@ -530,7 +530,7 @@ export function PostMarketSheet({
               )}
             </div>
             {previewMedia.length > 0 && (
-              <MediaGrid media={previewMedia} maxHeight={240} flush />
+              <MediaGrid media={previewMedia} maxHeight={195} flush />
             )}
           </div>
             );

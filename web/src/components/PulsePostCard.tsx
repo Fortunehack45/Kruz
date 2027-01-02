@@ -36,6 +36,7 @@ export function EmbeddedQuoteCard({
   quoted,
   currentUserId,
   activeSpaceId,
+  compactMedia = false,
   onJoinSpace,
   onStartScheduledSpace,
   onToggleSpaceReminder,
@@ -45,6 +46,7 @@ export function EmbeddedQuoteCard({
   quoted: NonNullable<PulsePost['quotedPost']>;
   currentUserId?: string | null;
   activeSpaceId?: string | null;
+  compactMedia?: boolean;
   onJoinSpace?: (space: AudioSpace) => void;
   onStartScheduledSpace?: (space: AudioSpace) => void;
   onToggleSpaceReminder?: (space: AudioSpace) => void;
@@ -83,7 +85,7 @@ export function EmbeddedQuoteCard({
         flexDirection: 'column',
       }}
     >
-      <div style={{ padding: qMedia.length ? '11px 12px 10px' : '12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ padding: qMedia.length ? '10px 12px 8px' : '11px 12px', display: 'flex', flexDirection: 'column', gap: qMedia.length ? 5 : 6 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
           <Avatar
             initials={quoted.initials}
@@ -130,7 +132,17 @@ export function EmbeddedQuoteCard({
           </span>
         </div>
         {quoted.body && (
-          <div style={{ fontSize: 13.5, lineHeight: 1.4, color: 'var(--ink-secondary)' }}>
+          <div
+            style={{
+              fontSize: 13.5,
+              lineHeight: 1.4,
+              color: 'var(--ink-secondary)',
+              display: '-webkit-box',
+              WebkitLineClamp: qMedia.length ? 3 : 4,
+              WebkitBoxOrient: 'vertical',
+              overflow: 'hidden',
+            }}
+          >
             {quoted.body}
           </div>
         )}
@@ -165,7 +177,7 @@ export function EmbeddedQuoteCard({
           </div>
         )}
       </div>
-      {qMedia.length > 0 && <MediaGrid media={qMedia} maxHeight={260} flush />}
+      {qMedia.length > 0 && <MediaGrid media={qMedia} maxHeight={compactMedia ? 152 : 185} flush />}
     </button>
   );
 }
@@ -603,6 +615,7 @@ export const PulsePostCard = memo(function PulsePostCard({
               quoted={post.quotedPost}
               currentUserId={currentUserId}
               activeSpaceId={activeSpaceId}
+              compactMedia={Boolean(post.mediaItems?.length || post.imageUrl)}
               onJoinSpace={onJoinSpace}
               onStartScheduledSpace={onStartScheduledSpace}
               onToggleSpaceReminder={onToggleSpaceReminder}
@@ -863,6 +876,7 @@ export const PulsePostCard = memo(function PulsePostCard({
                   {part.quotedPost && (
                     <EmbeddedQuoteCard
                       quoted={part.quotedPost}
+                      compactMedia={Boolean(part.mediaItems?.length || part.imageUrl)}
                       onClick={() => {
                         if (!part.quotedPost) return;
                         if (onOpenQuotedPost) {

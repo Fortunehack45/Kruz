@@ -1075,12 +1075,9 @@ struct ChatHubView: View {
                                             let isSticker = (m.mediaType == "sticker" || m.attachment?.kind == "sticker") && !(m.mediaUrl ?? "").isEmpty
                                             Group {
                                                 if isSticker, let sUrl = m.mediaUrl {
-                                                    AsyncImage(url: URL(string: sUrl)) { phase in
-                                                        if let img = phase.image { img.resizable().scaledToFit() }
-                                                        else { ProgressView() }
-                                                    }
-                                                    .frame(width: 156, height: 156)
-                                                    .onTapGesture { inspectedStickerMsg = m }
+                                                    KruzStickerMediaView(urlString: sUrl)
+                                                        .frame(width: 156, height: 156)
+                                                        .onTapGesture { inspectedStickerMsg = m }
                                                 } else {
                                                     ChatRichBubbleContent(
                                                         palette: palette,

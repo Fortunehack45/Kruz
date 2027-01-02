@@ -199,7 +199,7 @@ struct KruzPulsePostCard: View, Equatable {
                                             Text(quoted.body)
                                                 .font(.system(size: 13.5))
                                                 .foregroundColor(palette.inkPrimary)
-                                                .lineLimit(4)
+                                                .lineLimit(quoted.mediaItems.isEmpty ? 4 : 3)
                                                 .multilineTextAlignment(.leading)
                                         }
                                         if let qSpace = quoted.space {
@@ -227,7 +227,7 @@ struct KruzPulsePostCard: View, Equatable {
 
                                     if !quoted.mediaItems.isEmpty {
                                         Divider().background(palette.borderHairline)
-                                        KruzQuoteMediaGridIOS(items: quoted.mediaItems)
+                                        KruzQuoteMediaGridIOS(items: quoted.mediaItems, compact: !post.effectiveMedia.isEmpty)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -747,68 +747,82 @@ public struct KruzViewsBarsIcon: View {
 /// X (Twitter)-style 1 / 2 / 3 / 4+ adaptive media grid for Quote cards and Post Market previews.
 public struct KruzQuoteMediaGridIOS: View {
     public let items: [PostMediaItem]
+    public var compact: Bool = false
 
-    public init(items: [PostMediaItem]) {
+    public init(items: [PostMediaItem], compact: Bool = false) {
         self.items = items
+        self.compact = compact
     }
 
     @ViewBuilder
     private func tile(_ item: PostMediaItem, extraCount: Int = 0) -> some View {
         let src = item.thumbnailUrl ?? item.url ?? ""
-        ZStack {
-            AsyncImage(url: URL(string: src)) { phase in
-                if let img = phase.image {
-                    img.resizable().scaledToFill()
-                } else {
-                    Color.black.opacity(0.18)
+        Color.black.opacity(0.14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(
+                AsyncImage(url: URL(string: src)) { phase in
+                    if let img = phase.image {
+                        img.resizable().scaledToFill()
+                    } else {
+                        Color.black.opacity(0.14)
+                    }
+                }
+            )
+            .overlay {
+                if item.isVideo {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(10)
+                        .background(Circle().fill(Color.black.opacity(0.65)))
                 }
             }
-            if item.isVideo {
-                Image(systemName: "play.fill")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(.white)
-                    .padding(10)
-                    .background(Circle().fill(Color.black.opacity(0.65)))
+            .overlay {
+                if extraCount > 0 {
+                    ZStack {
+                        Color.black.opacity(0.52)
+                        Text("+\(extraCount)")
+                            .font(.system(size: 20, weight: .heavy))
+                            .foregroundColor(.white)
+                    }
+                }
             }
-            if extraCount > 0 {
-                Color.black.opacity(0.52)
-                Text("+\(extraCount)")
-                    .font(.system(size: 20, weight: .heavy))
-                    .foregroundColor(.white)
-            }
-        }
-        .clipped()
+            .clipped()
     }
 
     public var body: some View {
         if items.count == 1 {
             let first = items[0]
             let src = first.thumbnailUrl ?? first.url ?? ""
-            ZStack {
-                AsyncImage(url: URL(string: src)) { phase in
-                    if let img = phase.image {
-                        img.resizable().scaledToFill()
-                    } else {
-                        Color.black.opacity(0.18)
+            let targetH: CGFloat = compact ? 148 : 180
+            Color.black.opacity(0.14)
+                .frame(maxWidth: .infinity)
+                .frame(height: targetH)
+                .overlay(
+                    AsyncImage(url: URL(string: src)) { phase in
+                        if let img = phase.image {
+                            img.resizable().scaledToFill()
+                        } else {
+                            Color.black.opacity(0.14)
+                        }
+                    }
+                )
+                .overlay {
+                    if first.isVideo {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(12)
+                            .background(Circle().fill(Color.black.opacity(0.65)))
                     }
                 }
-                if first.isVideo {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(12)
-                        .background(Circle().fill(Color.black.opacity(0.65)))
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 150, maxHeight: 260)
-            .clipped()
+                .clipped()
         } else if items.count == 2 {
             HStack(spacing: 2) {
                 tile(items[0]).frame(maxWidth: .infinity, maxHeight: .infinity)
                 tile(items[1]).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(height: 210)
+            .frame(height: compact ? 144 : 172)
         } else if items.count == 3 {
             HStack(spacing: 2) {
                 tile(items[0]).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -818,7 +832,7 @@ public struct KruzQuoteMediaGridIOS: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(height: 230)
+            .frame(height: compact ? 152 : 180)
         } else if items.count >= 4 {
             VStack(spacing: 2) {
                 HStack(spacing: 2) {
@@ -830,7 +844,7 @@ public struct KruzQuoteMediaGridIOS: View {
                     tile(items[3], extraCount: max(0, items.count - 4)).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .frame(height: 240)
+            .frame(height: compact ? 156 : 184)
         }
     }
 }

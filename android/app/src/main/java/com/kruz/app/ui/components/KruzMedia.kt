@@ -303,58 +303,142 @@ private val KRUZ_GIF_BYTES_CACHE = object : LruCache<String, ByteArray>(12 * 102
     override fun sizeOf(key: String, value: ByteArray): Int = value.size.coerceAtLeast(1)
 }
 
+private fun isAnimatedImageBytes(bytes: ByteArray): Boolean {
+    if (bytes.size >= 6) {
+        val hdr = String(bytes, 0, 6, Charsets.US_ASCII)
+        if (hdr == "GIF87a" || hdr == "GIF89a") return true
+    }
+    if (bytes.size >= 16) {
+        val riff = String(bytes, 0, 4, Charsets.US_ASCII)
+        val webp = String(bytes, 8, 4, Charsets.US_ASCII)
+        if (riff == "RIFF" && webp == "WEBP") {
+            val scanLen = minOf(bytes.size, 512)
+            val head = String(bytes, 12, scanLen - 12, Charsets.ISO_8859_1)
+            if (head.contains("ANIM")) return true
+        }
+    }
+    return false
+}
+
+private fun decodeAnimatedImageFromSource(
+    diskFile: java.io.File?,
+    bytes: ByteArray?,
+    maxDim: Int = 384,
+): android.graphics.drawable.Drawable? {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) return null
+    return runCatching {
+        val src = when {
+            diskFile != null && diskFile.exists() && diskFile.length() > 0L ->
+                android.graphics.ImageDecoder.createSource(diskFile)
+            bytes != null && bytes.isNotEmpty() -> {
+                val direct = java.nio.ByteBuffer.allocateDirect(bytes.size)
+                direct.put(bytes)
+                direct.flip()
+                android.graphics.ImageDecoder.createSource(direct)
+            }
+            else -> return@runCatching null
+        }
+        android.graphics.ImageDecoder.decodeDrawable(src) { decoder, info, _ ->
+            decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            val w = info.size.width
+            val h = info.size.height
+            val maxSide = maxOf(w, h)
+            if (maxSide > maxDim && maxSide > 0) {
+                val scale = maxDim.toFloat() / maxSide.toFloat()
+                decoder.setTargetSize(
+                    (w * scale).toInt().coerceAtLeast(1),
+                    (h * scale).toInt().coerceAtLeast(1),
+                )
+            }
+        }
+    }.getOrNull()
+}
+
+private sealed class KruzDecodedAnimated {
+    data class AnimDrawable(val drawable: android.graphics.drawable.Drawable) : KruzDecodedAnimated()
+    @Suppress("DEPRECATION")
+    data class LegacyMovie(val movie: android.graphics.Movie) : KruzDecodedAnimated()
+    data class StaticBmp(val bitmap: ImageBitmap) : KruzDecodedAnimated()
+}
+
 @Composable
 fun KruzAnimatedImage(
     url: String,
     contentDescription: String?,
     contentScale: ContentScale = ContentScale.Crop,
+    showPlaceholderBackground: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
     val p = LocalKruzPalette.current
-    var gifBytes by remember(url) { mutableStateOf<ByteArray?>(KRUZ_GIF_BYTES_CACHE.get(url)) }
+    var decoded by remember(url) { mutableStateOf<KruzDecodedAnimated?>(null) }
 
     LaunchedEffect(url) {
-        if (gifBytes != null || url.isBlank()) return@LaunchedEffect
-        val loaded = withContext(Dispatchers.IO) {
+        if (url.isBlank()) {
+            decoded = null
+            return@LaunchedEffect
+        }
+        val result = withContext(Dispatchers.IO) {
             runCatching {
                 val diskFile = runCatching { kruzImgCacheFile(ctx, url) }.getOrNull()
-                if (diskFile != null && diskFile.exists() && diskFile.length() > 0L) {
-                    val b = diskFile.readBytes()
-                    if (b.isNotEmpty()) {
-                        KRUZ_GIF_BYTES_CACHE.put(url, b)
-                        return@runCatching b
+                if (diskFile != null && (!diskFile.exists() || diskFile.length() <= 0L)) {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "KruzApp/1.0 (https://app.kruzsocial.xyz)")
+                        .build()
+                    sharedKruzMediaOkHttp.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use
+                        val body = resp.body ?: return@use
+                        streamToFileBounded(body.byteStream(), diskFile, maxBytes = 8L * 1024L * 1024L)
                     }
+                    pruneImgDiskCacheIfNeeded(kruzImgCacheDir(ctx))
                 }
-                val req = Request.Builder().url(url).build()
-                val bytes = sharedKruzMediaOkHttp.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use null
-                    resp.body?.bytes()
+                val bytes = KRUZ_GIF_BYTES_CACHE.get(url) ?: run {
+                    if (diskFile != null && diskFile.exists() && diskFile.length() in 1L..(8L * 1024L * 1024L)) {
+                        runCatching { diskFile.readBytes() }.getOrNull()?.also { b ->
+                            if (b.isNotEmpty() && b.size <= 3 * 1024 * 1024) KRUZ_GIF_BYTES_CACHE.put(url, b)
+                        }
+                    } else null
                 }
-                if (bytes != null && bytes.isNotEmpty()) {
-                    if (diskFile != null) runCatching { diskFile.writeBytes(bytes) }
-                    KRUZ_GIF_BYTES_CACHE.put(url, bytes)
+                if (bytes == null || bytes.isEmpty()) return@runCatching null
+
+                val animated = isAnimatedImageBytes(bytes)
+                if (!animated) {
+                    val staticBmp = (diskFile?.takeIf { it.exists() && it.length() > 0L }?.let { decodeSampledFile(it, 512) }
+                        ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size))?.asImageBitmap()
+                    return@runCatching staticBmp?.let { KruzDecodedAnimated.StaticBmp(it) }
                 }
-                bytes
+
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    val d = decodeAnimatedImageFromSource(diskFile, bytes, maxDim = 384)
+                    if (d != null) return@runCatching KruzDecodedAnimated.AnimDrawable(d)
+                }
+
+                @Suppress("DEPRECATION")
+                val movie = runCatching { android.graphics.Movie.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                if (movie != null && movie.width() > 0 && movie.height() > 0) {
+                    return@runCatching KruzDecodedAnimated.LegacyMovie(movie)
+                }
+
+                val fallbackBmp = (diskFile?.takeIf { it.exists() && it.length() > 0L }?.let { decodeSampledFile(it, 512) }
+                    ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size))?.asImageBitmap()
+                fallbackBmp?.let { KruzDecodedAnimated.StaticBmp(it) }
             }.getOrNull()
         }
-        gifBytes = loaded
+        decoded = result
     }
 
-    val bytes = gifBytes
-    if (bytes == null || bytes.isEmpty()) {
-        Box(modifier = modifier.background(p.bgSubtle))
-        return
-    }
-
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-        val drawable = remember(bytes) {
-            runCatching {
-                val src = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
-                android.graphics.ImageDecoder.decodeDrawable(src)
-            }.getOrNull()
+    when (val state = decoded) {
+        is KruzDecodedAnimated.StaticBmp -> {
+            Image(
+                bitmap = state.bitmap,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier,
+            )
         }
-        if (drawable != null) {
+        is KruzDecodedAnimated.AnimDrawable -> {
+            val drawable = state.drawable
             androidx.compose.ui.viewinterop.AndroidView(
                 modifier = modifier.clipToBounds(),
                 factory = { viewCtx ->
@@ -376,70 +460,58 @@ fun KruzAnimatedImage(
                 },
                 update = { iv ->
                     iv.setImageDrawable(drawable)
-                    if (drawable is android.graphics.drawable.AnimatedImageDrawable) {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P &&
+                        drawable is android.graphics.drawable.AnimatedImageDrawable
+                    ) {
                         drawable.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
                         drawable.start()
                     }
                 },
                 onRelease = { iv ->
                     val d = iv.drawable
-                    if (d is android.graphics.drawable.AnimatedImageDrawable) {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P &&
+                        d is android.graphics.drawable.AnimatedImageDrawable
+                    ) {
                         runCatching { d.stop() }
                     }
                     iv.setImageDrawable(null)
                 },
             )
-            return
         }
-    }
-
-    // API 24-27 fallback: android.graphics.Movie frame loop (or static Bitmap fallback)
-    @Suppress("DEPRECATION")
-    val movie = remember(bytes) {
-        runCatching { android.graphics.Movie.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
-    }
-    if (movie != null && movie.width() > 0 && movie.height() > 0) {
-        var tick by remember(bytes) { mutableStateOf(0L) }
-        val startMs = remember(bytes) { System.currentTimeMillis() }
-        LaunchedEffect(bytes) {
-            while (true) {
-                tick = System.currentTimeMillis() - startMs
-                delay(33L)
+        is KruzDecodedAnimated.LegacyMovie -> {
+            val movie = state.movie
+            var tick by remember(movie) { mutableStateOf(0L) }
+            val startMs = remember(movie) { System.currentTimeMillis() }
+            LaunchedEffect(movie) {
+                while (true) {
+                    tick = System.currentTimeMillis() - startMs
+                    delay(33L)
+                }
+            }
+            Canvas(modifier = modifier.clipToBounds()) {
+                val dur = movie.duration().takeIf { it > 0 } ?: 1000
+                movie.setTime((tick % dur).toInt())
+                val mw = movie.width().toFloat()
+                val mh = movie.height().toFloat()
+                val scale = if (contentScale == ContentScale.Fit || contentScale == ContentScale.Inside) {
+                    minOf(size.width / mw, size.height / mh)
+                } else {
+                    maxOf(size.width / mw, size.height / mh)
+                }
+                val dx = (size.width - mw * scale) / 2f
+                val dy = (size.height - mh * scale) / 2f
+                val nc = drawContext.canvas.nativeCanvas
+                nc.save()
+                nc.clipRect(0f, 0f, size.width, size.height)
+                nc.translate(dx, dy)
+                nc.scale(scale, scale)
+                movie.draw(nc, 0f, 0f)
+                nc.restore()
             }
         }
-        Canvas(modifier = modifier.clipToBounds()) {
-            val dur = movie.duration().takeIf { it > 0 } ?: 1000
-            movie.setTime((tick % dur).toInt())
-            val mw = movie.width().toFloat()
-            val mh = movie.height().toFloat()
-            val scale = if (contentScale == ContentScale.Fit || contentScale == ContentScale.Inside) {
-                minOf(size.width / mw, size.height / mh)
-            } else {
-                maxOf(size.width / mw, size.height / mh)
-            }
-            val dx = (size.width - mw * scale) / 2f
-            val dy = (size.height - mh * scale) / 2f
-            val nc = drawContext.canvas.nativeCanvas
-            nc.save()
-            nc.clipRect(0f, 0f, size.width, size.height)
-            nc.translate(dx, dy)
-            nc.scale(scale, scale)
-            movie.draw(nc, 0f, 0f)
-            nc.restore()
-        }
-    } else {
-        val fallbackBmp = remember(bytes) {
-            runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
-        }
-        if (fallbackBmp != null) {
-            Image(
-                bitmap = fallbackBmp,
-                contentDescription = contentDescription,
-                contentScale = contentScale,
-                modifier = modifier,
-            )
-        } else {
-            Box(modifier = modifier.background(p.bgSubtle))
+        null -> {
+            if (showPlaceholderBackground) Box(modifier = modifier.background(p.bgSubtle))
+            else Box(modifier = modifier)
         }
     }
 }
@@ -820,7 +892,7 @@ fun KruzMediaGrid(
     if (media.isEmpty()) return
     val p = LocalKruzPalette.current
     val isWide = LocalKruzLayoutInfo.current.isTabletOrWide
-    val effectiveMaxHeight = if (isWide) (maxHeightDp * 1.25f).coerceAtMost(500.dp) else maxHeightDp
+    val effectiveMaxHeight = if (isWide && !flush) (maxHeightDp * 1.25f).coerceAtMost(500.dp) else maxHeightDp
     val outerShape = if (flush) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(14.dp)
     val openMedia = LocalOpenMediaViewer.current
     val handleTileTap: (Int) -> Unit = { idx ->
@@ -858,23 +930,30 @@ fun KruzMediaGrid(
         var muted by remember(clip.resId, clip.url) { mutableStateOf(true) }
         var progress by remember(clip.resId, clip.url) { mutableFloatStateOf(0f) }
 
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .heightIn(min = minOf(190.dp, effectiveMaxHeight), max = effectiveMaxHeight)
-                .clip(outerShape)
-                .clipToBounds()
-                .background(Color.Black)
-                .then(if (flush) Modifier else Modifier.border(1.dp, p.borderHairline, outerShape))
-                .clickable {
-                    if (onRemoveAt == null) {
-                        playing = false
-                        handleTileTap(0)
-                    } else {
-                        playing = !playing
-                    }
-                },
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (flush) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
+            }
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (flush) Modifier.height(effectiveMaxHeight)
+                        else Modifier.heightIn(min = minOf(190.dp, effectiveMaxHeight), max = effectiveMaxHeight)
+                    )
+                    .clip(outerShape)
+                    .clipToBounds()
+                    .background(Color.Black)
+                    .then(if (flush) Modifier else Modifier.border(1.dp, p.borderHairline, outerShape))
+                    .clickable {
+                        if (onRemoveAt == null) {
+                            playing = false
+                            handleTileTap(0)
+                        } else {
+                            playing = !playing
+                        }
+                    },
+            ) {
             KruzVideoPlayer(
                 videoUrl = clip.url,
                 fallbackResId = clip.resId,
@@ -998,6 +1077,7 @@ fun KruzMediaGrid(
                 )
             }
         }
+        }
         return
     }
 
@@ -1059,47 +1139,57 @@ fun KruzMediaGrid(
         }
         when (media.size) {
             1 -> {
-                var natRatio by remember(media[0].url, media[0].resId) { mutableFloatStateOf(if (flush) 16f / 10f else 16f / 10f) }
-                val clampedRatio = natRatio.coerceIn(if (flush) 1.0f else 0.75f, 2.0f)
-                val singleMaxH = if (flush) minOf(effectiveMaxHeight, 260.dp) else minOf(effectiveMaxHeight, 440.dp)
-                Box(
-                    modifier = frameMod
-                        .aspectRatio(clampedRatio)
-                        .heightIn(min = 120.dp, max = singleMaxH)
-                        .background(p.bgSubtle)
-                        .clickable(enabled = onRemoveAt == null || onItemClick != null) { handleTileTap(0) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    KruzMediaImage(
-                        resId = media[0].resId,
-                        url = media[0].url,
-                        contentDescription = media[0].altText.ifBlank { "Photo" },
-                        contentScale = ContentScale.Crop,
-                        onImageLoaded = { w, h ->
-                            if (w > 0 && h > 0) {
-                                val r = w.toFloat() / h.toFloat()
-                                if (kotlin.math.abs(r - natRatio) > 0.02f) natRatio = r
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    if (onRemoveAt != null) {
-                        RemoveMediaChip(
-                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-                            onClick = { onRemoveAt(0) },
+                var natRatio by remember(media[0].url, media[0].resId) {
+                    mutableFloatStateOf(if (flush) 16f / 9f else 16f / 10f)
+                }
+                val clampedRatio = natRatio.coerceIn(if (flush) 1.35f else 0.75f, 2.2f)
+                val singleMinH = if (flush) 110.dp else 140.dp
+                val singleMaxH = if (flush) minOf(effectiveMaxHeight, 185.dp) else minOf(effectiveMaxHeight, 440.dp)
+                BoxWithConstraints(modifier = frameMod) {
+                    val desiredH = if (maxWidth > 0.dp && clampedRatio > 0f) {
+                        (maxWidth / clampedRatio).coerceIn(singleMinH, singleMaxH)
+                    } else {
+                        singleMaxH
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(desiredH)
+                            .background(p.bgSubtle)
+                            .clickable(enabled = onRemoveAt == null || onItemClick != null) { handleTileTap(0) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        KruzMediaImage(
+                            resId = media[0].resId,
+                            url = media[0].url,
+                            contentDescription = media[0].altText.ifBlank { "Photo" },
+                            contentScale = ContentScale.Crop,
+                            onImageLoaded = { w, h ->
+                                if (w > 0 && h > 0) {
+                                    val r = w.toFloat() / h.toFloat()
+                                    if (kotlin.math.abs(r - natRatio) > 0.02f) natRatio = r
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
                         )
+                        if (onRemoveAt != null) {
+                            RemoveMediaChip(
+                                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                                onClick = { onRemoveAt(0) },
+                            )
+                        }
                     }
                 }
             }
             2 -> Row(
-                modifier = frameMod.height(minOf(effectiveMaxHeight, if (isWide) 320.dp else 250.dp)),
+                modifier = frameMod.height(minOf(effectiveMaxHeight, if (flush) 175.dp else if (isWide) 320.dp else 250.dp)),
                 horizontalArrangement = Arrangement.spacedBy(gutter),
             ) {
                 MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
                 MediaTile(media[1], 1, Modifier.weight(1f).fillMaxHeight())
             }
             3 -> Row(
-                modifier = frameMod.height(minOf(effectiveMaxHeight, if (isWide) 340.dp else 280.dp)),
+                modifier = frameMod.height(minOf(effectiveMaxHeight, if (flush) 180.dp else if (isWide) 340.dp else 280.dp)),
                 horizontalArrangement = Arrangement.spacedBy(gutter),
             ) {
                 MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
@@ -1109,7 +1199,7 @@ fun KruzMediaGrid(
                 }
             }
             else -> Column(
-                modifier = frameMod.height(minOf(effectiveMaxHeight, if (isWide) 340.dp else 286.dp)),
+                modifier = frameMod.height(minOf(effectiveMaxHeight, if (flush) 180.dp else if (isWide) 340.dp else 286.dp)),
                 verticalArrangement = Arrangement.spacedBy(gutter),
             ) {
                 Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gutter)) {

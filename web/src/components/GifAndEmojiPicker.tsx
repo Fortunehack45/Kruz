@@ -421,7 +421,7 @@ export function GifAndEmojiPicker({
                     </span>
                     <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                       <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>Create sticker</strong>
-                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Turn any photo into a sticker — free for everyone</span>
+                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Turn any photo or short video (up to 10s) into a sticker — free for everyone</span>
                     </span>
                   </button>
 

@@ -819,6 +819,7 @@ fun PulseFeedScreen(
                                 quote = activePost.quotedPost,
                                 currentUserId = currentUserId,
                                 activeSpaceId = activeSpaceId,
+                                compactMedia = focalMedia.isNotEmpty(),
                                 onJoinSpace = onJoinSpace,
                                 onStartScheduledSpace = onStartScheduledSpace,
                                 onToggleSpaceReminder = onToggleSpaceReminder,
@@ -2064,7 +2065,7 @@ private fun AncestorRow(
                 )
             }
             if (quotedPost != null) {
-                EmbeddedQuoteCard(quotedPost) { q -> onOpenQuotedPost?.invoke(q) }
+                EmbeddedQuoteCard(quotedPost, compactMedia = effectiveMedia.isNotEmpty()) { q -> onOpenQuotedPost?.invoke(q) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
                 Row(modifier = Modifier.clickable(onClick = onReply), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {

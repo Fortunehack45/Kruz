@@ -146,6 +146,7 @@ internal data class GroupMemberRow(
 internal fun chatReplyPreviewText(m: ChatMessageItem): String = when {
     m.text.isNotBlank() -> m.text
     m.isVoiceNote || m.mediaType == "audio" -> "Voice note"
+    m.mediaType == "sticker" || m.attachment?.kind == "sticker" -> "Sticker"
     m.mediaType == "video" -> "Video"
     m.mediaType == "image" -> "Photo"
     m.attachment?.kind == "location" -> m.attachment.label?.ifBlank { "Location" } ?: "Location"
@@ -1756,10 +1757,10 @@ fun ChatHubScreen(
                                                     modifier = Modifier.size(156.dp),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
-                                                    com.kruz.app.ui.components.KruzAnimatedImage(
+                                                    com.kruz.app.ui.components.KruzStickerImage(
                                                         url = m.mediaUrl,
+                                                        isAnimated = m.mediaUrl.substringBefore('?').endsWith(".gif", ignoreCase = true) || m.attachment?.isVideo == true,
                                                         contentDescription = m.attachment?.label?.ifBlank { "Sticker" } ?: "Sticker",
-                                                        contentScale = ContentScale.Fit,
                                                         modifier = Modifier.fillMaxSize(),
                                                     )
                                                 }

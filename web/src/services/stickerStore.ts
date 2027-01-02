@@ -77,9 +77,10 @@ export async function createStickerFromFile(
   const uid = userRes?.user?.id;
   if (!uid) return { error: 'Please sign in to create stickers' };
 
+  const isGif = Boolean(opts.isAnimated) || file.type === 'image/gif';
   const uploadFile = file instanceof File
     ? file
-    : new File([file], `sticker_${Date.now()}.png`, { type: 'image/png' });
+    : new File([file], isGif ? `sticker_${Date.now()}.gif` : `sticker_${Date.now()}.png`, { type: isGif ? 'image/gif' : 'image/png' });
   const imageUrl = await uploadKruzMedia(uid, uploadFile, 'stickers');
   if (!imageUrl) return { error: 'Could not upload sticker image' };
 

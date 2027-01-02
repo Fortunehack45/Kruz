@@ -672,7 +672,7 @@ fun PostMarketSheet(
                     if (previewMedia.isNotEmpty()) {
                         KruzMediaGrid(
                             media = previewMedia,
-                            maxHeightDp = 240.dp,
+                            maxHeightDp = 190.dp,
                             flush = true,
                             postId = asset.id.removePrefix("pm-"),
                             authorName = asset.authorName,

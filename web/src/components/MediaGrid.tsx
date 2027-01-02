@@ -52,7 +52,7 @@ export function MediaGrid({
           position: 'relative',
           width: '100%',
           maxHeight,
-          minHeight: 180,
+          minHeight: flush ? Math.min(130, maxHeight) : 180,
           borderRadius: flush ? 0 : 14,
           overflow: 'hidden',
           background: '#000',
@@ -77,7 +77,14 @@ export function MediaGrid({
             const v = e.currentTarget;
             if (v.duration > 0) setProgress((v.currentTime / v.duration) * 100);
           }}
-          style={{ width: '100%', maxHeight, height: 'auto', objectFit: 'contain', display: 'block', background: '#000' }}
+          style={{
+            width: '100%',
+            maxHeight,
+            height: flush ? maxHeight : 'auto',
+            objectFit: flush ? 'cover' : 'contain',
+            display: 'block',
+            background: '#000',
+          }}
         />
         {!playing && (
           <button
@@ -294,8 +301,8 @@ export function MediaGrid({
           style={{
             width: '100%',
             height: 'auto',
-            maxHeight: flush ? 260 : Math.min(maxHeight, 512),
-            minHeight: flush ? 120 : 140,
+            maxHeight: flush ? Math.min(maxHeight, 190) : Math.min(maxHeight, 512),
+            minHeight: flush ? 110 : 140,
             objectFit: 'cover',
             objectPosition: 'center',
             display: 'block',
@@ -319,7 +326,13 @@ export function MediaGrid({
   }
   if (media.length === 2) {
     return (
-      <div style={{ ...shell, gridTemplateColumns: '1fr 1fr', aspectRatio: '16 / 9', maxHeight: Math.min(maxHeight, 320) }}>
+      <div
+        style={{
+          ...shell,
+          gridTemplateColumns: '1fr 1fr',
+          ...(flush ? { height: Math.min(maxHeight, 185) } : { aspectRatio: '16 / 9', maxHeight: Math.min(maxHeight, 320) }),
+        }}
+      >
         {renderTile(media[0], 0)}
         {renderTile(media[1], 1)}
       </div>
@@ -327,7 +340,13 @@ export function MediaGrid({
   }
   if (media.length === 3) {
     return (
-      <div style={{ ...shell, gridTemplateColumns: '1fr 1fr', aspectRatio: '16 / 10', maxHeight: Math.min(maxHeight, 340) }}>
+      <div
+        style={{
+          ...shell,
+          gridTemplateColumns: '1fr 1fr',
+          ...(flush ? { height: Math.min(maxHeight, 185) } : { aspectRatio: '16 / 10', maxHeight: Math.min(maxHeight, 340) }),
+        }}
+      >
         {renderTile(media[0], 0, { gridRow: 'span 2', height: '100%' })}
         <div style={{ display: 'grid', gridTemplateRows: '1fr 1fr', gap: 2, height: '100%' }}>
           {renderTile(media[1], 1)}
@@ -337,7 +356,14 @@ export function MediaGrid({
     );
   }
   return (
-    <div style={{ ...shell, gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr 1fr', aspectRatio: '16 / 10', maxHeight: Math.min(maxHeight, 340) }}>
+    <div
+      style={{
+        ...shell,
+        gridTemplateColumns: '1fr 1fr',
+        gridTemplateRows: '1fr 1fr',
+        ...(flush ? { height: Math.min(maxHeight, 185) } : { aspectRatio: '16 / 10', maxHeight: Math.min(maxHeight, 340) }),
+      }}
+    >
       {media.slice(0, 4).map((m, i) => renderTile(m, i, undefined, i === 3 && media.length > 4 ? media.length - 4 : 0))}
     </div>
   );
