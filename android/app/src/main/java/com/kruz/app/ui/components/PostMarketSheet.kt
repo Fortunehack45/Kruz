@@ -576,9 +576,19 @@ fun PostMarketSheet(
 
                 Spacer(Modifier.height(10.dp))
 
-                // Real Post Card matching Home / Squads / Reels — tap anywhere to open the post
-                val previewMedia = remember(asset) {
+                // Compact Exes-style Post Market preview card — avatar + text + right square thumbnail, tap to open
+                val previewMedia = remember(asset, pulsePost, squadPost, reelItem) {
                     when {
+                        pulsePost != null && pulsePost.effectiveMedia.isNotEmpty() -> pulsePost.effectiveMedia
+                        squadPost != null && squadPost.effectiveMedia.isNotEmpty() -> squadPost.effectiveMedia
+                        reelItem != null -> listOf(
+                            com.kruz.app.model.PostMediaItem(
+                                resId = reelItem.posterRes,
+                                url = reelItem.posterUrl ?: reelItem.videoUrl,
+                                thumbnailUrl = reelItem.posterUrl,
+                                isVideo = true,
+                            ),
+                        )
                         asset.mediaItems.isNotEmpty() -> asset.mediaItems
                         asset.mediaRes != null || !asset.mediaUrl.isNullOrBlank() || !asset.thumbnailUrl.isNullOrBlank() -> listOf(
                             com.kruz.app.model.PostMediaItem(
@@ -601,277 +611,211 @@ fun PostMarketSheet(
                 val openTargetPost: () -> Unit = {
                     if (rawPostId.isNotBlank()) onOpenPost(rawPostId, resolvedKind)
                 }
-                Box(
+                val cardAuthorName = when {
+                    pulsePost != null -> pulsePost.authorName
+                    squadPost != null -> if (squadPost.anonymousMask) "Anonymous" else squadPost.author.removePrefix("u/")
+                    reelItem != null -> reelItem.creatorName.ifBlank { "@${reelItem.creatorHandle}" }
+                    else -> asset.authorName
+                }
+                val cardAuthorHandle = when {
+                    pulsePost != null -> "@${pulsePost.handle}"
+                    squadPost != null -> squadPost.community
+                    reelItem != null -> "@${reelItem.creatorHandle}"
+                    else -> "@${asset.authorHandle}"
+                }
+                val cardAvatarRes = when {
+                    pulsePost != null -> pulsePost.avatarRes
+                    squadPost != null -> null
+                    reelItem != null -> reelItem.creatorAvatarRes
+                    else -> asset.authorAvatarRes
+                }
+                val cardAvatarUrl = when {
+                    pulsePost != null -> pulsePost.avatarUrl
+                    squadPost != null -> if (squadPost.anonymousMask) null else squadPost.authorAvatarUrl
+                    reelItem != null -> reelItem.creatorAvatarUrl
+                    else -> asset.authorAvatarUrl
+                }
+                val cardInitials = when {
+                    pulsePost != null -> pulsePost.initials
+                    squadPost != null -> squadPost.communityMono
+                    reelItem != null -> reelItem.creatorInitials
+                    else -> asset.authorInitials
+                }
+                val cardAccentHex = when {
+                    pulsePost != null -> pulsePost.accentHex
+                    squadPost != null -> squadPost.communityBg
+                    reelItem != null -> reelItem.creatorColor
+                    else -> asset.authorColorHex
+                }
+                val cardIsSquare = when {
+                    pulsePost != null -> pulsePost.isSquareAvatar
+                    squadPost != null -> true
+                    reelItem != null -> reelItem.creatorIsOrg
+                    else -> asset.authorTier.isOrg && asset.authorIsSquare
+                }
+                val cardVerified = when {
+                    pulsePost != null -> pulsePost.verified
+                    squadPost != null -> !squadPost.anonymousMask && squadPost.authorVerified
+                    reelItem != null -> reelItem.creatorVerified || reelItem.creatorIsOrg || reelItem.creatorIsGov
+                    else -> asset.authorTier != SubscriptionTier.FREE
+                }
+                val cardIsOrg = when {
+                    pulsePost != null -> pulsePost.isSquareAvatar
+                    squadPost != null -> !squadPost.anonymousMask && squadPost.authorIsSquare
+                    reelItem != null -> reelItem.creatorIsOrg
+                    else -> asset.authorTier.isOrg
+                }
+                val cardIsGov = when {
+                    pulsePost != null -> pulsePost.isGov
+                    squadPost != null -> !squadPost.anonymousMask && squadPost.authorIsGov
+                    reelItem != null -> reelItem.creatorIsGov
+                    else -> asset.authorTier.isGov
+                }
+                val cardAffOrg = when {
+                    pulsePost != null -> pulsePost.affiliatedOrg
+                    squadPost != null -> if (squadPost.anonymousMask) null else squadPost.affiliatedOrg
+                    reelItem != null -> reelItem.affiliatedOrg
+                    else -> asset.affiliatedOrg
+                }?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                val cardAffUrl = when {
+                    pulsePost != null -> pulsePost.affiliatedOrgAvatarUrl
+                    squadPost != null -> if (squadPost.anonymousMask) null else squadPost.affiliatedOrgAvatarUrl
+                    reelItem != null -> reelItem.affiliatedOrgAvatarUrl
+                    else -> asset.affiliatedOrgAvatarUrl
+                }
+                val cardSnippet = when {
+                    pulsePost != null -> pulsePost.body
+                    squadPost != null -> squadPost.title.ifBlank { squadPost.body }
+                    reelItem != null -> reelItem.caption
+                    else -> asset.postSnippet
+                }.trim().takeUnless { it == "Media post" }.orEmpty()
+
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .padding(bottom = 12.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(p.bgCard.copy(alpha = 0.46f))
-                        .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
-                        .clickable(onClick = openTargetPost),
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(p.bgSubtle)
+                        .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                        .clickable(onClick = openTargetPost)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    when {
-                        pulsePost != null -> {
-                            KruzPulsePostCard(
-                                post = pulsePost,
-                                currentUserHandle = currentUserHandle,
-                                onOpenPost = { pid -> onOpenPost(pid, "pulse") },
-                                onOpenQuotedPost = { q ->
-                                    onOpenPost(q.parentPostId?.takeIf { it.isNotBlank() } ?: q.id, "pulse")
-                                },
-                                onOpenProfile = { openTargetPost() },
-                                onSearchHashtag = { openTargetPost() },
-                                onOpenCommunity = { openTargetPost() },
-                                onToggleLike = { openTargetPost() },
-                                onOpenRepostMenu = { openTargetPost() },
-                                onToggleBookmark = { openTargetPost() },
-                                onOpenPostMarket = { /* already in Post Market */ },
-                                onOpenShareSheet = { openTargetPost() },
-                                onVotePoll = { _, _ -> openTargetPost() },
-                                horizontalPadding = 12.dp,
+                    KruzAvatar(
+                        initials = cardInitials,
+                        colorHex = cardAccentHex,
+                        drawableRes = cardAvatarRes,
+                        avatarUrl = cardAvatarUrl,
+                        size = 36.dp,
+                        isSquare = cardIsSquare,
+                        modifier = Modifier.align(Alignment.Top).padding(top = 1.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                cardAuthorName,
+                                color = p.inkPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                        squadPost != null -> {
-                            KruzSquadPostCard(
-                                item = squadPost,
-                                communities = communities,
-                                currentUserHandle = currentUserHandle,
-                                showJoinButton = false,
-                                onOpenPost = { pid -> onOpenPost(pid, "squad") },
-                                onOpenCommunity = { openTargetPost() },
-                                onOpenProfile = { openTargetPost() },
-                                onSearchHashtag = { openTargetPost() },
-                                onToggleJoin = { openTargetPost() },
-                                onVote = { _, _ -> openTargetPost() },
-                                onOpenRepostMenu = { openTargetPost() },
-                                onOpenPostMarket = { /* already in Post Market */ },
-                                onOpenShareSheet = { openTargetPost() },
-                                horizontalPadding = 12.dp,
+                            if (cardVerified) {
+                                VerifiedBadge(size = 12.dp, isOrg = cardIsOrg, isGov = cardIsGov)
+                            }
+                            if (cardAffOrg != null) {
+                                KruzAffiliateBadge(orgName = cardAffOrg, avatarUrl = cardAffUrl, size = 12.5.dp)
+                            }
+                            Text(
+                                cardAuthorHandle,
+                                color = p.inkMuted,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
-                        }
-                        reelItem != null -> {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
+                            if (resolvedKind == "squad" || resolvedKind == "reel") {
+                                Text(
+                                    if (resolvedKind == "squad") "SQUAD" else "REEL",
+                                    color = p.brand,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
                                     modifier = Modifier
-                                        .width(84.dp)
-                                        .height(124.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color.Black),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    KruzMediaImage(
-                                        resId = reelItem.posterRes,
-                                        url = reelItem.posterUrl ?: reelItem.videoUrl,
-                                        contentDescription = reelItem.caption.ifBlank { "Reel" },
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xB8000000)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            KruzIcons.PlayFill,
-                                            contentDescription = "Open Reel",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                    }
-                                    Text(
-                                        "REEL",
-                                        color = Color.White,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(6.dp)
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(Color(0xB8000000))
-                                            .padding(horizontal = 5.dp, vertical = 2.dp),
-                                    )
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        KruzAvatar(
-                                            initials = reelItem.creatorInitials,
-                                            colorHex = reelItem.creatorColor,
-                                            drawableRes = reelItem.creatorAvatarRes,
-                                            avatarUrl = reelItem.creatorAvatarUrl,
-                                            size = 24.dp,
-                                            isSquare = reelItem.creatorIsOrg,
-                                        )
-                                        Text(
-                                            "@${reelItem.creatorHandle}",
-                                            color = p.inkPrimary,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (reelItem.creatorVerified || reelItem.creatorIsOrg || reelItem.creatorIsGov) {
-                                            VerifiedBadge(size = 12.dp, isOrg = reelItem.creatorIsOrg, isGov = reelItem.creatorIsGov)
-                                        }
-                                        if (!reelItem.affiliatedOrg.isNullOrBlank()) {
-                                            KruzAffiliateBadge(orgName = reelItem.affiliatedOrg, avatarUrl = reelItem.affiliatedOrgAvatarUrl, size = 12.dp)
-                                        }
-                                    }
-                                    if (reelItem.caption.isNotBlank()) {
-                                        Text(
-                                            reelItem.caption,
-                                            color = p.inkPrimary,
-                                            fontSize = 13.5.sp,
-                                            lineHeight = 18.sp,
-                                            maxLines = 3,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            "${formatViewsShort(reelItem.likes)} likes",
-                                            color = p.inkMuted,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                        Text(
-                                            "Open Reel ›",
-                                            color = p.brand,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                }
+                                        .clip(CircleShape)
+                                        .background(p.brand.copy(alpha = 0.14f))
+                                        .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                )
                             }
                         }
-                        else -> {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(
-                                            start = 13.dp,
-                                            end = 13.dp,
-                                            top = 12.dp,
-                                            bottom = if (previewMedia.isNotEmpty()) 10.dp else 12.dp,
-                                        ),
-                                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                        if (cardSnippet.isNotBlank()) {
+                            Text(
+                                cardSnippet,
+                                color = p.inkSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 17.5.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else if (previewMedia.isNotEmpty()) {
+                            Text(
+                                if (resolvedKind == "reel") "Reel" else if (previewMedia.size > 1) "${previewMedia.size} attachments" else if (previewMedia[0].isVideo) "Video" else "Photo",
+                                color = p.inkMuted,
+                                fontSize = 12.5.sp,
+                            )
+                        }
+                    }
+                    if (previewMedia.isNotEmpty()) {
+                        val firstThumb = previewMedia[0]
+                        val extraCount = (previewMedia.size - 1).coerceAtLeast(0)
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (firstThumb.isVideo) Color.Black else p.bgCard)
+                                .border(0.5.dp, p.borderHairline, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            KruzMediaImage(
+                                resId = firstThumb.resId,
+                                url = firstThumb.thumbnailUrl ?: firstThumb.url,
+                                contentDescription = firstThumb.altText.ifBlank { "Post preview" },
+                                contentScale = ContentScale.Crop,
+                                maxDecodeDim = 224,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            if (extraCount > 0) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize().background(Color(0x88000000)),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        KruzAvatar(
-                                            initials = asset.authorInitials,
-                                            colorHex = asset.authorColorHex,
-                                            drawableRes = asset.authorAvatarRes,
-                                            avatarUrl = asset.authorAvatarUrl,
-                                            size = 34.dp,
-                                            isSquare = asset.authorTier.isOrg && asset.authorIsSquare,
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            ) {
-                                                Text(
-                                                    asset.authorName,
-                                                    color = p.inkPrimary,
-                                                    fontSize = 13.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                if (asset.authorTier != SubscriptionTier.FREE) {
-                                                    VerifiedBadge(
-                                                        size = 13.dp,
-                                                        isOrg = asset.authorTier.isOrg,
-                                                        isGov = asset.authorTier.isGov,
-                                                    )
-                                                }
-                                                if (!asset.affiliatedOrg.isNullOrBlank() && !asset.affiliatedOrg.equals("null", ignoreCase = true)) {
-                                                    KruzAffiliateBadge(
-                                                        orgName = asset.affiliatedOrg,
-                                                        avatarUrl = asset.affiliatedOrgAvatarUrl,
-                                                        size = 13.dp,
-                                                    )
-                                                }
-                                            }
-                                            Text(
-                                                buildString {
-                                                    append("@${asset.authorHandle}")
-                                                    if (asset.views > 0) append(" · ${formatViewsShort(asset.views)} ${if (asset.views == 1) "view" else "views"}")
-                                                },
-                                                color = p.inkMuted,
-                                                fontSize = 11.5.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        if (resolvedKind == "squad" || resolvedKind == "reel") {
-                                            Text(
-                                                if (resolvedKind == "squad") "SQUAD" else "REEL",
-                                                color = p.brand,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(p.brand.copy(alpha = 0.14f))
-                                                    .padding(horizontal = 7.dp, vertical = 2.5.dp),
-                                            )
-                                        }
-                                        Text(
-                                            "View ›",
-                                            color = p.brand,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                    if (asset.postSnippet.isNotBlank() && asset.postSnippet != "Media post") {
-                                        Text(
-                                            asset.postSnippet,
-                                            color = p.inkPrimary,
-                                            fontSize = 13.5.sp,
-                                            lineHeight = 19.sp,
-                                            maxLines = 4,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+                                    Text(
+                                        "+$extraCount",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
                                 }
-                                if (previewMedia.isNotEmpty()) {
-                                    KruzMediaGrid(
-                                        media = previewMedia,
-                                        maxHeightDp = 190.dp,
-                                        flush = true,
-                                        postId = rawPostId,
-                                        authorName = asset.authorName,
-                                        authorHandle = asset.authorHandle,
-                                        authorAvatarUrl = asset.authorAvatarUrl,
-                                        authorIsSquare = asset.authorTier.isOrg && asset.authorIsSquare,
-                                        authorVerified = asset.authorTier != SubscriptionTier.FREE,
-                                        authorIsOrg = asset.authorTier.isOrg,
-                                        authorIsGov = asset.authorTier.isGov,
-                                        authorAffiliatedOrg = asset.affiliatedOrg,
-                                        authorAffiliatedOrgAvatarUrl = asset.affiliatedOrgAvatarUrl,
-                                        caption = asset.postSnippet,
-                                        onItemClick = { openTargetPost() },
+                            } else if (firstThumb.isVideo || resolvedKind == "reel") {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xB8000000)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        KruzIcons.PlayFill,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(10.dp),
                                     )
                                 }
                             }

@@ -280,7 +280,7 @@ class KruzTabletFriendlyTest {
                 onOpenPost = {},
                 onVote = { _, _ -> },
                 onToggleJoin = {},
-                onAddComment = { _, _, _, _, _ -> },
+                onAddComment = { _, _, _, _, _, _ -> },
             )
         }
         composeRule.onNodeWithText("Squads", substring = true).assertIsDisplayed()

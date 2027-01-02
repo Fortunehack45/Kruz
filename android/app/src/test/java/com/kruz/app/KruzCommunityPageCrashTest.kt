@@ -99,7 +99,7 @@ class KruzCommunityPageCrashTest {
                         onOpenPost = { openPostId = it },
                         onVote = { _, _ -> },
                         onToggleJoin = {},
-                        onAddComment = { _, _, _, _, _ -> },
+                        onAddComment = { _, _, _, _, _, _ -> },
                     )
                 }
 

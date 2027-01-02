@@ -478,15 +478,25 @@ export function PostMarketSheet({
           </div>
           <div style={{ height: 10 }} />
 
-          {/* Real Post Card matching Home / Squads / Reels — tap to open */}
+          {/* Compact Exes-style Post Market preview card — avatar + text + right square thumbnail, tap to open */}
           {(() => {
-            const previewMedia: PostMediaItem[] = asset.mediaItems?.length
-              ? asset.mediaItems
-              : asset.mediaUrl
-                ? [{ url: asset.mediaUrl, type: asset.isVideo || VIDEO_URL_RE.test(asset.mediaUrl) ? 'video' : 'image', thumbnailUrl: asset.thumbnailUrl, durationLabel: asset.videoDurationLabel }]
-                : asset.thumbnailUrl
-                  ? [{ url: asset.thumbnailUrl, type: 'image' }]
-                  : [];
+            const previewMedia: PostMediaItem[] = pulsePost?.mediaItems?.length
+              ? pulsePost.mediaItems
+              : pulsePost?.imageUrl
+                ? [{ url: pulsePost.imageUrl, type: 'image' }]
+                : squadPost?.mediaItems?.length
+                  ? squadPost.mediaItems
+                  : squadPost?.imageUrl
+                    ? [{ url: squadPost.imageUrl, type: 'image' }]
+                    : reelItem
+                      ? [{ url: reelItem.thumbnailUrl || reelItem.videoPosterUrl || reelItem.videoUrl || '', type: 'video' }]
+                      : asset.mediaItems?.length
+                        ? asset.mediaItems
+                        : asset.mediaUrl
+                          ? [{ url: asset.mediaUrl, type: asset.isVideo || VIDEO_URL_RE.test(asset.mediaUrl) ? 'video' : 'image', thumbnailUrl: asset.thumbnailUrl, durationLabel: asset.videoDurationLabel }]
+                          : asset.thumbnailUrl
+                            ? [{ url: asset.thumbnailUrl, type: 'image' }]
+                            : [];
             const resolvedKind: 'pulse' | 'squad' | 'reel' = pulsePost
               ? 'pulse'
               : squadPost
@@ -497,160 +507,173 @@ export function PostMarketSheet({
             const openTargetPost = () => {
               if (rawPostId && onOpenPost) onOpenPost(rawPostId, resolvedKind);
             };
+            const cardName = pulsePost
+              ? pulsePost.author.name
+              : squadPost
+                ? (squadPost.anonymousMask ? 'Anonymous' : squadPost.author.replace(/^u\//, ''))
+                : reelItem
+                  ? (reelItem.creator.name || `@${reelItem.creator.handle}`)
+                  : asset.authorName;
+            const cardHandle = pulsePost
+              ? `@${pulsePost.author.handle}`
+              : squadPost
+                ? squadPost.community
+                : reelItem
+                  ? `@${reelItem.creator.handle}`
+                  : `@${asset.authorHandle}`;
+            const cardInitials = pulsePost
+              ? pulsePost.author.initials
+              : squadPost
+                ? (squadPost.community.replace(/^k\//i, '').slice(0, 2).toUpperCase() || 'SQ')
+                : reelItem
+                  ? reelItem.creator.initials
+                  : asset.authorInitials;
+            const cardColor = pulsePost
+              ? pulsePost.author.accentColor
+              : squadPost
+                ? (squadPost.communityColor || '#2E323B')
+                : reelItem
+                  ? reelItem.creator.accentColor
+                  : asset.authorColor;
+            const cardAvatar = pulsePost
+              ? pulsePost.author.avatarUrl
+              : squadPost
+                ? (squadPost.anonymousMask ? undefined : squadPost.authorAvatarUrl)
+                : reelItem
+                  ? reelItem.creator.avatarUrl
+                  : asset.authorAvatarUrl;
+            const cardSquare = pulsePost
+              ? pulsePost.author.avatarShape === 'square'
+              : squadPost
+                ? true
+                : reelItem
+                  ? reelItem.creator.avatarShape === 'square'
+                  : (asset.authorTier.startsWith('org_') && asset.authorIsSquare);
+            const cardVerified = pulsePost
+              ? pulsePost.author.verified
+              : squadPost
+                ? (!squadPost.anonymousMask && Boolean(squadPost.authorVerified))
+                : reelItem
+                  ? reelItem.creator.verified
+                  : asset.authorTier !== 'free';
+            const cardVariant: 'org' | 'gov' | 'premium' = pulsePost
+              ? (pulsePost.author.isGov ? 'gov' : pulsePost.author.avatarShape === 'square' ? 'org' : 'premium')
+              : squadPost
+                ? (squadPost.authorIsGov ? 'gov' : squadPost.authorIsOrg ? 'org' : 'premium')
+                : reelItem
+                  ? (reelItem.creator.isGov ? 'gov' : reelItem.creator.avatarShape === 'square' ? 'org' : 'premium')
+                  : (asset.authorTier.startsWith('org_') ? 'org' : asset.authorTier === 'gov_school' ? 'gov' : 'premium');
+            const rawAffOrg = pulsePost
+              ? pulsePost.author.affiliatedOrg
+              : squadPost
+                ? (squadPost.anonymousMask ? undefined : squadPost.affiliatedOrg)
+                : reelItem
+                  ? reelItem.creator.affiliatedOrg
+                  : asset.affiliatedOrg;
+            const cardAffOrg = rawAffOrg && rawAffOrg.toLowerCase() !== 'null' ? rawAffOrg : undefined;
+            const cardAffUrl = pulsePost
+              ? pulsePost.author.affiliatedOrgAvatarUrl
+              : squadPost
+                ? (squadPost.anonymousMask ? undefined : squadPost.affiliatedOrgAvatarUrl)
+                : reelItem
+                  ? reelItem.creator.affiliatedOrgAvatarUrl
+                  : asset.affiliatedOrgAvatarUrl;
+            const rawSnippet = (pulsePost
+              ? pulsePost.body
+              : squadPost
+                ? (squadPost.title || squadPost.body)
+                : reelItem
+                  ? reelItem.caption
+                  : asset.postSnippet || '').trim();
+            const cardSnippet = rawSnippet === 'Media post' ? '' : rawSnippet;
+            const firstThumb = previewMedia[0];
+            const firstThumbUrl = firstThumb ? (firstThumb.thumbnailUrl || firstThumb.url) : '';
+            const extraCount = Math.max(0, previewMedia.length - 1);
+
             return (
-          <div
-            onClick={openTargetPost}
-            style={{
-              margin: '0 16px 12px',
-              padding: 0,
-              borderRadius: 18,
-              background: 'var(--bg-card)',
-              border: '1px solid var(--border-hairline)',
-              overflow: 'hidden',
-              cursor: onOpenPost ? 'pointer' : 'default',
-            }}
-          >
-            {pulsePost ? (
-              <PulsePostCard
-                post={pulsePost}
-                currentUserHandle={currentUserHandle}
-                onOpenPost={(pid) => onOpenPost?.(pid, 'pulse')}
-                onOpenQuotedPost={(q) => {
-                  const targetId = q.parentPostId || q.id;
-                  if (targetId) onOpenPost?.(targetId, 'pulse');
+              <div
+                onClick={openTargetPost}
+                style={{
+                  margin: '0 16px 10px',
+                  padding: '10px 12px',
+                  borderRadius: 16,
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border-hairline)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  cursor: onOpenPost ? 'pointer' : 'default',
                 }}
-                onOpenProfile={() => openTargetPost()}
-                onToggleLike={() => openTargetPost()}
-                onToggleRepost={() => openTargetPost()}
-                onOpenRepostMenu={() => openTargetPost()}
-                onToggleBookmark={() => openTargetPost()}
-                onOpenPostMarket={() => {}}
-                onOpenShareSheet={() => openTargetPost()}
-                onVotePoll={() => openTargetPost()}
-                onOpenMedia={() => openTargetPost()}
-              />
-            ) : squadPost ? (
-              <SquadPostCard
-                post={squadPost}
-                communities={communities}
-                currentUserHandle={currentUserHandle}
-                hideJoinButton
-                onOpenPost={(pid) => onOpenPost?.(pid, 'squad')}
-                onOpenCommunity={() => openTargetPost()}
-                onOpenProfile={() => openTargetPost()}
-                onVote={() => openTargetPost()}
-                onToggleJoin={() => openTargetPost()}
-                onOpenRepostMenu={() => openTargetPost()}
-                onOpenPostMarket={() => {}}
-                onOpenShareSheet={() => openTargetPost()}
-                onOpenMedia={() => openTargetPost()}
-              />
-            ) : reelItem ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 12 }}>
-                <div style={{ position: 'relative', width: 84, height: 124, borderRadius: 12, overflow: 'hidden', background: '#000', flexShrink: 0 }}>
-                  {(reelItem.thumbnailUrl || reelItem.videoPosterUrl || reelItem.videoUrl) && (
-                    reelItem.thumbnailUrl || reelItem.videoPosterUrl ? (
-                      <img src={reelItem.thumbnailUrl || reelItem.videoPosterUrl} alt={reelItem.caption || 'Reel'} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-                    ) : (
-                      <video src={reelItem.videoUrl} muted playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-                    )
-                  )}
-                  <span style={{ position: 'absolute', top: 6, left: 6, fontSize: 9, fontWeight: 800, color: '#fff', background: 'rgba(0,0,0,0.72)', borderRadius: 5, padding: '2px 5px' }}>
-                    REEL
-                  </span>
-                  <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: 34, height: 34, borderRadius: '50%', background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}>
-                    <Play size={15} weight="fill" />
-                  </div>
+              >
+                <div style={{ alignSelf: 'flex-start', paddingTop: 1, flexShrink: 0 }}>
+                  <Avatar
+                    initials={cardInitials}
+                    color={cardColor}
+                    src={cardAvatar}
+                    size={36}
+                    shape={cardSquare ? 'square' : 'circle'}
+                  />
                 </div>
-                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                    <Avatar
-                      initials={reelItem.creator.initials}
-                      color={reelItem.creator.accentColor}
-                      src={reelItem.creator.avatarUrl}
-                      size={22}
-                      shape={reelItem.creator.avatarShape === 'square' ? 'square' : 'circle'}
-                    />
-                    <strong style={{ fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      @{reelItem.creator.handle}
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                    <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {cardName}
                     </strong>
-                    {reelItem.creator.verified && (
-                      <VerifiedSeal size={12} variant={reelItem.creator.isGov ? 'gov' : reelItem.creator.avatarShape === 'square' ? 'org' : 'premium'} />
-                    )}
-                    {reelItem.creator.affiliatedOrg && (
-                      <AffiliateBadge orgName={reelItem.creator.affiliatedOrg} avatarUrl={reelItem.creator.affiliatedOrgAvatarUrl} size={12} />
-                    )}
-                  </div>
-                  {reelItem.caption && (
-                    <div style={{ fontSize: 13.5, lineHeight: 1.38, color: 'var(--ink-primary)', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                      {reelItem.caption}
-                    </div>
-                  )}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 11.5 }}>
-                    <span style={{ color: 'var(--ink-muted)' }}>{formatViewsShort(reelItem.likes)} likes</span>
-                    <span style={{ color: 'var(--brand)', fontWeight: 700 }}>Open Reel ›</span>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div style={{ padding: previewMedia.length ? '12px 13px 10px' : '13px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <Avatar
-                      initials={asset.authorInitials}
-                      color={asset.authorColor}
-                      src={asset.authorAvatarUrl}
-                      size={34}
-                      shape={asset.authorTier.startsWith('org_') && asset.authorIsSquare ? 'square' : 'circle'}
-                    />
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
-                        <strong style={{ fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {asset.authorName}
-                        </strong>
-                        {asset.authorTier !== 'free' && (
-                          <VerifiedSeal size={13} variant={asset.authorTier.startsWith('org_') ? 'org' : asset.authorTier === 'gov_school' ? 'gov' : 'premium'} />
-                        )}
-                        {asset.affiliatedOrg && asset.affiliatedOrg.toLowerCase() !== 'null' && (
-                          <AffiliateBadge orgName={asset.affiliatedOrg} avatarUrl={asset.affiliatedOrgAvatarUrl} size={13} />
-                        )}
-                      </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        @{asset.authorHandle}
-                        {asset.views > 0 ? ` · ${formatViewsShort(asset.views)} ${asset.views === 1 ? 'view' : 'views'}` : ''}
-                      </div>
-                    </div>
+                    {cardVerified && <VerifiedSeal size={12} variant={cardVariant} />}
+                    {cardAffOrg && <AffiliateBadge orgName={cardAffOrg} avatarUrl={cardAffUrl} size={12.5} />}
+                    <span style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {cardHandle}
+                    </span>
                     {(resolvedKind === 'squad' || resolvedKind === 'reel') && (
-                      <span style={{ fontSize: 10, fontWeight: 800, color: 'var(--brand)', background: 'rgba(255,79,4,0.14)', padding: '2.5px 7px', borderRadius: 999 }}>
+                      <span style={{ fontSize: 8.5, fontWeight: 800, color: 'var(--brand)', background: 'rgba(255,79,4,0.14)', padding: '1.5px 5px', borderRadius: 999, flexShrink: 0 }}>
                         {resolvedKind === 'squad' ? 'SQUAD' : 'REEL'}
                       </span>
                     )}
-                    {onOpenPost && (
-                      <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--brand)', flexShrink: 0 }}>View ›</span>
-                    )}
                   </div>
-                  {asset.postSnippet && asset.postSnippet !== 'Media post' && (
-                    <div
-                      style={{
-                        fontSize: 13.5,
-                        lineHeight: 1.45,
-                        color: 'var(--ink-primary)',
-                        display: '-webkit-box',
-                        WebkitLineClamp: 4,
-                        WebkitBoxOrient: 'vertical',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      {asset.postSnippet}
-                    </div>
-                  )}
+                  <div
+                    style={{
+                      fontSize: 13,
+                      lineHeight: 1.35,
+                      color: cardSnippet ? 'var(--ink-secondary)' : 'var(--ink-muted)',
+                      display: '-webkit-box',
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: 'vertical',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {cardSnippet || (previewMedia.length > 0 ? (resolvedKind === 'reel' ? 'Reel' : previewMedia.length > 1 ? `${previewMedia.length} attachments` : firstThumb.type === 'video' ? 'Video' : 'Photo') : '')}
+                  </div>
                 </div>
-                {previewMedia.length > 0 && (
-                  <MediaGrid media={previewMedia} maxHeight={195} flush onOpenMedia={() => openTargetPost()} />
+                {firstThumb && firstThumbUrl && (
+                  <div
+                    style={{
+                      position: 'relative',
+                      width: 56,
+                      height: 56,
+                      flexShrink: 0,
+                      borderRadius: 10,
+                      overflow: 'hidden',
+                      background: firstThumb.type === 'video' ? '#000' : 'var(--bg-card)',
+                      border: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    {firstThumb.type === 'video' && !firstThumb.thumbnailUrl ? (
+                      <video src={firstThumbUrl} muted playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                    ) : (
+                      <img src={firstThumbUrl} alt={firstThumb.alt || 'Post preview'} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                    )}
+                    {extraCount > 0 ? (
+                      <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.54)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 13, fontWeight: 800 }}>
+                        +{extraCount}
+                      </div>
+                    ) : (firstThumb.type === 'video' || resolvedKind === 'reel') ? (
+                      <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: 22, height: 22, borderRadius: '50%', background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}>
+                        <Play size={10} weight="fill" />
+                      </div>
+                    ) : null}
+                  </div>
                 )}
-              </>
-            )}
-          </div>
+              </div>
             );
           })()}
         </div>

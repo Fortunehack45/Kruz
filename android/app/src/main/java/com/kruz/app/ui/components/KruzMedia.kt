@@ -84,8 +84,10 @@ internal object KruzRemoteImageCache {
 
     private fun newCache(maxKb: Int): LruCache<String, ImageBitmap> =
         object : LruCache<String, ImageBitmap>(maxKb.coerceAtLeast(1024)) {
-            override fun sizeOf(key: String, value: ImageBitmap): Int =
-                ((value.width.toLong() * value.height.toLong() * 2L) / 1024L).toInt().coerceAtLeast(1)
+            override fun sizeOf(key: String, value: ImageBitmap): Int {
+                val bpp = if (value.config == androidx.compose.ui.graphics.ImageBitmapConfig.Rgb565) 2L else 4L
+                return ((value.width.toLong() * value.height.toLong() * bpp) / 1024L).toInt().coerceAtLeast(1)
+            }
         }
 
     fun resize(maxKb: Int) {
@@ -320,24 +322,19 @@ private fun isAnimatedImageBytes(bytes: ByteArray): Boolean {
     return false
 }
 
-private fun decodeAnimatedImageFromSource(
-    diskFile: java.io.File?,
-    bytes: ByteArray?,
+private fun decodeAnimatedImageFromBytes(
+    bytes: ByteArray,
     maxDim: Int = 384,
 ): android.graphics.drawable.Drawable? {
     if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) return null
-    return runCatching {
-        val src = when {
-            diskFile != null && diskFile.exists() && diskFile.length() > 0L ->
-                android.graphics.ImageDecoder.createSource(diskFile)
-            bytes != null && bytes.isNotEmpty() -> {
-                val direct = java.nio.ByteBuffer.allocateDirect(bytes.size)
-                direct.put(bytes)
-                direct.flip()
-                android.graphics.ImageDecoder.createSource(direct)
-            }
-            else -> return@runCatching null
-        }
+    if (bytes.isEmpty() || bytes.size > 8 * 1024 * 1024) return null
+    return try {
+        // Always decode from a private direct ByteBuffer instead of diskFile so disk-cache
+        // pruning/rewrites can NEVER unmap or corrupt a live native AnimatedImageDrawable.
+        val direct = java.nio.ByteBuffer.allocateDirect(bytes.size)
+        direct.put(bytes)
+        direct.flip()
+        val src = android.graphics.ImageDecoder.createSource(direct)
         android.graphics.ImageDecoder.decodeDrawable(src) { decoder, info, _ ->
             decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
             val w = info.size.width
@@ -351,7 +348,9 @@ private fun decodeAnimatedImageFromSource(
                 )
             }
         }
-    }.getOrNull()
+    } catch (_: Throwable) {
+        null
+    }
 }
 
 private sealed class KruzDecodedAnimated {
@@ -359,6 +358,27 @@ private sealed class KruzDecodedAnimated {
     @Suppress("DEPRECATION")
     data class LegacyMovie(val movie: android.graphics.Movie) : KruzDecodedAnimated()
     data class StaticBmp(val bitmap: ImageBitmap) : KruzDecodedAnimated()
+}
+
+private fun startAnimatedSafely(iv: android.widget.ImageView, d: android.graphics.drawable.Drawable?) {
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P &&
+        d is android.graphics.drawable.AnimatedImageDrawable
+    ) {
+        runCatching {
+            d.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+            if (iv.isAttachedToWindow && !d.isRunning) {
+                d.start()
+            }
+        }
+    }
+}
+
+private fun stopAnimatedSafely(d: android.graphics.drawable.Drawable?) {
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P &&
+        d is android.graphics.drawable.AnimatedImageDrawable
+    ) {
+        runCatching { d.stop() }
+    }
 }
 
 @Composable
@@ -379,17 +399,19 @@ fun KruzAnimatedImage(
             return@LaunchedEffect
         }
         val result = withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 val diskFile = runCatching { kruzImgCacheFile(ctx, url) }.getOrNull()
                 if (diskFile != null && (!diskFile.exists() || diskFile.length() <= 0L)) {
                     val req = Request.Builder()
                         .url(url)
                         .header("User-Agent", "KruzApp/1.0 (https://app.kruzsocial.xyz)")
                         .build()
-                    sharedKruzMediaOkHttp.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@use
-                        val body = resp.body ?: return@use
-                        streamToFileBounded(body.byteStream(), diskFile, maxBytes = 8L * 1024L * 1024L)
+                    runCatching {
+                        sharedKruzMediaOkHttp.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use
+                            val body = resp.body ?: return@use
+                            streamToFileBounded(body.byteStream(), diskFile, maxBytes = 8L * 1024L * 1024L)
+                        }
                     }
                     pruneImgDiskCacheIfNeeded(kruzImgCacheDir(ctx))
                 }
@@ -400,30 +422,34 @@ fun KruzAnimatedImage(
                         }
                     } else null
                 }
-                if (bytes == null || bytes.isEmpty()) return@runCatching null
+                if (bytes == null || bytes.isEmpty()) return@withContext null
 
                 val animated = isAnimatedImageBytes(bytes)
                 if (!animated) {
                     val staticBmp = (diskFile?.takeIf { it.exists() && it.length() > 0L }?.let { decodeSampledFile(it, 512) }
-                        ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size))?.asImageBitmap()
-                    return@runCatching staticBmp?.let { KruzDecodedAnimated.StaticBmp(it) }
+                        ?: runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull())?.asImageBitmap()
+                    return@withContext staticBmp?.let { KruzDecodedAnimated.StaticBmp(it) }
                 }
 
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                    val d = decodeAnimatedImageFromSource(diskFile, bytes, maxDim = 384)
-                    if (d != null) return@runCatching KruzDecodedAnimated.AnimDrawable(d)
+                    val d = decodeAnimatedImageFromBytes(bytes, maxDim = 384)
+                    if (d != null) return@withContext KruzDecodedAnimated.AnimDrawable(d)
                 }
 
-                @Suppress("DEPRECATION")
-                val movie = runCatching { android.graphics.Movie.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
-                if (movie != null && movie.width() > 0 && movie.height() > 0) {
-                    return@runCatching KruzDecodedAnimated.LegacyMovie(movie)
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
+                    @Suppress("DEPRECATION")
+                    val movie = runCatching { android.graphics.Movie.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                    if (movie != null && movie.width() > 0 && movie.height() > 0) {
+                        return@withContext KruzDecodedAnimated.LegacyMovie(movie)
+                    }
                 }
 
                 val fallbackBmp = (diskFile?.takeIf { it.exists() && it.length() > 0L }?.let { decodeSampledFile(it, 512) }
-                    ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size))?.asImageBitmap()
+                    ?: runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull())?.asImageBitmap()
                 fallbackBmp?.let { KruzDecodedAnimated.StaticBmp(it) }
-            }.getOrNull()
+            } catch (_: Throwable) {
+                null
+            }
         }
         decoded = result
     }
@@ -448,7 +474,6 @@ fun KruzAnimatedImage(
                             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                         )
                         adjustViewBounds = false
-                        clipToOutline = true
                         this.contentDescription = contentDescription
                         this.scaleType = when (contentScale) {
                             ContentScale.Fit -> android.widget.ImageView.ScaleType.FIT_CENTER
@@ -456,24 +481,35 @@ fun KruzAnimatedImage(
                             ContentScale.FillBounds -> android.widget.ImageView.ScaleType.FIT_XY
                             else -> android.widget.ImageView.ScaleType.CENTER_CROP
                         }
+                        val attachListener = object : android.view.View.OnAttachStateChangeListener {
+                            override fun onViewAttachedToWindow(v: android.view.View) {
+                                val iv = v as? android.widget.ImageView ?: return
+                                iv.post { startAnimatedSafely(iv, iv.drawable) }
+                            }
+                            override fun onViewDetachedFromWindow(v: android.view.View) {
+                                val iv = v as? android.widget.ImageView ?: return
+                                stopAnimatedSafely(iv.drawable)
+                            }
+                        }
+                        addOnAttachStateChangeListener(attachListener)
+                        tag = attachListener
                     }
                 },
                 update = { iv ->
-                    iv.setImageDrawable(drawable)
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P &&
-                        drawable is android.graphics.drawable.AnimatedImageDrawable
-                    ) {
-                        drawable.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
-                        drawable.start()
+                    if (iv.drawable !== drawable) {
+                        stopAnimatedSafely(iv.drawable)
+                        iv.setImageDrawable(drawable)
+                    }
+                    if (iv.isAttachedToWindow) {
+                        iv.post { startAnimatedSafely(iv, drawable) }
                     }
                 },
                 onRelease = { iv ->
-                    val d = iv.drawable
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P &&
-                        d is android.graphics.drawable.AnimatedImageDrawable
-                    ) {
-                        runCatching { d.stop() }
+                    (iv.tag as? android.view.View.OnAttachStateChangeListener)?.let {
+                        iv.removeOnAttachStateChangeListener(it)
                     }
+                    iv.tag = null
+                    stopAnimatedSafely(iv.drawable)
                     iv.setImageDrawable(null)
                 },
             )
@@ -489,24 +525,27 @@ fun KruzAnimatedImage(
                 }
             }
             Canvas(modifier = modifier.clipToBounds()) {
-                val dur = movie.duration().takeIf { it > 0 } ?: 1000
-                movie.setTime((tick % dur).toInt())
-                val mw = movie.width().toFloat()
-                val mh = movie.height().toFloat()
-                val scale = if (contentScale == ContentScale.Fit || contentScale == ContentScale.Inside) {
-                    minOf(size.width / mw, size.height / mh)
-                } else {
-                    maxOf(size.width / mw, size.height / mh)
+                runCatching {
+                    val dur = movie.duration().takeIf { it > 0 } ?: 1000
+                    movie.setTime((tick % dur).toInt())
+                    val mw = movie.width().toFloat()
+                    val mh = movie.height().toFloat()
+                    if (mw <= 0f || mh <= 0f) return@runCatching
+                    val scale = if (contentScale == ContentScale.Fit || contentScale == ContentScale.Inside) {
+                        minOf(size.width / mw, size.height / mh)
+                    } else {
+                        maxOf(size.width / mw, size.height / mh)
+                    }
+                    val dx = (size.width - mw * scale) / 2f
+                    val dy = (size.height - mh * scale) / 2f
+                    val nc = drawContext.canvas.nativeCanvas
+                    nc.save()
+                    nc.clipRect(0f, 0f, size.width, size.height)
+                    nc.translate(dx, dy)
+                    nc.scale(scale, scale)
+                    movie.draw(nc, 0f, 0f)
+                    nc.restore()
                 }
-                val dx = (size.width - mw * scale) / 2f
-                val dy = (size.height - mh * scale) / 2f
-                val nc = drawContext.canvas.nativeCanvas
-                nc.save()
-                nc.clipRect(0f, 0f, size.width, size.height)
-                nc.translate(dx, dy)
-                nc.scale(scale, scale)
-                movie.draw(nc, 0f, 0f)
-                nc.restore()
             }
         }
         null -> {
@@ -533,6 +572,7 @@ fun KruzMediaImage(
             url = url,
             contentDescription = contentDescription,
             contentScale = contentScale,
+            showPlaceholderBackground = showPlaceholderBackground,
             modifier = modifier,
         )
         return
@@ -1127,11 +1167,12 @@ fun KruzMediaGrid(
         }
     }
 
-    val gutter = 2.dp
+    val gutter = 4.dp
+    val roundedOuter = if (flush) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(16.dp)
     val frameMod = if (flush) {
         modifier.fillMaxWidth().clipToBounds()
     } else {
-        modifier.fillMaxWidth().clip(outerShape).clipToBounds().border(1.dp, p.borderHairline, outerShape)
+        modifier.fillMaxWidth().clip(roundedOuter).clipToBounds().border(1.dp, p.borderHairline, roundedOuter)
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         if (flush) {
@@ -1142,9 +1183,9 @@ fun KruzMediaGrid(
                 var natRatio by remember(media[0].url, media[0].resId) {
                     mutableFloatStateOf(if (flush) 16f / 9f else 16f / 10f)
                 }
-                val clampedRatio = natRatio.coerceIn(if (flush) 1.35f else 0.75f, 2.2f)
-                val singleMinH = if (flush) 110.dp else 140.dp
-                val singleMaxH = if (flush) minOf(effectiveMaxHeight, 185.dp) else minOf(effectiveMaxHeight, 440.dp)
+                val clampedRatio = natRatio.coerceIn(if (flush) 1.35f else 0.75f, 2.0f)
+                val singleMinH = if (flush) 110.dp else 150.dp
+                val singleMaxH = if (flush) minOf(effectiveMaxHeight, 185.dp) else minOf(effectiveMaxHeight, 460.dp)
                 BoxWithConstraints(modifier = frameMod) {
                     val desiredH = if (maxWidth > 0.dp && clampedRatio > 0f) {
                         (maxWidth / clampedRatio).coerceIn(singleMinH, singleMaxH)
@@ -1181,34 +1222,106 @@ fun KruzMediaGrid(
                     }
                 }
             }
-            2 -> Row(
-                modifier = frameMod.height(minOf(effectiveMaxHeight, if (flush) 175.dp else if (isWide) 320.dp else 250.dp)),
-                horizontalArrangement = Arrangement.spacedBy(gutter),
-            ) {
-                MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
-                MediaTile(media[1], 1, Modifier.weight(1f).fillMaxHeight())
-            }
-            3 -> Row(
-                modifier = frameMod.height(minOf(effectiveMaxHeight, if (flush) 180.dp else if (isWide) 340.dp else 280.dp)),
-                horizontalArrangement = Arrangement.spacedBy(gutter),
-            ) {
-                MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
-                Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gutter)) {
-                    MediaTile(media[1], 1, Modifier.fillMaxWidth().weight(1f))
-                    MediaTile(media[2], 2, Modifier.fillMaxWidth().weight(1f))
+            2 -> {
+                if (flush) {
+                    Row(
+                        modifier = frameMod.height(minOf(effectiveMaxHeight, 175.dp)),
+                        horizontalArrangement = Arrangement.spacedBy(gutter),
+                    ) {
+                        MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
+                        MediaTile(media[1], 1, Modifier.weight(1f).fillMaxHeight())
+                    }
+                } else {
+                    // X-style 2-up tall side-by-side portrait cards (~7:8 per tile, 4dp gap, 16dp outer corners)
+                    BoxWithConstraints(modifier = frameMod) {
+                        val twoUpH = if (maxWidth > 0.dp) {
+                            (maxWidth / 1.45f).coerceIn(200.dp, minOf(effectiveMaxHeight, if (isWide) 360.dp else 300.dp))
+                        } else {
+                            minOf(effectiveMaxHeight, 260.dp)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(twoUpH),
+                            horizontalArrangement = Arrangement.spacedBy(gutter),
+                        ) {
+                            MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
+                            MediaTile(media[1], 1, Modifier.weight(1f).fillMaxHeight())
+                        }
+                    }
                 }
             }
-            else -> Column(
-                modifier = frameMod.height(minOf(effectiveMaxHeight, if (flush) 180.dp else if (isWide) 340.dp else 286.dp)),
-                verticalArrangement = Arrangement.spacedBy(gutter),
-            ) {
-                Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gutter)) {
-                    MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
-                    MediaTile(media[1], 1, Modifier.weight(1f).fillMaxHeight())
-                }
-                Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gutter)) {
-                    MediaTile(media[2], 2, Modifier.weight(1f).fillMaxHeight())
-                    MediaTile(media[3], 3, Modifier.weight(1f).fillMaxHeight(), extraCount = (media.size - 4).coerceAtLeast(0))
+            else -> {
+                if (flush) {
+                    if (media.size == 3) {
+                        Row(
+                            modifier = frameMod.height(minOf(effectiveMaxHeight, 180.dp)),
+                            horizontalArrangement = Arrangement.spacedBy(gutter),
+                        ) {
+                            MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
+                            Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gutter)) {
+                                MediaTile(media[1], 1, Modifier.fillMaxWidth().weight(1f))
+                                MediaTile(media[2], 2, Modifier.fillMaxWidth().weight(1f))
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = frameMod.height(minOf(effectiveMaxHeight, 180.dp)),
+                            verticalArrangement = Arrangement.spacedBy(gutter),
+                        ) {
+                            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gutter)) {
+                                MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
+                                MediaTile(media[1], 1, Modifier.weight(1f).fillMaxHeight())
+                            }
+                            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gutter)) {
+                                MediaTile(media[2], 2, Modifier.weight(1f).fillMaxHeight())
+                                MediaTile(media[3], 3, Modifier.weight(1f).fillMaxHeight(), extraCount = (media.size - 4).coerceAtLeast(0))
+                            }
+                        }
+                    }
+                } else {
+                    // Modern X-style horizontal scrollable multi-media carousel (3+ items) with peek of next card
+                    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+                        val cardW = if (maxWidth > 0.dp) {
+                            (maxWidth * 0.72f).coerceIn(200.dp, if (isWide) 320.dp else 280.dp)
+                        } else {
+                            240.dp
+                        }
+                        val cardH = minOf(effectiveMaxHeight, (cardW * 1.15f).coerceIn(230.dp, if (isWide) 360.dp else 320.dp))
+                        val carouselState = androidx.compose.foundation.lazy.rememberLazyListState()
+                        val flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(lazyListState = carouselState)
+                        androidx.compose.foundation.lazy.LazyRow(
+                            state = carouselState,
+                            flingBehavior = flingBehavior,
+                            horizontalArrangement = Arrangement.spacedBy(gutter),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            items(media.size, key = { idx -> "${media[idx].url.orEmpty()}-${media[idx].resId ?: 0}-$idx" }) { idx ->
+                                val itemShape = RoundedCornerShape(14.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .width(cardW)
+                                        .height(cardH)
+                                        .clip(itemShape)
+                                        .border(1.dp, p.borderHairline, itemShape),
+                                ) {
+                                    MediaTile(media[idx], idx, Modifier.fillMaxSize())
+                                    if (media.size > 1) {
+                                        Text(
+                                            "${idx + 1}/${media.size}",
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(8.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0x99000000))
+                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

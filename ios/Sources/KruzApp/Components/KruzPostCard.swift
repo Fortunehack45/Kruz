@@ -151,13 +151,8 @@ struct KruzPulsePostCard: View, Equatable {
                                         .multilineTextAlignment(.leading)
                                 }
 
-                                ForEach(post.effectiveMedia) { media in
-                                    KruzMediaFrame(
-                                        imageName: media.imageName.isEmpty ? nil : media.imageName,
-                                        urlString: media.url,
-                                        isVideo: media.isVideo,
-                                        durationLabel: media.durationLabel
-                                    )
+                                if !post.effectiveMedia.isEmpty {
+                                    KruzPostMediaGridIOS(items: post.effectiveMedia, palette: palette)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -195,7 +190,50 @@ struct KruzPulsePostCard: View, Equatable {
                                                 .foregroundColor(palette.inkMuted)
                                                 .lineLimit(1)
                                         }
-                                        if !quoted.body.isEmpty {
+                                        let hasOuterMedia = !post.effectiveMedia.isEmpty
+                                        if hasOuterMedia && !quoted.mediaItems.isEmpty {
+                                            let first = quoted.mediaItems[0]
+                                            let extra = max(0, quoted.mediaItems.count - 1)
+                                            let thumbSrc = first.thumbnailUrl ?? first.url ?? ""
+                                            HStack(alignment: .top, spacing: 10) {
+                                                Color.black.opacity(0.14)
+                                                    .frame(width: 80, height: 80)
+                                                    .overlay(
+                                                        AsyncImage(url: URL(string: thumbSrc)) { phase in
+                                                            if let img = phase.image {
+                                                                img.resizable().scaledToFill()
+                                                            } else {
+                                                                Color.black.opacity(0.14)
+                                                            }
+                                                        }
+                                                    )
+                                                    .overlay {
+                                                        if extra > 0 {
+                                                            ZStack {
+                                                                Color.black.opacity(0.52)
+                                                                Text("+\(extra)")
+                                                                    .font(.system(size: 15, weight: .heavy))
+                                                                    .foregroundColor(.white)
+                                                            }
+                                                        } else if first.isVideo {
+                                                            Image(systemName: "play.fill")
+                                                                .font(.system(size: 12, weight: .bold))
+                                                                .foregroundColor(.white)
+                                                                .padding(7)
+                                                                .background(Circle().fill(Color.black.opacity(0.65)))
+                                                        }
+                                                    }
+                                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.borderHairline, lineWidth: 0.5))
+
+                                                Text(quoted.body.isEmpty ? (quoted.mediaItems.count > 1 ? "\(quoted.mediaItems.count) attachments" : (first.isVideo ? "Video" : "Photo")) : quoted.body)
+                                                    .font(.system(size: 13.5))
+                                                    .foregroundColor(palette.inkPrimary)
+                                                    .lineLimit(3)
+                                                    .multilineTextAlignment(.leading)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                            }
+                                        } else if !quoted.body.isEmpty {
                                             Text(quoted.body)
                                                 .font(.system(size: 13.5))
                                                 .foregroundColor(palette.inkPrimary)
@@ -225,9 +263,9 @@ struct KruzPulsePostCard: View, Equatable {
                                     .padding(12)
                                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                                    if !quoted.mediaItems.isEmpty {
+                                    if !quoted.mediaItems.isEmpty && post.effectiveMedia.isEmpty {
                                         Divider().background(palette.borderHairline)
-                                        KruzQuoteMediaGridIOS(items: quoted.mediaItems, compact: !post.effectiveMedia.isEmpty)
+                                        KruzQuoteMediaGridIOS(items: quoted.mediaItems, compact: false)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -741,6 +779,77 @@ public struct KruzViewsBarsIcon: View {
         }
         .frame(height: size, alignment: .bottom)
         .accessibilityHidden(true)
+    }
+}
+
+/// Modern X (Twitter)-style feed media renderer:
+/// 1 item -> rounded 16pt frame, 2 items -> tall side-by-side cards (4pt gap),
+/// 3+ items -> horizontal scrollable carousel with next-card peek and index pill.
+public struct KruzPostMediaGridIOS: View {
+    public let items: [PostMediaItem]
+    let palette: KruzPalette
+
+    public var body: some View {
+        if items.count == 1 {
+            let media = items[0]
+            KruzMediaFrame(
+                imageName: media.imageName.isEmpty ? nil : media.imageName,
+                urlString: media.url,
+                isVideo: media.isVideo,
+                durationLabel: media.durationLabel,
+                cornerRadius: 16
+            )
+        } else if items.count == 2 {
+            HStack(spacing: 4) {
+                tile(items[0]).frame(maxWidth: .infinity, maxHeight: .infinity)
+                tile(items[1]).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .aspectRatio(1.42, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.borderHairline, lineWidth: 1))
+        } else if items.count >= 3 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
+                        ZStack(alignment: .topTrailing) {
+                            tile(item)
+                                .frame(width: 248, height: 288)
+                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.borderHairline, lineWidth: 1))
+                            Text("\(idx + 1)/\(items.count)")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.black.opacity(0.6)))
+                                .padding(8)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func tile(_ item: PostMediaItem) -> some View {
+        let src = item.thumbnailUrl ?? item.url ?? ""
+        Color.black.opacity(0.14)
+            .overlay(
+                KruzBannerImage(
+                    name: item.imageName.isEmpty ? nil : item.imageName,
+                    urlString: src.isEmpty ? nil : src
+                )
+            )
+            .overlay {
+                if item.isVideo {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(10)
+                        .background(Circle().fill(Color.black.opacity(0.65)))
+                }
+            }
+            .clipped()
     }
 }
 

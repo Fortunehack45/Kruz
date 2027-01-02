@@ -261,11 +261,11 @@ export function MediaGrid({
   );
 
   const shell: React.CSSProperties = {
-    borderRadius: flush ? 0 : 14,
+    borderRadius: flush ? 0 : 16,
     overflow: 'hidden',
     border: flush ? 'none' : '1px solid var(--border-hairline)',
     borderTop: flush ? '1px solid var(--border-hairline)' : undefined,
-    gap: 2,
+    gap: 4,
     display: 'grid',
     width: '100%',
   };
@@ -285,7 +285,7 @@ export function MediaGrid({
         style={{
           position: 'relative',
           width: '100%',
-          borderRadius: flush ? 0 : 14,
+          borderRadius: flush ? 0 : 16,
           overflow: 'hidden',
           border: flush ? 'none' : '1px solid var(--border-hairline)',
           borderTop: flush ? '1px solid var(--border-hairline)' : undefined,
@@ -302,7 +302,7 @@ export function MediaGrid({
             width: '100%',
             height: 'auto',
             maxHeight: flush ? Math.min(maxHeight, 190) : Math.min(maxHeight, 512),
-            minHeight: flush ? 110 : 140,
+            minHeight: flush ? 110 : 150,
             objectFit: 'cover',
             objectPosition: 'center',
             display: 'block',
@@ -330,11 +330,63 @@ export function MediaGrid({
         style={{
           ...shell,
           gridTemplateColumns: '1fr 1fr',
-          ...(flush ? { height: Math.min(maxHeight, 185) } : { aspectRatio: '16 / 9', maxHeight: Math.min(maxHeight, 320) }),
+          ...(flush ? { height: Math.min(maxHeight, 185) } : { aspectRatio: '3 / 2', maxHeight: Math.min(maxHeight, 380) }),
         }}
       >
         {renderTile(media[0], 0)}
         {renderTile(media[1], 1)}
+      </div>
+    );
+  }
+  if (!flush) {
+    // Modern X-style horizontal scrollable multi-media carousel (3+ items) with peek of next card
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          display: 'flex',
+          gap: 4,
+          overflowX: 'auto',
+          scrollSnapType: 'x mandatory',
+          WebkitOverflowScrolling: 'touch',
+          width: '100%',
+          scrollbarWidth: 'none',
+        }}
+      >
+        {media.map((m, i) => (
+          <div
+            key={`${m.url}-${i}`}
+            style={{
+              flex: '0 0 72%',
+              maxWidth: 340,
+              aspectRatio: '4 / 5',
+              maxHeight: Math.min(maxHeight, 360),
+              borderRadius: 14,
+              overflow: 'hidden',
+              border: '1px solid var(--border-hairline)',
+              scrollSnapAlign: 'start',
+              position: 'relative',
+            }}
+          >
+            {renderTile(m, i, { width: '100%', height: '100%' })}
+            <span
+              style={{
+                position: 'absolute',
+                top: 8,
+                right: 8,
+                borderRadius: 999,
+                background: 'rgba(0,0,0,0.6)',
+                color: '#fff',
+                fontSize: 10,
+                fontWeight: 700,
+                padding: '2px 7px',
+                pointerEvents: 'none',
+              }}
+            >
+              {i + 1}/{media.length}
+            </span>
+          </div>
+        ))}
       </div>
     );
   }
@@ -344,11 +396,11 @@ export function MediaGrid({
         style={{
           ...shell,
           gridTemplateColumns: '1fr 1fr',
-          ...(flush ? { height: Math.min(maxHeight, 185) } : { aspectRatio: '16 / 10', maxHeight: Math.min(maxHeight, 340) }),
+          height: Math.min(maxHeight, 185),
         }}
       >
         {renderTile(media[0], 0, { gridRow: 'span 2', height: '100%' })}
-        <div style={{ display: 'grid', gridTemplateRows: '1fr 1fr', gap: 2, height: '100%' }}>
+        <div style={{ display: 'grid', gridTemplateRows: '1fr 1fr', gap: 4, height: '100%' }}>
           {renderTile(media[1], 1)}
           {renderTile(media[2], 2)}
         </div>
@@ -361,7 +413,7 @@ export function MediaGrid({
         ...shell,
         gridTemplateColumns: '1fr 1fr',
         gridTemplateRows: '1fr 1fr',
-        ...(flush ? { height: Math.min(maxHeight, 185) } : { aspectRatio: '16 / 10', maxHeight: Math.min(maxHeight, 340) }),
+        height: Math.min(maxHeight, 185),
       }}
     >
       {media.slice(0, 4).map((m, i) => renderTile(m, i, undefined, i === 3 && media.length > 4 ? media.length - 4 : 0))}

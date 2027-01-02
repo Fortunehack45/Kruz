@@ -131,7 +131,7 @@ export function EmbeddedQuoteCard({
             {quoted.timeAgo ? ` · ${quoted.timeAgo}` : ''}
           </span>
         </div>
-        {quoted.body && (
+        {quoted.body && !(compactMedia && qMedia.length > 0) && (
           <div
             style={{
               fontSize: 13.5,
@@ -144,6 +144,60 @@ export function EmbeddedQuoteCard({
             }}
           >
             {quoted.body}
+          </div>
+        )}
+        {compactMedia && qMedia.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginTop: 2 }}>
+            <div
+              style={{
+                position: 'relative',
+                width: 80,
+                height: 80,
+                flexShrink: 0,
+                borderRadius: 10,
+                overflow: 'hidden',
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              {qMedia[0].type === 'video' && !qMedia[0].thumbnailUrl ? (
+                <video src={qMedia[0].url} muted playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+              ) : (
+                <img src={qMedia[0].thumbnailUrl || qMedia[0].url} alt={qMedia[0].alt || 'Quoted media'} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+              )}
+              {qMedia.length > 1 && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    background: 'rgba(0,0,0,0.52)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#FFFFFF',
+                    fontSize: 15,
+                    fontWeight: 800,
+                  }}
+                >
+                  +{qMedia.length - 1}
+                </div>
+              )}
+            </div>
+            <div
+              style={{
+                fontSize: 13.5,
+                lineHeight: 1.38,
+                color: 'var(--ink-secondary)',
+                display: '-webkit-box',
+                WebkitLineClamp: 3,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                flex: 1,
+                minWidth: 0,
+              }}
+            >
+              {quoted.body || (qMedia.length > 1 ? `${qMedia.length} attachments` : qMedia[0].type === 'video' ? 'Video' : 'Photo')}
+            </div>
           </div>
         )}
         {quoted.space && (
@@ -177,7 +231,7 @@ export function EmbeddedQuoteCard({
           </div>
         )}
       </div>
-      {qMedia.length > 0 && <MediaGrid media={qMedia} maxHeight={compactMedia ? 152 : 185} flush />}
+      {qMedia.length > 0 && !compactMedia && <MediaGrid media={qMedia} maxHeight={185} flush />}
     </button>
   );
 }

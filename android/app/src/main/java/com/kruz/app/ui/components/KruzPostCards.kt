@@ -246,8 +246,60 @@ fun EmbeddedQuoteCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (quote.body.isNotBlank()) {
+        if (quote.body.isNotBlank() && !(compactMedia && qMedia.isNotEmpty())) {
             Text(quote.body, color = p.inkSecondary, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = if (qMedia.isNotEmpty()) 3 else 4, overflow = TextOverflow.Ellipsis)
+        }
+        if (compactMedia && qMedia.isNotEmpty()) {
+            // X-style compact quote media row when outer post already has media (left square thumbnail + +N badge + text)
+            val firstMedia = qMedia[0]
+            val extra = (qMedia.size - 1).coerceAtLeast(0)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(80.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(p.bgSubtle)
+                        .border(0.5.dp, p.borderHairline, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KruzMediaImage(
+                        resId = firstMedia.resId,
+                        url = firstMedia.thumbnailUrl ?: firstMedia.url,
+                        contentDescription = firstMedia.altText.ifBlank { "Quoted media" },
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        maxDecodeDim = 256,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (extra > 0) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().background(Color(0x88000000)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("+$extra", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    } else if (firstMedia.isVideo) {
+                        Box(
+                            modifier = Modifier.size(26.dp).clip(CircleShape).background(Color(0xAA000000)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(KruzIcons.PlayFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                        }
+                    }
+                }
+                Text(
+                    quote.body.ifBlank { if (qMedia.size > 1) "${qMedia.size} attachments" else if (firstMedia.isVideo) "Video" else "Photo" },
+                    color = p.inkSecondary,
+                    fontSize = 13.5.sp,
+                    lineHeight = 18.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
         if (quote.space != null) {
             KruzEmbeddedSpaceCard(
@@ -261,10 +313,10 @@ fun EmbeddedQuoteCard(
             )
         }
         }
-        if (qMedia.isNotEmpty()) {
+        if (qMedia.isNotEmpty() && !compactMedia) {
             KruzMediaGrid(
                 media = qMedia,
-                maxHeightDp = if (compactMedia) 148.dp else 180.dp,
+                maxHeightDp = 180.dp,
                 flush = true,
                 postId = quote.id,
                 authorName = quote.authorName,

@@ -107,17 +107,40 @@ private suspend fun fetchEmojiBytes(ctx: Context, url: String): ByteArray? =
     }
 
 private fun decodeInlineEmojiDrawable(ctx: Context, bytes: ByteArray, sizePx: Int): Drawable? {
-    return runCatching {
+    if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return null
+    val safeSize = sizePx.coerceIn(16, 128)
+    return try {
         val drawable: Drawable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val src = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
-            ImageDecoder.decodeDrawable(src)
+            val direct = ByteBuffer.allocateDirect(bytes.size)
+            direct.put(bytes)
+            direct.flip()
+            val src = ImageDecoder.createSource(direct)
+            ImageDecoder.decodeDrawable(src) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val maxSide = maxOf(info.size.width, info.size.height)
+                if (maxSide > safeSize && maxSide > 0) {
+                    val scale = safeSize.toFloat() / maxSide.toFloat()
+                    decoder.setTargetSize(
+                        (info.size.width * scale).toInt().coerceAtLeast(1),
+                        (info.size.height * scale).toInt().coerceAtLeast(1),
+                    )
+                }
+            }
         } else {
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxSide / sample > safeSize) sample *= 2
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                ?: return null
             BitmapDrawable(ctx.resources, bmp)
         }
         drawable.setBounds(0, 0, sizePx, sizePx)
         drawable
-    }.getOrNull()
+    } catch (_: Throwable) {
+        null
+    }
 }
 
 private class PlaceholderEmojiDrawable(
@@ -240,7 +263,9 @@ private fun buildRichSpannable(
                 }
                 override fun unscheduleDrawable(who: Drawable, what: Runnable) { weakEt.get()?.removeCallbacks(what) }
             }
-            drawable.start()
+            if (editText.isAttachedToWindow) {
+                runCatching { drawable.start() }
+            }
         }
         val spanStart = ssb.length
         ssb.append(INLINE_EMOJI_OBJECT_CHAR)

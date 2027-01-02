@@ -740,11 +740,17 @@ fun ChatHubScreen(
             openThread != null -> "${openThread.memberCount} online"
             else -> openChannel!!.topic
         }
-        val rawMessages = openThread?.messages ?: openChannel!!.messages
+        val rawMessages = (openThread?.messages ?: openChannel?.messages).orEmpty()
         val hideJoinRows = openThread?.isGlobalSquare == true || openThread?.notifyMemberJoins == false
         val messages = remember(rawMessages, hideJoinRows) {
-            if (!hideJoinRows) rawMessages
+            val base = if (!hideJoinRows) rawMessages
             else rawMessages.filterNot { it.sender == "system" && it.text.contains("joined", ignoreCase = true) }
+            val seen = HashSet<String>(base.size)
+            base.mapIndexedNotNull { idx, msg ->
+                val safeId = msg.id.ifBlank { "msg-$idx-${msg.createdAtIso}-${msg.text.hashCode()}" }
+                if (!seen.add(safeId)) null
+                else if (safeId != msg.id) msg.copy(id = safeId) else msg
+            }
         }
         val isSlowModeThrottled = openThread?.type == "group" &&
             !isSlowModeExempt(openThread.isAdmin, openThread.isGlobalSquare, openThread.myRole) &&
@@ -990,8 +996,9 @@ fun ChatHubScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         if (openThread?.verified == true) VerifiedBadge(size = 13.dp, isOrg = openThread.isSquareAvatar, isGov = openThread.isGov)
-                                        if (!openThread?.affiliatedOrg.isNullOrBlank()) {
-                                            KruzAffiliateBadge(orgName = openThread!!.affiliatedOrg!!, avatarUrl = openThread.affiliatedOrgAvatarUrl, size = 13.5.dp)
+                                        val orgName = openThread?.affiliatedOrg
+                                        if (!orgName.isNullOrBlank()) {
+                                            KruzAffiliateBadge(orgName = orgName, avatarUrl = openThread?.affiliatedOrgAvatarUrl, size = 13.5.dp)
                                         }
                                     }
                                     val roomTypers = openThread?.let { typingByConversation[it.id].orEmpty() }.orEmpty()
@@ -1144,12 +1151,13 @@ fun ChatHubScreen(
                                     if (openThread?.verified == true) {
                                         VerifiedBadge(size = 16.dp, isOrg = openThread.isSquareAvatar, isGov = openThread.isGov)
                                     }
-                                    if (!openThread?.affiliatedOrg.isNullOrBlank()) {
-                                        KruzAffiliateBadge(orgName = openThread!!.affiliatedOrg!!, avatarUrl = openThread.affiliatedOrgAvatarUrl, size = 16.dp)
+                                    val introOrg = openThread?.affiliatedOrg
+                                    if (!introOrg.isNullOrBlank()) {
+                                        KruzAffiliateBadge(orgName = introOrg, avatarUrl = openThread?.affiliatedOrgAvatarUrl, size = 16.dp)
                                     }
                                 }
                                 Text(
-                                    if (openThread != null) "Private conversation with ${openThread.name}" else openChannel!!.topic,
+                                    if (openThread != null) "Private conversation with ${openThread.name}" else openChannel?.topic.orEmpty(),
                                     color = p.inkMuted,
                                     fontSize = 13.sp,
                                     textAlign = TextAlign.Center,
@@ -1885,9 +1893,10 @@ fun ChatHubScreen(
                                                         ) {
                                                             Icon(KruzIcons.PlayFill, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(20.dp))
                                                         }
-                                                        if (!m.attachment?.durationLabel.isNullOrBlank()) {
+                                                        val vidDur = m.attachment?.durationLabel
+                                                        if (!vidDur.isNullOrBlank()) {
                                                             Text(
-                                                                m.attachment!!.durationLabel!!,
+                                                                vidDur,
                                                                 color = Color.White,
                                                                 fontSize = 10.5.sp,
                                                                 fontWeight = FontWeight.Bold,
@@ -3087,6 +3096,7 @@ fun ChatHubScreen(
 
     // ─── FULL-WIDTH KRUZ BREATHE MESSAGES HUB (No Discord vertical rail!) ──────
     val filteredThreads = threads
+        .distinctBy { it.id }
         .filter { t ->
             val qOk = searchQuery.isBlank() || t.name.contains(searchQuery, ignoreCase = true) || t.subtitle.contains(searchQuery, ignoreCase = true)
             val fOk = when (dmFilter) {
@@ -3102,7 +3112,7 @@ fun ChatHubScreen(
                 .thenByDescending { it.lastActivityAtMs }
                 .thenByDescending { it.pinnedAtMs },
         )
-    val activeNow = threads.filter { it.online }
+    val activeNow = threads.distinctBy { it.id }.filter { it.online }
     val totalDmUnread = threads.sumOf { it.unread }
 
     val renderInbox: @Composable () -> Unit = {

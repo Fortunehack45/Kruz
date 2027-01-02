@@ -133,6 +133,10 @@ fun KruzStickerImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
 ) {
+    if (url.isBlank()) {
+        Box(modifier = modifier)
+        return
+    }
     val looksAnimated = isAnimated ||
         url.substringBefore('?').substringBefore('#').endsWith(".gif", ignoreCase = true)
     if (looksAnimated) {

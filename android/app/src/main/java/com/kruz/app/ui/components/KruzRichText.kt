@@ -165,17 +165,18 @@ fun KruzRichText(
 
     // Jumbo mode for 1-3 emoji-only chat messages (Telegram/Apple style)
     if (jumboIfEmojiOnly && isEmojiOnlyShortMessage(text)) {
+        data class JumboPart(val isCustom: Boolean, val value: String, val unicodeMatches: List<EmojiSpanMatch>)
         val parts = remember(text) {
-            buildList<Pair<Boolean, String>> {
+            buildList<JumboPart> {
                 var idx = 0
                 CUSTOM_EMOJI_TOKEN_REGEX.findAll(text).forEach { m ->
                     val before = text.substring(idx, m.range.first).trim()
-                    if (before.isNotEmpty()) add(false to before)
-                    add(true to m.groupValues[3])
+                    if (before.isNotEmpty()) add(JumboPart(false, before, findUnicodeEmojis(before)))
+                    add(JumboPart(true, m.groupValues[3], emptyList()))
                     idx = m.range.last + 1
                 }
                 val tail = text.substring(idx).trim()
-                if (tail.isNotEmpty()) add(false to tail)
+                if (tail.isNotEmpty()) add(JumboPart(false, tail, findUnicodeEmojis(tail)))
             }
         }
         Row(
@@ -183,15 +184,16 @@ fun KruzRichText(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            parts.forEach { (isCustom, value) ->
-                if (isCustom) {
-                    val item = emojiMap[value.lowercase()]
+            parts.forEach { part ->
+                if (part.isCustom) {
+                    val item = emojiMap[part.value.lowercase()]
                     if (item != null) {
                         KruzMediaImage(
                             resId = null,
                             url = item.imageUrl,
                             contentDescription = item.shortcode,
                             contentScale = ContentScale.Fit,
+                            showPlaceholderBackground = false,
                             modifier = Modifier
                                 .size(44.dp)
                                 .clickable { inspectedEmoji = item },
@@ -200,23 +202,23 @@ fun KruzRichText(
                         Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(p.bgSubtle))
                     }
                 } else {
-                    val uMatches = remember(value) { findUnicodeEmojis(value) }
+                    val uMatches = part.unicodeMatches
                     if (uMatches.isNotEmpty()) {
                         var cursor = 0
                         uMatches.forEach { um ->
                             if (um.start > cursor) {
-                                val mid = value.substring(cursor, um.start).trim()
+                                val mid = part.value.substring(cursor, um.start).trim()
                                 if (mid.isNotEmpty()) Text(mid, fontSize = 36.sp, lineHeight = 42.sp, color = baseColor)
                             }
                             KruzAppleEmoji(emoji = um.emoji, size = 44.dp)
                             cursor = um.end
                         }
-                        if (cursor < value.length) {
-                            val rem = value.substring(cursor).trim()
+                        if (cursor < part.value.length) {
+                            val rem = part.value.substring(cursor).trim()
                             if (rem.isNotEmpty()) Text(rem, fontSize = 36.sp, lineHeight = 42.sp, color = baseColor)
                         }
                     } else {
-                        Text(value, fontSize = 36.sp, lineHeight = 42.sp, color = baseColor)
+                        Text(part.value, fontSize = 36.sp, lineHeight = 42.sp, color = baseColor)
                     }
                 }
             }
