@@ -987,7 +987,33 @@ export async function resolveAndroidUpdateManifest({
     const repo = String(env.KRUZ_ANDROID_GITHUB_REPO || 'Fortunehack45/Kruz').trim();
     const ghHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'kruz-backend' };
     if (env.GITHUB_TOKEN) ghHeaders.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
+    // 1. Try non-rate-limited direct release manifest first
     try {
+      const directRes = await fetchImpl(`https://github.com/${repo}/releases/latest/download/kruz-direct-update.json`, {
+        headers: { Accept: 'application/json', 'User-Agent': 'kruz-backend' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(6000),
+      });
+      if (directRes.ok) {
+        const m = await directRes.json();
+        const vCode = Number(m?.versionCode || 0);
+        const dlUrl = String(m?.downloadUrl || '').trim();
+        if (vCode > 0 && /^https:\/\//i.test(dlUrl)) {
+          baseManifest = {
+            versionCode: vCode,
+            versionName: String(m?.versionName || `1.0.${Math.max(1, vCode - 100)}`).trim(),
+            minVersionCode: Number(m?.minVersionCode || 0) || 0,
+            downloadUrl: dlUrl,
+            sha256: String(m?.sha256 || '').trim() || null,
+            releaseNotes: String(m?.releaseNotes || '').trim(),
+          };
+        }
+      }
+    } catch {
+      baseManifest = null;
+    }
+    // 2. Fallback to GitHub Releases API only if direct manifest failed or was invalid
+    if (!baseManifest) try {
       const ghRes = await fetchImpl(`https://api.github.com/repos/${repo}/releases/latest`, {
         headers: ghHeaders,
         signal: AbortSignal.timeout(5000),

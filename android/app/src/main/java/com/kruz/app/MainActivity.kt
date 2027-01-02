@@ -1280,10 +1280,42 @@ fun KruzAppRoot(
 
     LaunchedEffect(Unit) {
         if (!isRobolectric && com.kruz.app.update.KruzAppUpdater.isSupported) {
+            val pending = com.kruz.app.update.KruzAppUpdater.getPendingDownloadedUpdate(ctx)
+            if (pending != null) {
+                if (com.kruz.app.update.KruzAppUpdater.canInstallPackages(ctx)) {
+                    appUpdateState = com.kruz.app.update.KruzUpdateState.ReadyToInstall(pending.info, pending.filePath)
+                    showUpdateSheet = true
+                    if (pending.awaitingInstallPermission) {
+                        com.kruz.app.update.KruzAppUpdater.setAwaitingInstallPermission(ctx, false)
+                        val ok = com.kruz.app.update.KruzAppUpdater.launchInstaller(ctx, pending.filePath)
+                        if (!ok) {
+                            appUpdateState = com.kruz.app.update.KruzUpdateState.Error(
+                                pending.info,
+                                "Couldn't open the Android installer. Tap \"Download in browser\" below to install directly.",
+                            )
+                        }
+                    }
+                    return@LaunchedEffect
+                } else if (pending.awaitingInstallPermission) {
+                    com.kruz.app.update.KruzAppUpdater.setAwaitingInstallPermission(ctx, false)
+                    appUpdateState = com.kruz.app.update.KruzUpdateState.NeedsInstallPermission(pending.info, pending.filePath)
+                    showUpdateSheet = true
+                    return@LaunchedEffect
+                }
+            }
             delay(2500L)
             val result = com.kruz.app.update.KruzAppUpdater.checkForUpdate(ctx, force = false)
             if (result is com.kruz.app.update.KruzUpdateState.Available) {
-                appUpdateState = result
+                val cached = com.kruz.app.update.KruzAppUpdater.getPendingDownloadedUpdate(ctx)
+                appUpdateState = if (cached != null && cached.info.versionCode == result.info.versionCode) {
+                    if (com.kruz.app.update.KruzAppUpdater.canInstallPackages(ctx)) {
+                        com.kruz.app.update.KruzUpdateState.ReadyToInstall(cached.info, cached.filePath)
+                    } else {
+                        com.kruz.app.update.KruzUpdateState.NeedsInstallPermission(cached.info, cached.filePath)
+                    }
+                } else {
+                    result
+                }
                 showUpdateSheet = true
             }
         }
@@ -3991,7 +4023,26 @@ fun KruzAppRoot(
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_START,
-                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> com.kruz.app.push.KruzNotificationHelper.isAppInForeground = true
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    com.kruz.app.push.KruzNotificationHelper.isAppInForeground = true
+                    if (!isRobolectric && com.kruz.app.update.KruzAppUpdater.isSupported) {
+                        val st = appUpdateState
+                        if (st is com.kruz.app.update.KruzUpdateState.NeedsInstallPermission &&
+                            com.kruz.app.update.KruzAppUpdater.canInstallPackages(ctx)
+                        ) {
+                            com.kruz.app.update.KruzAppUpdater.setAwaitingInstallPermission(ctx, false)
+                            appUpdateState = com.kruz.app.update.KruzUpdateState.ReadyToInstall(st.info, st.filePath)
+                            showUpdateSheet = true
+                            val ok = com.kruz.app.update.KruzAppUpdater.launchInstaller(ctx, st.filePath)
+                            if (!ok) {
+                                appUpdateState = com.kruz.app.update.KruzUpdateState.Error(
+                                    st.info,
+                                    "Couldn't open the Android installer. Tap \"Download in browser\" below to install directly.",
+                                )
+                            }
+                        }
+                    }
+                }
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> com.kruz.app.push.KruzNotificationHelper.isAppInForeground = false
                 else -> Unit
             }
@@ -9584,12 +9635,29 @@ fun KruzAppRoot(
                                     scope.launch {
                                         appUpdateState = com.kruz.app.update.KruzUpdateState.Checking
                                         val res = com.kruz.app.update.KruzAppUpdater.checkForUpdate(ctx, force = true)
-                                        appUpdateState = res
                                         when (res) {
-                                            is com.kruz.app.update.KruzUpdateState.Available -> showUpdateSheet = true
-                                            is com.kruz.app.update.KruzUpdateState.UpToDate -> showToast("You're on the latest version")
-                                            is com.kruz.app.update.KruzUpdateState.Error -> showToast("Couldn't check for updates right now")
-                                            else -> {}
+                                            is com.kruz.app.update.KruzUpdateState.Available -> {
+                                                val cached = com.kruz.app.update.KruzAppUpdater.getPendingDownloadedUpdate(ctx)
+                                                appUpdateState = if (cached != null && cached.info.versionCode == res.info.versionCode) {
+                                                    if (com.kruz.app.update.KruzAppUpdater.canInstallPackages(ctx)) {
+                                                        com.kruz.app.update.KruzUpdateState.ReadyToInstall(cached.info, cached.filePath)
+                                                    } else {
+                                                        com.kruz.app.update.KruzUpdateState.NeedsInstallPermission(cached.info, cached.filePath)
+                                                    }
+                                                } else {
+                                                    res
+                                                }
+                                                showUpdateSheet = true
+                                            }
+                                            is com.kruz.app.update.KruzUpdateState.UpToDate -> {
+                                                appUpdateState = res
+                                                showToast("You're on the latest version")
+                                            }
+                                            is com.kruz.app.update.KruzUpdateState.Error -> {
+                                                appUpdateState = res
+                                                showToast(res.message)
+                                            }
+                                            else -> appUpdateState = res
                                         }
                                     }
                                 }
@@ -9813,14 +9881,25 @@ fun KruzAppRoot(
                             state = appUpdateState,
                             onStartDownload = { info ->
                                 scope.launch {
-                                    appUpdateState = com.kruz.app.update.KruzUpdateState.Downloading(info, 0f)
-                                    val dl = com.kruz.app.update.KruzAppUpdater.downloadUpdate(ctx, info) { prog ->
-                                        appUpdateState = com.kruz.app.update.KruzUpdateState.Downloading(info, prog)
-                                    }
+                                    appUpdateState = com.kruz.app.update.KruzUpdateState.Downloading(info, 0f, 0L, -1L)
+                                    val dl = com.kruz.app.update.KruzAppUpdater.downloadUpdate(
+                                        context = ctx,
+                                        info = info,
+                                        onProgress = {},
+                                        onBytesProgress = { prog, dlBytes, totalBytes ->
+                                            appUpdateState = com.kruz.app.update.KruzUpdateState.Downloading(info, prog, dlBytes, totalBytes)
+                                        },
+                                    )
                                     dl.onSuccess { path ->
                                         if (com.kruz.app.update.KruzAppUpdater.canInstallPackages(ctx)) {
                                             appUpdateState = com.kruz.app.update.KruzUpdateState.ReadyToInstall(info, path)
-                                            com.kruz.app.update.KruzAppUpdater.launchInstaller(ctx, path)
+                                            val ok = com.kruz.app.update.KruzAppUpdater.launchInstaller(ctx, path)
+                                            if (!ok) {
+                                                appUpdateState = com.kruz.app.update.KruzUpdateState.Error(
+                                                    info,
+                                                    "Couldn't open the Android installer. Tap \"Download in browser\" below to install directly.",
+                                                )
+                                            }
                                         } else {
                                             appUpdateState = com.kruz.app.update.KruzUpdateState.NeedsInstallPermission(info, path)
                                         }
@@ -9838,7 +9917,7 @@ fun KruzAppRoot(
                                     if (!ok) {
                                         appUpdateState = com.kruz.app.update.KruzUpdateState.Error(
                                             info,
-                                            "Couldn't open the installer. Please try again.",
+                                            "Couldn't open the Android installer. Tap \"Download in browser\" below to install directly.",
                                         )
                                     }
                                 } else {
@@ -9847,6 +9926,11 @@ fun KruzAppRoot(
                             },
                             onOpenPermissionSettings = {
                                 com.kruz.app.update.KruzAppUpdater.openInstallPermissionSettings(ctx)
+                            },
+                            onOpenInBrowser = { info ->
+                                if (!com.kruz.app.update.KruzAppUpdater.openDownloadInBrowser(ctx, info.downloadUrl)) {
+                                    showToast("Couldn't open browser")
+                                }
                             },
                             onDismiss = { info ->
                                 if (info != null && !info.mandatory) {

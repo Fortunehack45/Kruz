@@ -20,13 +20,22 @@ object KruzAppUpdater {
         context: Context,
         info: KruzAppUpdateInfo,
         onProgress: (Float) -> Unit,
+        onBytesProgress: ((Float, Long, Long) -> Unit)? = null,
     ): Result<String> = Result.failure(UnsupportedOperationException("Updates are managed by Google Play"))
+
+    fun getPendingDownloadedUpdate(context: Context): KruzPendingUpdate? = null
+
+    fun setAwaitingInstallPermission(context: Context, awaiting: Boolean) {}
+
+    fun clearPendingUpdate(context: Context) {}
 
     fun canInstallPackages(context: Context): Boolean = false
 
     fun openInstallPermissionSettings(context: Context) {}
 
     fun launchInstaller(context: Context, filePath: String): Boolean = false
+
+    fun openDownloadInBrowser(context: Context, url: String): Boolean = false
 
     fun dismissVersion(context: Context, versionCode: Int) {}
 
