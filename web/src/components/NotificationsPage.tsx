@@ -15,6 +15,7 @@ import {
   NotePencil,
   PencilSimpleLine,
   PhoneDisconnect,
+  Play,
   PushPin,
   Repeat,
   ShieldCheck,
@@ -27,6 +28,7 @@ import {
 import type { NotificationItem } from '../types';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
+import { RichText } from './RichText';
 
 type NotifFilter = 'all' | 'visits' | 'mentions' | 'replies' | 'follows' | 'wallet' | 'campus';
 
@@ -433,6 +435,73 @@ export function NotificationsPage({
     const useGutter = !compact && ['suggested_post', 'suggested', 'post', 'like', 'comment_like', 'story_like', 'follow'].includes(n.type);
     const cfg = getTypeStyle(n.type, 19);
 
+    const isStickerNotif = Boolean(n.stickerUrl || n.mediaType?.toLowerCase() === 'sticker');
+    const renderMediaSquare = (url: string, count = 1, isVideo = false, sz = 46) => (
+      <div
+        style={{
+          position: 'relative',
+          width: sz,
+          height: sz,
+          borderRadius: 8,
+          overflow: 'hidden',
+          flexShrink: 0,
+          background: 'var(--bg-subtle)',
+          border: '0.5px solid var(--border-hairline)',
+        }}
+      >
+        <img
+          src={url}
+          alt={isVideo ? 'Video thumbnail' : 'Post media'}
+          loading="lazy"
+          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+        />
+        {isVideo && (
+          <span
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'rgba(0,0,0,0.3)',
+            }}
+          >
+            <span
+              style={{
+                width: 20,
+                height: 20,
+                borderRadius: '50%',
+                background: 'rgba(0,0,0,0.62)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Play size={10} weight="fill" color="#fff" />
+            </span>
+          </span>
+        )}
+        {count > 1 && (
+          <span
+            style={{
+              position: 'absolute',
+              right: 2,
+              bottom: 2,
+              fontSize: 9,
+              fontWeight: 800,
+              lineHeight: 1.2,
+              padding: '1px 3.5px',
+              borderRadius: 4,
+              color: '#fff',
+              background: 'rgba(0,0,0,0.72)',
+            }}
+          >
+            +{count - 1}
+          </span>
+        )}
+      </div>
+    );
+
     return (
       <div
         key={n.id}
@@ -497,9 +566,24 @@ export function NotificationsPage({
             {!isSystemAlert && cleanTitle && <span style={{ color: 'var(--ink-secondary)' }}>{cleanTitle}</span>}
             {useGutter && <span className="notif-time">· {n.timeAgo}</span>}
           </div>
-          {safeBody && <div className="notif-body">{safeBody}</div>}
+          {isStickerNotif && n.stickerUrl ? (
+            <img
+              src={n.stickerUrl}
+              alt="Sticker"
+              loading="lazy"
+              style={{ width: 48, height: 48, objectFit: 'contain', borderRadius: 8, marginTop: 2, display: 'block' }}
+            />
+          ) : isStickerNotif ? (
+            <div className="notif-body">Sticker</div>
+          ) : safeBody ? (
+            <div className="notif-body">
+              <RichText text={safeBody} />
+            </div>
+          ) : null}
           {!useGutter && <div className="notif-time">{n.timeAgo}</div>}
         </div>
+
+        {n.postMediaUrl && renderMediaSquare(n.postMediaUrl, n.postMediaCount || 1, Boolean(n.postMediaIsVideo), compact ? 40 : 46)}
 
         {!compact && !n.read && <span className="notif-unread-dot" />}
       </div>
@@ -583,12 +667,67 @@ export function NotificationsPage({
               <span className="notif-time" style={{ whiteSpace: 'nowrap' }}>·&nbsp;{g.latest.timeAgo}</span>
             </div>
             {g.preview && ['like', 'comment_like', 'story_like', 'repost', 'community_post'].includes(g.type) && (
-              <div className="notif-body" style={{ color: 'var(--ink-muted)' }}>{g.preview}</div>
+              <div className="notif-body" style={{ color: 'var(--ink-muted)' }}>
+                <RichText text={g.preview} />
+              </div>
             )}
             {showExpandLink && (
               <span className="notif-expand-label">{expanded ? 'Hide details' : `Show all ${g.items.length}`}</span>
             )}
           </div>
+          {g.isSingleTarget && g.latest.postMediaUrl && (
+            <div
+              style={{
+                position: 'relative',
+                width: 46,
+                height: 46,
+                borderRadius: 8,
+                overflow: 'hidden',
+                flexShrink: 0,
+                background: 'var(--bg-subtle)',
+                border: '0.5px solid var(--border-hairline)',
+              }}
+            >
+              <img
+                src={g.latest.postMediaUrl}
+                alt={g.latest.postMediaIsVideo ? 'Video thumbnail' : 'Post media'}
+                loading="lazy"
+                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+              />
+              {g.latest.postMediaIsVideo && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    background: 'rgba(0,0,0,0.3)',
+                  }}
+                >
+                  <Play size={12} weight="fill" color="#fff" />
+                </span>
+              )}
+              {(g.latest.postMediaCount || 1) > 1 && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    right: 2,
+                    bottom: 2,
+                    fontSize: 9,
+                    fontWeight: 800,
+                    lineHeight: 1.2,
+                    padding: '1px 3.5px',
+                    borderRadius: 4,
+                    color: '#fff',
+                    background: 'rgba(0,0,0,0.72)',
+                  }}
+                >
+                  +{(g.latest.postMediaCount || 1) - 1}
+                </span>
+              )}
+            </div>
+          )}
           {g.unread && <span className="notif-unread-dot" />}
         </div>
         {expanded && showExpandLink && (

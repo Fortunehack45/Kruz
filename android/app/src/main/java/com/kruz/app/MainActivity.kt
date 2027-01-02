@@ -725,6 +725,39 @@ private fun parseNotificationRows(arr: org.json.JSONArray): List<NotificationIte
             kind in setOf("tip", "transfer", "subscribe", "withdrawal", "kz_reward") -> "wallet"
             else -> "pulse"
         }
+        val meta = o.optJSONObject("metadata")
+        val targetMediaArr = o.optJSONObject("target_post")?.optJSONArray("media_json")
+        val firstMedia = if (targetMediaArr != null && targetMediaArr.length() > 0) targetMediaArr.optJSONObject(0) else null
+        val postMediaUrl = meta?.let { KruzSupabaseClient.optClean(it, "post_media_url") }
+            ?: firstMedia?.let { KruzSupabaseClient.optClean(it, "thumbnail_url") ?: KruzSupabaseClient.optClean(it, "url") }
+        val postMediaCount = meta?.optInt("post_media_count", 0)?.takeIf { it > 0 }
+            ?: (targetMediaArr?.length() ?: if (!postMediaUrl.isNullOrBlank()) 1 else 0)
+        val postMediaIsVideo = if (meta != null && meta.has("post_media_is_video")) {
+            meta.optBoolean("post_media_is_video", false)
+        } else {
+            firstMedia?.optString("type").equals("video", ignoreCase = true)
+        }
+        val stickerUrl = meta?.let { KruzSupabaseClient.optClean(it, "sticker_url") }
+            ?: meta?.let { m ->
+                if (KruzSupabaseClient.optClean(m, "media_type").equals("sticker", ignoreCase = true)) {
+                    KruzSupabaseClient.optClean(m, "media_url")
+                } else null
+            }
+        val msgMediaType = meta?.let { KruzSupabaseClient.optClean(it, "media_type") }
+            ?: if (!stickerUrl.isNullOrBlank()) "sticker" else null
+        val customEmojiUrl = meta?.let { KruzSupabaseClient.optClean(it, "custom_emoji_url") }
+        val ceId = meta?.let { KruzSupabaseClient.optClean(it, "custom_emoji_id") }
+        if (!ceId.isNullOrBlank() && !customEmojiUrl.isNullOrBlank()) {
+            com.kruz.app.ui.components.KruzCustomEmojiRegistry.registerLocal(
+                com.kruz.app.model.CustomEmojiItem(
+                    id = ceId,
+                    shortcode = meta.let { KruzSupabaseClient.optClean(it, "custom_emoji_shortcode") }.orEmpty().ifBlank { "emoji" },
+                    imageUrl = customEmojiUrl,
+                    isAnimated = meta.optBoolean("custom_emoji_animated", false),
+                    creatorId = "",
+                ),
+            )
+        }
         add(
             NotificationItem(
                 id = id,
@@ -746,14 +779,20 @@ private fun parseNotificationRows(arr: org.json.JSONArray): List<NotificationIte
                 read = KruzSupabaseClient.optClean(o, "read_at") != null,
                 targetTab = resolvedTab,
                 targetPostId = KruzSupabaseClient.optClean(o, "target_post_id"),
-                targetCommentId = o.optJSONObject("metadata")?.let { KruzSupabaseClient.optClean(it, "comment_id") },
+                targetCommentId = meta?.let { KruzSupabaseClient.optClean(it, "comment_id") },
                 actorId = actor?.let { KruzSupabaseClient.optClean(it, "id") } ?: KruzSupabaseClient.optClean(o, "actor_id"),
                 targetConversationId = KruzSupabaseClient.optClean(o, "target_conversation_id"),
                 targetCommunitySlug = KruzSupabaseClient.optClean(o, "target_community_slug"),
-                targetDraftId = o.optJSONObject("metadata")?.let {
+                targetDraftId = meta?.let {
                     KruzSupabaseClient.optClean(it, "draft_id") ?: KruzSupabaseClient.optClean(it, "target_draft_id")
                 },
-                metadataJson = o.optJSONObject("metadata"),
+                metadataJson = meta,
+                postMediaUrl = postMediaUrl,
+                postMediaCount = postMediaCount,
+                postMediaIsVideo = postMediaIsVideo,
+                stickerUrl = stickerUrl,
+                mediaType = msgMediaType,
+                customEmojiUrl = customEmojiUrl,
             ),
         )
     }
@@ -3447,7 +3486,7 @@ fun KruzAppRoot(
                         last?.mediaType == "image" -> if (!last.text.isNullOrBlank()) last.text else "Photo"
                         last?.attachment?.kind == "location" -> "Location"
                         last?.attachment?.kind == "post" -> "Shared a post"
-                        !last?.text.isNullOrBlank() -> last!!.text
+                        !last?.text.isNullOrBlank() -> com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(last!!.text)
                         !isGroup && !peerHandle.isNullOrBlank() -> "@$peerHandle"
                         desc.isNotBlank() -> desc
                         else -> "Start chatting"
@@ -4394,7 +4433,7 @@ fun KruzAppRoot(
                         last?.mediaType == "gif" -> "GIF"
                         last?.mediaType == "video" -> if (!last.text.isNullOrBlank()) last.text else "Video"
                         last?.mediaType == "image" -> if (!last.text.isNullOrBlank()) last.text else "Photo"
-                        !last?.text.isNullOrBlank() -> last!!.text
+                        !last?.text.isNullOrBlank() -> com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(last!!.text)
                         else -> t.subtitle
                     },
                     lastTime = last?.time ?: t.lastTime,
@@ -4465,6 +4504,24 @@ fun KruzAppRoot(
                         KruzSupabaseClient.optClean(it, "visitor_handle")
                             ?: KruzSupabaseClient.optClean(it, "follower_handle")
                     }.orEmpty()
+                    val rawPostMediaUrl = rawMeta?.let { KruzSupabaseClient.optClean(it, "post_media_url") }
+                    val rawPostMediaCount = rawMeta?.optInt("post_media_count", 0) ?: 0
+                    val rawPostMediaIsVideo = rawMeta?.optBoolean("post_media_is_video", false) == true
+                    val rawStickerUrl = rawMeta?.let { KruzSupabaseClient.optClean(it, "sticker_url") }
+                    val rawMediaType = rawMeta?.let { KruzSupabaseClient.optClean(it, "media_type") }
+                    val rawCustomEmojiUrl = rawMeta?.let { KruzSupabaseClient.optClean(it, "custom_emoji_url") }
+                    val rawCeId = rawMeta?.let { KruzSupabaseClient.optClean(it, "custom_emoji_id") }
+                    if (!rawCeId.isNullOrBlank() && !rawCustomEmojiUrl.isNullOrBlank()) {
+                        com.kruz.app.ui.components.KruzCustomEmojiRegistry.registerLocal(
+                            com.kruz.app.model.CustomEmojiItem(
+                                id = rawCeId,
+                                shortcode = rawMeta.let { KruzSupabaseClient.optClean(it, "custom_emoji_shortcode") }.orEmpty().ifBlank { "emoji" },
+                                imageUrl = rawCustomEmojiUrl,
+                                isAnimated = rawMeta.optBoolean("custom_emoji_animated", false),
+                                creatorId = "",
+                            ),
+                        )
+                    }
                     val isSecurityAlert = rawKind == "login_alert"
                     if (isSecurityAlert || (notifPrefs.pushEnabled && notifPrefs.allowsKind(rawKind))) {
                         val instantItem = NotificationItem(
@@ -4498,6 +4555,13 @@ fun KruzAppRoot(
                             targetDraftId = rawMeta?.let {
                                 KruzSupabaseClient.optClean(it, "draft_id") ?: KruzSupabaseClient.optClean(it, "target_draft_id")
                             },
+                            metadataJson = rawMeta,
+                            postMediaUrl = rawPostMediaUrl,
+                            postMediaCount = rawPostMediaCount,
+                            postMediaIsVideo = rawPostMediaIsVideo,
+                            stickerUrl = rawStickerUrl,
+                            mediaType = rawMediaType,
+                            customEmojiUrl = rawCustomEmojiUrl,
                         )
                         liveNotifBanner = instantItem
                         scope.launch {
@@ -4540,6 +4604,14 @@ fun KruzAppRoot(
                                 enriched?.actorName?.takeIf { it.isNotBlank() }?.let { put("actor_name", it) }
                                 enriched?.actorAvatarUrl?.takeIf { it.isNotBlank() }?.let { put("actor_avatar_url", it) }
                                 if (enriched?.actorIsSquare == true) put("actor_is_square", "true")
+                                (enriched?.postMediaUrl ?: rawPostMediaUrl)?.takeIf { it.isNotBlank() }?.let {
+                                    put("post_media_url", it)
+                                    put("post_media_count", (enriched?.postMediaCount?.takeIf { c -> c > 0 } ?: rawPostMediaCount.coerceAtLeast(1)).toString())
+                                    put("post_media_is_video", (enriched?.postMediaIsVideo ?: rawPostMediaIsVideo).toString())
+                                }
+                                (enriched?.stickerUrl ?: rawStickerUrl)?.takeIf { it.isNotBlank() }?.let { put("sticker_url", it) }
+                                (enriched?.mediaType ?: rawMediaType)?.takeIf { it.isNotBlank() }?.let { put("media_type", it) }
+                                (enriched?.customEmojiUrl ?: rawCustomEmojiUrl)?.takeIf { it.isNotBlank() }?.let { put("custom_emoji_url", it) }
                                 rawMeta?.keys()?.forEach { mk ->
                                     val mv = rawMeta.opt(mk)
                                     if (mv != null && mv != JSONObject.NULL) {
@@ -4670,7 +4742,7 @@ fun KruzAppRoot(
                                             newMsg.mediaType == "gif" -> "GIF"
                                             newMsg.mediaType == "video" -> if (newMsg.text.isNotBlank()) newMsg.text else "Video"
                                             newMsg.mediaType == "image" -> if (newMsg.text.isNotBlank()) newMsg.text else "Photo"
-                                            newMsg.text.isNotBlank() -> newMsg.text
+                                            newMsg.text.isNotBlank() -> com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(newMsg.text)
                                             else -> t.subtitle
                                         },
                                         lastTime = newMsg.time,
@@ -7785,7 +7857,7 @@ fun KruzAppRoot(
                                                     if (t.id != threadId) t
                                                     else {
                                                         val updated = t.messages.map(::editMsg)
-                                                        t.copy(messages = updated, subtitle = if (updated.lastOrNull()?.id == msgId) newText else t.subtitle)
+                                                        t.copy(messages = updated, subtitle = if (updated.lastOrNull()?.id == msgId) com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(newText) else t.subtitle)
                                                     }
                                                 }
                                                 if (KruzSupabaseClient.isSignedIn && Regex("^[0-9a-fA-F-]{36}$").matches(msgId)) {
@@ -7832,7 +7904,7 @@ fun KruzAppRoot(
                                             chats = chats.map { t ->
                                                 if (t.id == id) {
                                                     t.copy(
-                                                        subtitle = text,
+                                                        subtitle = com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(text),
                                                         lastTime = "now", lastActivityAtMs = System.currentTimeMillis(),
                                                         messages = t.messages + ChatMessageItem(
                                                             id = newMsgId,
@@ -10439,7 +10511,7 @@ fun KruzAppRoot(
                                         chats = chats.map { t ->
                                             if (t.id != cid || t.messages.any { it.id == mid }) t
                                             else t.copy(
-                                                subtitle = msgItem.text.ifBlank { t.subtitle },
+                                                subtitle = com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(msgItem.text).ifBlank { t.subtitle },
                                                 lastTime = "now", lastActivityAtMs = System.currentTimeMillis(),
                                                 messages = t.messages + msgItem,
                                             )
@@ -12620,6 +12692,26 @@ fun KruzAppRoot(
                 }
             }
             liveNotifBanner?.let { bn ->
+                val bnSafeBody = remember(bn.body) { com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(bn.body) }
+                val bnIsSticker = !bn.stickerUrl.isNullOrBlank() || bn.mediaType.equals("sticker", ignoreCase = true)
+                val bnIsEmojiOnly = remember(bnSafeBody) { com.kruz.app.push.KruzNotificationHelper.isCustomEmojiOnly(bnSafeBody) }
+                LaunchedEffect(bn.id, bn.customEmojiUrl) {
+                    val m = bn.metadataJson
+                    val ceId = m?.optString("custom_emoji_id")?.takeIf { it.isNotBlank() && it != "null" }
+                    val ceUrl = bn.customEmojiUrl?.takeIf { it.isNotBlank() }
+                        ?: m?.optString("custom_emoji_url")?.takeIf { it.isNotBlank() && it != "null" }
+                    if (!ceId.isNullOrBlank() && !ceUrl.isNullOrBlank()) {
+                        com.kruz.app.ui.components.KruzCustomEmojiRegistry.registerDisplayOnly(
+                            com.kruz.app.model.CustomEmojiItem(
+                                id = ceId,
+                                shortcode = m?.optString("custom_emoji_shortcode")?.takeIf { it.isNotBlank() && it != "null" } ?: "emoji",
+                                imageUrl = ceUrl,
+                                isAnimated = m?.optBoolean("custom_emoji_animated", false) == true,
+                                creatorId = "",
+                            ),
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -12644,11 +12736,38 @@ fun KruzAppRoot(
                         size = 34.dp,
                         isSquare = bn.actorIsSquare,
                     )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(bn.title, color = palette.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (bn.body.isNotBlank()) {
-                            Text(bn.body, color = palette.inkSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (bnIsSticker && !bn.stickerUrl.isNullOrBlank()) {
+                            com.kruz.app.ui.components.KruzMediaImage(
+                                resId = null,
+                                url = bn.stickerUrl,
+                                contentDescription = "Sticker",
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                maxDecodeDim = 160,
+                                showPlaceholderBackground = false,
+                                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(6.dp)),
+                            )
+                        } else if (bnIsSticker) {
+                            Text("Sticker", color = palette.inkSecondary, fontSize = 11.5.sp, maxLines = 1)
+                        } else if (bnSafeBody.isNotBlank()) {
+                            com.kruz.app.ui.components.KruzRichText(
+                                text = bnSafeBody,
+                                color = palette.inkSecondary,
+                                fontSize = if (bnIsEmojiOnly) 18.sp else 11.5.sp,
+                                lineHeight = if (bnIsEmojiOnly) 22.sp else 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
+                    }
+                    if (!bn.postMediaUrl.isNullOrBlank()) {
+                        com.kruz.app.ui.screens.NotificationMediaSquareThumb(
+                            url = bn.postMediaUrl,
+                            mediaCount = bn.postMediaCount,
+                            isVideo = bn.postMediaIsVideo,
+                            size = 36.dp,
+                        )
                     }
                     Box(
                         modifier = Modifier

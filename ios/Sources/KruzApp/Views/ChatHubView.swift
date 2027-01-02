@@ -897,7 +897,7 @@ struct ChatHubView: View {
                                                 if item.muted { Image(systemName: "bell.slash").font(.system(size: 10)).foregroundColor(palette.inkMuted) }
                                             }
                                             KruzRichEmojiText(
-                                                text: item.subtitle,
+                                                text: formatGamePreview(item.subtitle),
                                                 fontSize: 13,
                                                 color: item.unread > 0 ? palette.inkPrimary : palette.inkSecondary
                                             )
@@ -933,6 +933,20 @@ struct ChatHubView: View {
             .refreshable { onRefreshChats?() }
         }
         .background(palette.bgCanvas)
+    }
+
+    private func formatGamePreview(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.uppercased().hasPrefix("[KRUZ_GAME:"), trimmed.hasSuffix("]") else { return raw }
+        let parts = trimmed.dropFirst().dropLast().split(separator: ":")
+        guard parts.count >= 3 else { return "Sent a Campus Game challenge" }
+        switch parts[2].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "chess": return "Challenged you to a 3D Chess match"
+        case "checkers": return "Challenged you to Checkers"
+        case "connect4": return "Challenged you to Connect 4"
+        case "tictactoe": return "Challenged you to Tic-Tac-Toe"
+        default: return "Sent a Campus Game challenge"
+        }
     }
 
     private func chatRoomView(thread: Binding<ChatThreadItem>) -> some View {
@@ -1008,7 +1022,7 @@ struct ChatHubView: View {
             if let pinned = pinnedPreview {
                 HStack(spacing: 8) {
                     Image(systemName: "pin.fill").font(.system(size: 12)).foregroundColor(palette.brand)
-                    Text("Pinned: \(pinned.text)").font(.system(size: 12.5, weight: .medium)).foregroundColor(palette.inkPrimary).lineLimit(1)
+                    Text("Pinned: \(formatGamePreview(pinned.text))").font(.system(size: 12.5, weight: .medium)).foregroundColor(palette.inkPrimary).lineLimit(1)
                     Spacer()
                 }
                 .padding(.horizontal, 14)
@@ -1064,7 +1078,7 @@ struct ChatHubView: View {
 
                                     VStack(alignment: isMine ? .trailing : .leading, spacing: 3) {
                                         if let rep = m.replyTo {
-                                            Text("Replying to \(rep.author): \(rep.text)")
+                                            Text("Replying to \(rep.author): \(formatGamePreview(rep.text))")
                                                 .font(.system(size: 11.5))
                                                 .foregroundColor(palette.inkMuted)
                                                 .lineLimit(1)
@@ -1244,9 +1258,9 @@ struct ChatHubView: View {
             }
 
             if let editId = editingMsgId, let orig = t.messages.first(where: { $0.id == editId }) {
-                bannerBar(icon: "pencil", title: "Editing message", preview: orig.text) { editingMsgId = nil; draft = "" }
+                bannerBar(icon: "pencil", title: "Editing message", preview: formatGamePreview(orig.text)) { editingMsgId = nil; draft = "" }
             } else if let rt = replyTarget {
-                bannerBar(icon: "arrowshape.turn.up.left", title: "Replying to \(rt.author)", preview: rt.text) { replyTarget = nil }
+                bannerBar(icon: "arrowshape.turn.up.left", title: "Replying to \(rt.author)", preview: formatGamePreview(rt.text)) { replyTarget = nil }
             }
 
             // Composer Bar with Media, Location, Voice Note & Send

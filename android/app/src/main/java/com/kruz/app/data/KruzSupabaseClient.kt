@@ -1849,7 +1849,7 @@ object KruzSupabaseClient {
         val uid = currentUserId ?: return@withContext JSONArray()
         runCatching {
             val select = URLEncoder.encode(
-                "*,actor:profiles!notifications_actor_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)",
+                "*,actor:profiles!notifications_actor_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url),target_post:posts!notifications_target_post_id_fkey(media_json)",
                 "UTF-8",
             )
             fetchTable(

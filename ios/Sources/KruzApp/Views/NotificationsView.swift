@@ -415,6 +415,47 @@ struct NotificationsView: View {
                     }
                 }
                 Spacer()
+                if group.isSingleTarget, let mediaUrlStr = group.latest.postMediaUrl, !mediaUrlStr.isEmpty, let mediaUrl = URL(string: mediaUrlStr) {
+                    ZStack {
+                        AsyncImage(url: mediaUrl) { phase in
+                            if let img = phase.image {
+                                img.resizable().scaledToFill()
+                            } else {
+                                palette.bgSubtle
+                            }
+                        }
+                        .frame(width: 46, height: 46)
+                        .clipped()
+                        if group.latest.postMediaIsVideo {
+                            Circle()
+                                .fill(Color.black.opacity(0.6))
+                                .frame(width: 20, height: 20)
+                                .overlay(
+                                    Image(systemName: "play.fill")
+                                        .font(.system(size: 9))
+                                        .foregroundColor(.white)
+                                )
+                        }
+                        if group.latest.postMediaCount > 1 {
+                            VStack {
+                                Spacer()
+                                HStack {
+                                    Spacer()
+                                    Text("+\(group.latest.postMediaCount - 1)")
+                                        .font(.system(size: 9, weight: .heavy))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 3.5)
+                                        .padding(.vertical, 1)
+                                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.72)))
+                                        .padding(2)
+                                }
+                            }
+                        }
+                    }
+                    .frame(width: 46, height: 46)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.borderHairline, lineWidth: 0.5))
+                }
                 if group.unread {
                     Circle().fill(palette.brand).frame(width: 8, height: 8).padding(.top, 6)
                 }
@@ -597,17 +638,98 @@ struct NotificationsView: View {
                             KruzVerifiedBadge(size: 12, isOrg: n.actorIsSquare, isGov: n.actorIsGov, palette: palette)
                         }
                     }
-                    if !safeBody.isEmpty {
-                        Text(safeBody)
+                    if let stickerUrl = n.stickerUrl, !stickerUrl.isEmpty, let url = URL(string: stickerUrl) {
+                        AsyncImage(url: url) { phase in
+                            if let img = phase.image {
+                                img.resizable().scaledToFit()
+                            } else {
+                                Color.clear
+                            }
+                        }
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    } else if (n.mediaType ?? "").lowercased() == "sticker" {
+                        Text("Sticker")
                             .font(.system(size: 13))
                             .foregroundColor(palette.inkSecondary)
-                            .lineLimit(2)
+                    } else if !safeBody.isEmpty {
+                        if let ceUrl = n.customEmojiUrl, !ceUrl.isEmpty, safeBody.contains("<"), let url = URL(string: ceUrl) {
+                            let stripped = safeBody
+                                .replacingOccurrences(of: #"<a?:[a-zA-Z0-9_]{2,32}:[0-9a-fA-F-]{36}>"#, with: "", options: .regularExpression)
+                                .trimmingCharacters(in: .whitespacesAndNewlines)
+                            HStack(spacing: 4) {
+                                if !stripped.isEmpty {
+                                    Text(stripped)
+                                        .font(.system(size: 13))
+                                        .foregroundColor(palette.inkSecondary)
+                                        .lineLimit(2)
+                                }
+                                AsyncImage(url: url) { phase in
+                                    if let img = phase.image {
+                                        img.resizable().scaledToFit()
+                                    } else {
+                                        Color.clear
+                                    }
+                                }
+                                .frame(width: stripped.isEmpty ? 26 : 18, height: stripped.isEmpty ? 26 : 18)
+                            }
+                        } else {
+                            let cleanText = safeBody
+                                .replacingOccurrences(of: #"<a?:[a-zA-Z0-9_]{2,32}:[0-9a-fA-F-]{36}>"#, with: "", options: .regularExpression)
+                                .trimmingCharacters(in: .whitespacesAndNewlines)
+                            Text(cleanText.isEmpty ? "Emoji" : cleanText)
+                                .font(.system(size: 13))
+                                .foregroundColor(palette.inkSecondary)
+                                .lineLimit(2)
+                        }
                     }
                     Text(n.timeAgo)
                         .font(.system(size: 11.5))
                         .foregroundColor(palette.inkMuted)
                 }
                 Spacer()
+                if let mediaUrlStr = n.postMediaUrl, !mediaUrlStr.isEmpty, let mediaUrl = URL(string: mediaUrlStr) {
+                    let sz: CGFloat = compact ? 40 : 46
+                    ZStack {
+                        AsyncImage(url: mediaUrl) { phase in
+                            if let img = phase.image {
+                                img.resizable().scaledToFill()
+                            } else {
+                                palette.bgSubtle
+                            }
+                        }
+                        .frame(width: sz, height: sz)
+                        .clipped()
+                        if n.postMediaIsVideo {
+                            Circle()
+                                .fill(Color.black.opacity(0.6))
+                                .frame(width: 20, height: 20)
+                                .overlay(
+                                    Image(systemName: "play.fill")
+                                        .font(.system(size: 9))
+                                        .foregroundColor(.white)
+                                )
+                        }
+                        if n.postMediaCount > 1 {
+                            VStack {
+                                Spacer()
+                                HStack {
+                                    Spacer()
+                                    Text("+\(n.postMediaCount - 1)")
+                                        .font(.system(size: 9, weight: .heavy))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 3.5)
+                                        .padding(.vertical, 1)
+                                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.72)))
+                                        .padding(2)
+                                }
+                            }
+                        }
+                    }
+                    .frame(width: sz, height: sz)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.borderHairline, lineWidth: 0.5))
+                }
                 if !compact && !n.read {
                     Circle().fill(palette.brand).frame(width: 8, height: 8).padding(.top, 6)
                 }

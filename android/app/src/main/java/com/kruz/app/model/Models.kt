@@ -1281,6 +1281,12 @@ data class NotificationItem(
     val targetCommunitySlug: String? = null,
     val targetDraftId: String? = null,
     val metadataJson: org.json.JSONObject? = null,
+    val postMediaUrl: String? = null,
+    val postMediaCount: Int = 0,
+    val postMediaIsVideo: Boolean = false,
+    val stickerUrl: String? = null,
+    val mediaType: String? = null,
+    val customEmojiUrl: String? = null,
 )
 
 data class DraftThreadItemPayload(

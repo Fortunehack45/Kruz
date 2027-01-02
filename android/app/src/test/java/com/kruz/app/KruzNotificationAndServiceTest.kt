@@ -849,4 +849,114 @@ class KruzNotificationAndServiceTest {
         val parsedSched = ScheduledPostItem.fromJson(rawSched)
         assertEquals(parsedSched, ScheduledPostItem.fromJson(parsedSched.toJson()))
     }
+
+    @Test
+    fun richNotificationSanitizers_preserveEmojiInAppAndNeverLeakRawTokensInOsText() {
+        val rawEmoji = "<a:ggg:1c98f3e8-f7a3-4a53-8c25-81fe13de98f7>"
+        assertTrue(KruzNotificationHelper.isCustomEmojiOnly(rawEmoji))
+        assertEquals("1c98f3e8-f7a3-4a53-8c25-81fe13de98f7", KruzNotificationHelper.extractFirstCustomEmojiId(rawEmoji))
+
+        // In-app display keeps custom emoji tokens intact for KruzRichText
+        assertEquals(rawEmoji, KruzNotificationHelper.sanitizeForInAppDisplay(rawEmoji))
+        assertEquals("Yo $rawEmoji", KruzNotificationHelper.sanitizeForInAppDisplay("Yo $rawEmoji"))
+
+        // OS plain-text fallback never leaks raw <a:ggg:uuid> or :ggg:
+        assertEquals("Emoji", KruzNotificationHelper.sanitizeGameBody(rawEmoji))
+        assertEquals("Yo", KruzNotificationHelper.sanitizeGameBody("Yo $rawEmoji"))
+        assertFalse(KruzNotificationHelper.sanitizeGameBody("Yo $rawEmoji").contains("ggg"))
+
+        // Game markers are formatted cleanly in both in-app and OS sanitizers
+        val chessMarker = "[KRUZ_GAME:afd3ebdc-fcb3-4c11-9a12-1234567890ab:chess]"
+        assertEquals("Challenged you to a 3D Chess match", KruzNotificationHelper.sanitizeForInAppDisplay(chessMarker))
+        assertEquals("Challenged you to a 3D Chess match", KruzNotificationHelper.sanitizeGameBody(chessMarker))
+        assertEquals("Challenged you to Checkers", KruzNotificationHelper.sanitizeForInAppDisplay("[kruz_game:afd3ebdc-fcb3-4c11-9a12-1234567890ab:Checkers]"))
+    }
+
+    @Test
+    fun composePostMediaThumbnailBitmap_rendersDistinctSingleMultiAndVideoBadges() {
+        val source = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.parseColor("#2563EB"))
+        }
+        val single = KruzNotificationHelper.composePostMediaThumbnailBitmap(source, mediaCount = 1, isVideo = false, sizePx = 160)
+        val multi = KruzNotificationHelper.composePostMediaThumbnailBitmap(source, mediaCount = 3, isVideo = false, sizePx = 160)
+        val video = KruzNotificationHelper.composePostMediaThumbnailBitmap(source, mediaCount = 1, isVideo = true, sizePx = 160)
+
+        assertEquals(160, single.width)
+        assertEquals(160, single.height)
+        assertTrue("Outer corner should be rounded transparent", Color.alpha(single.getPixel(0, 0)) == 0)
+        assertTrue("Center pixel should be opaque", Color.alpha(single.getPixel(80, 80)) > 0)
+        assertFalse("Multi-media thumbnail should render +N badge", single.sameAs(multi))
+        assertFalse("Video thumbnail should render play overlay", single.sameAs(video))
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun buildRichNotification_supportsStickerEmojiAndPostBigPicture() {
+        val convId = "33333333-3333-4333-8333-333333333333"
+        val stickerUri = Uri.parse("content://com.kruz.app.fileprovider/notif_media/sticker_test.png")
+        val stickerNotif = KruzNotificationHelper.buildRichNotification(
+            context = context,
+            data = mapOf(
+                "notification_id" to "n-sticker-1",
+                "kind" to "message",
+                "conversation_id" to convId,
+                "sender_name" to "Fortune",
+                "title" to "Fortune",
+                "body" to "Sent a message",
+                "media_type" to "sticker",
+                "sticker_url" to "https://cdn.example/sticker.png",
+            ),
+            inlineMediaUris = mapOf("top_sticker" to stickerUri),
+        )
+        val stickerStyle = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(stickerNotif)
+        assertNotNull(stickerStyle)
+        assertEquals("Sticker", stickerNotif.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        assertEquals(stickerUri, stickerStyle!!.messages.last().dataUri)
+        assertEquals("image/png", stickerStyle.messages.last().dataMimeType)
+
+        val emojiUri = Uri.parse("content://com.kruz.app.fileprovider/notif_media/emoji_test.png")
+        val emojiRaw = "<a:ggg:1c98f3e8-f7a3-4a53-8c25-81fe13de98f7>"
+        val emojiNotif = KruzNotificationHelper.buildRichNotification(
+            context = context,
+            data = mapOf(
+                "notification_id" to "n-emoji-1",
+                "kind" to "message",
+                "conversation_id" to convId,
+                "sender_name" to "Fortune",
+                "title" to "Fortune",
+                "body" to emojiRaw,
+                "custom_emoji_url" to "https://cdn.example/ggg.gif",
+            ),
+            inlineMediaUris = mapOf("top_emoji" to emojiUri),
+        )
+        val emojiStyle = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(emojiNotif)
+        assertNotNull(emojiStyle)
+        assertEquals("Emoji", emojiNotif.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        assertEquals(emojiUri, emojiStyle!!.messages.last().dataUri)
+
+        val postBmp = Bitmap.createBitmap(200, 140, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.parseColor("#FF4F04"))
+        }
+        val postNotif = KruzNotificationHelper.buildRichNotification(
+            context = context,
+            data = mapOf(
+                "notification_id" to "n-post-media-1",
+                "kind" to "post",
+                "post_id" to "44444444-4444-4444-8444-444444444444",
+                "actor_name" to "Fortune",
+                "title" to "Fortune posted",
+                "body" to "I prefer Thanos over Doom.",
+                "post_media_url" to "https://cdn.example/post.jpg",
+                "post_media_count" to "3",
+                "post_media_is_video" to "true",
+            ),
+            postMediaBitmap = postBmp,
+        )
+        assertEquals(
+            Notification.BigPictureStyle::class.java.name,
+            postNotif.extras.getString(Notification.EXTRA_TEMPLATE),
+        )
+        assertNotNull(postNotif.extras.getParcelable<Bitmap>(Notification.EXTRA_PICTURE))
+        assertNotNull(postNotif.getLargeIcon())
+    }
 }

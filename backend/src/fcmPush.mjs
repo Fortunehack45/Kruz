@@ -274,6 +274,16 @@ function enforceDataBudget(stringData, rawData) {
     'game_type',
     'game_event',
     'missed',
+    'post_media_url',
+    'post_media_count',
+    'post_media_is_video',
+    'sticker_url',
+    'media_url',
+    'media_type',
+    'custom_emoji_url',
+    'custom_emoji_id',
+    'custom_emoji_shortcode',
+    'custom_emoji_animated',
   ]);
   const trimOrder = Object.keys(stringData)
     .filter((k) => !protectedKeys.has(k))
@@ -299,6 +309,32 @@ function enforceDataBudget(stringData, rawData) {
   }
 
   return stringData;
+}
+
+const IOS_GAME_MARKER_RE = /^\[KRUZ_GAME:[0-9a-fA-F-]+:([a-z0-9_]+)\]$/;
+const IOS_CUSTOM_EMOJI_RE = /<a?:([a-zA-Z0-9_]{2,32}):[0-9a-fA-F-]{36}>/g;
+
+function formatIosAlertBody(rawBody, stringData) {
+  const s = String(rawBody || '').trim();
+  const gm = s.match(IOS_GAME_MARKER_RE);
+  if (gm) {
+    const gt = gm[1].toLowerCase();
+    if (gt === 'chess') return 'Challenged you to a 3D Chess match';
+    if (gt === 'checkers') return 'Challenged you to Checkers';
+    if (gt === 'connect4') return 'Challenged you to Connect 4';
+    if (gt === 'tictactoe') return 'Challenged you to Tic-Tac-Toe';
+    return 'Sent a Campus Game challenge';
+  }
+  const isSticker = String(stringData.media_type || '').toLowerCase() === 'sticker' || Boolean(stringData.sticker_url);
+  if (isSticker && (!s || s.toLowerCase() === 'sent a message')) {
+    return 'Sticker';
+  }
+  if (IOS_CUSTOM_EMOJI_RE.test(s)) {
+    IOS_CUSTOM_EMOJI_RE.lastIndex = 0;
+    const stripped = s.replace(IOS_CUSTOM_EMOJI_RE, '').replace(/\s+/g, ' ').trim();
+    return stripped || 'Sent an emoji';
+  }
+  return String(rawBody || '');
 }
 
 /**
@@ -344,6 +380,12 @@ export function buildFcmMessage({
         String(stringData.silent || '').trim().toLowerCase() === 'true');
     const isIncomingCall = kindLower === 'call' && !isSilentCallDismiss;
     const isTypingPush = kindLower === 'dm_typing';
+    const hasRichMedia = Boolean(
+      stringData.post_media_url ||
+        stringData.sticker_url ||
+        stringData.custom_emoji_url ||
+        stringData.media_url,
+    );
 
     if (isSilentCallDismiss) {
       return {
@@ -377,11 +419,12 @@ export function buildFcmMessage({
           aps: {
             alert: {
               title: stringData.title,
-              body: stringData.body,
+              body: formatIosAlertBody(stringData.body, stringData),
             },
             ...(isTypingPush ? {} : { sound: 'default' }),
             ...(threadId ? { 'thread-id': threadId } : {}),
             ...(isIncomingCall ? { 'interruption-level': 'time-sensitive' } : {}),
+            ...(hasRichMedia ? { 'mutable-content': 1 } : {}),
             'content-available': 1,
           },
         },

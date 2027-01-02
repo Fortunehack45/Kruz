@@ -1059,6 +1059,12 @@ export interface NotificationItem {
   targetConversationId?: string;
   targetCommunitySlug?: string;
   metadata?: Record<string, any>;
+  postMediaUrl?: string;
+  postMediaCount?: number;
+  postMediaIsVideo?: boolean;
+  stickerUrl?: string;
+  mediaType?: string;
+  customEmojiUrl?: string;
 }
 
 export interface MonetizationGate {

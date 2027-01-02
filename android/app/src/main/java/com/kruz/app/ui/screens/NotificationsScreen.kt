@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -31,13 +32,18 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kruz.app.model.CustomEmojiItem
 import com.kruz.app.model.NotificationItem
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzCenteredFeedContainer
+import com.kruz.app.ui.components.KruzCustomEmojiRegistry
 import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.KruzMediaImage
+import com.kruz.app.ui.components.KruzRichText
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.theme.LocalKruzPalette
 
@@ -614,8 +620,11 @@ private fun GroupedNotificationRow(
                 )
 
                 if (group.preview.isNotBlank() && group.type in setOf("like", "comment_like", "story_like", "repost", "community_post")) {
-                    com.kruz.app.ui.components.KruzRichText(
-                        text = group.preview,
+                    val safePreview = remember(group.preview) {
+                        com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(group.preview)
+                    }
+                    KruzRichText(
+                        text = safePreview,
                         color = p.inkMuted,
                         fontSize = 13.5.sp,
                         lineHeight = 19.sp,
@@ -632,6 +641,15 @@ private fun GroupedNotificationRow(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
+            }
+
+            if (group.isSingleTarget && !group.latest.postMediaUrl.isNullOrBlank()) {
+                NotificationMediaSquareThumb(
+                    url = group.latest.postMediaUrl,
+                    mediaCount = group.latest.postMediaCount,
+                    isVideo = group.latest.postMediaIsVideo,
+                    size = 46.dp,
+                )
             }
 
             if (group.unread) {
@@ -780,7 +798,26 @@ private fun NotificationRow(
     )
     val isSystemAlert = n.type.lowercase() in setOf("verification", "affiliate", "account") || isMarketSelfReceipt
     val safeTitle = remember(n.title) { n.title.replace(Regex("\\$([A-Z0-9]{2,10})"), "$1") }
-    val safeBody = remember(n.body) { com.kruz.app.push.KruzNotificationHelper.sanitizeGameBody(n.body) }
+    val safeBody = remember(n.body) { com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(n.body) }
+    val isStickerNotif = !n.stickerUrl.isNullOrBlank() || n.mediaType.equals("sticker", ignoreCase = true)
+    val isEmojiOnlyBody = remember(safeBody) { com.kruz.app.push.KruzNotificationHelper.isCustomEmojiOnly(safeBody) }
+    LaunchedEffect(n.metadataJson, n.customEmojiUrl) {
+        val m = n.metadataJson
+        val ceId = m?.optString("custom_emoji_id")?.takeIf { it.isNotBlank() && it != "null" }
+        val ceUrl = n.customEmojiUrl?.takeIf { it.isNotBlank() }
+            ?: m?.optString("custom_emoji_url")?.takeIf { it.isNotBlank() && it != "null" }
+        if (!ceId.isNullOrBlank() && !ceUrl.isNullOrBlank()) {
+            KruzCustomEmojiRegistry.registerDisplayOnly(
+                CustomEmojiItem(
+                    id = ceId,
+                    shortcode = m?.optString("custom_emoji_shortcode")?.takeIf { it.isNotBlank() && it != "null" } ?: "emoji",
+                    imageUrl = ceUrl,
+                    isAnimated = m?.optBoolean("custom_emoji_animated", false) == true,
+                    creatorId = "",
+                ),
+            )
+        }
+    }
     val isFollowWithGenericTitle = n.type.equals("follow", ignoreCase = true) && safeTitle.equals("New follower", ignoreCase = true)
     val titleHasActor = n.actorName.isNotBlank() && safeTitle.startsWith(n.actorName, ignoreCase = true)
     val useGutterStyle = !compact && n.type.lowercase() in setOf("suggested_post", "suggested", "post", "like", "comment_like", "story_like", "follow")
@@ -910,12 +947,32 @@ private fun NotificationRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (safeBody.isNotBlank()) {
+                if (isStickerNotif && !n.stickerUrl.isNullOrBlank()) {
+                    KruzMediaImage(
+                        resId = null,
+                        url = n.stickerUrl,
+                        contentDescription = "Sticker",
+                        contentScale = ContentScale.Fit,
+                        maxDecodeDim = 256,
+                        showPlaceholderBackground = false,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                    )
+                } else if (isStickerNotif) {
                     Text(
-                        safeBody,
+                        "Sticker",
                         color = p.inkSecondary,
                         fontSize = 13.5.sp,
-                        lineHeight = 19.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                } else if (safeBody.isNotBlank()) {
+                    KruzRichText(
+                        text = safeBody,
+                        color = p.inkSecondary,
+                        fontSize = if (isEmojiOnlyBody) 24.sp else 13.5.sp,
+                        lineHeight = if (isEmojiOnlyBody) 28.sp else 19.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -923,6 +980,15 @@ private fun NotificationRow(
                 if (!useGutterStyle) {
                     Text(n.timeAgo, color = p.inkMuted, fontSize = 11.5.sp)
                 }
+            }
+
+            if (!n.postMediaUrl.isNullOrBlank()) {
+                NotificationMediaSquareThumb(
+                    url = n.postMediaUrl,
+                    mediaCount = n.postMediaCount,
+                    isVideo = n.postMediaIsVideo,
+                    size = if (compact) 42.dp else 46.dp,
+                )
             }
 
             if (!compact && !n.read) {
@@ -937,6 +1003,65 @@ private fun NotificationRow(
         }
         if (!compact) {
             HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+        }
+    }
+}
+
+@Composable
+fun NotificationMediaSquareThumb(
+    url: String,
+    mediaCount: Int,
+    isVideo: Boolean,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalKruzPalette.current
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(p.bgSubtle)
+            .border(0.5.dp, p.borderHairline, shape),
+    ) {
+        KruzMediaImage(
+            resId = null,
+            url = url,
+            contentDescription = if (isVideo) "Video thumbnail" else "Post media",
+            contentScale = ContentScale.Crop,
+            maxDecodeDim = 256,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (isVideo) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.6f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    KruzIcons.PlayFill,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(10.dp),
+                )
+            }
+        }
+        if (mediaCount > 1) {
+            Text(
+                text = "+${mediaCount - 1}",
+                color = Color.White,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(2.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 3.5.dp, vertical = 1.dp),
+            )
         }
     }
 }

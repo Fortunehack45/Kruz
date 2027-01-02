@@ -28,6 +28,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -38,6 +39,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -143,17 +147,64 @@ object KruzNotificationHelper {
         else -> CHANNEL_SOCIAL
     }
 
-    private val GAME_MARKER_REGEX = Regex("^\\[KRUZ_GAME:([0-9a-fA-F-]+):([a-z0-9_]+)\\]$")
+    private val GAME_MARKER_REGEX = Regex("^\\[KRUZ_GAME:([0-9a-fA-F-]+):([a-z0-9_]+)\\s*\\]$", RegexOption.IGNORE_CASE)
     private val TICKER_DOLLAR_REGEX = Regex("\\$([A-Z0-9]{2,10})")
-    private val CUSTOM_EMOJI_PLAIN_REGEX = Regex("<a?:([a-zA-Z0-9_]{2,32}):[0-9a-fA-F-]{36}>")
+    private val CUSTOM_EMOJI_PLAIN_REGEX = Regex("<a?:([a-zA-Z0-9_]{2,32}):([0-9a-fA-F-]{36})>")
 
+    fun isCustomEmojiOnly(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || !trimmed.contains('<')) return false
+        if (!CUSTOM_EMOJI_PLAIN_REGEX.containsMatchIn(trimmed)) return false
+        return trimmed.replace(CUSTOM_EMOJI_PLAIN_REGEX, "").isBlank()
+    }
+
+    fun extractFirstCustomEmojiId(raw: String): String? {
+        if (!raw.contains('<')) return null
+        return CUSTOM_EMOJI_PLAIN_REGEX.find(raw)?.groupValues?.getOrNull(2)?.lowercase()
+    }
+
+    private fun resolveCustomEmojiUrl(rawBody: String, explicitUrl: String): String {
+        val cleanExplicit = explicitUrl.trim()
+        if (cleanExplicit.startsWith("http://") || cleanExplicit.startsWith("https://")) return cleanExplicit
+        val id = extractFirstCustomEmojiId(rawBody) ?: return ""
+        return runCatching {
+            com.kruz.app.ui.components.KruzCustomEmojiRegistry.byId.value[id]?.imageUrl.orEmpty()
+        }.getOrDefault("")
+    }
+
+    /** Formats `[KRUZ_GAME:...]` and strips `$TICKER`, while keeping `<a?:name:uuid>` tokens intact for KruzRichText. */
+    fun sanitizeForInAppDisplay(raw: String): String {
+        val trimmed = raw.trim()
+        val m = GAME_MARKER_REGEX.matchEntire(trimmed)
+        if (m == null) {
+            return raw.replace(TICKER_DOLLAR_REGEX, "$1")
+        }
+        return when (m.groupValues[2].lowercase()) {
+            "chess" -> "Challenged you to a 3D Chess match"
+            "checkers" -> "Challenged you to Checkers"
+            "connect4" -> "Challenged you to Connect 4"
+            "tictactoe" -> "Challenged you to Tic-Tac-Toe"
+            else -> "Sent a Campus Game challenge"
+        }
+    }
+
+    /** Plain-text fallback sanitizer for OS notifications — never leaks `[KRUZ_GAME:...]` or raw `<a:name:uuid>`. */
     fun sanitizeGameBody(raw: String): String {
         val trimmed = raw.trim()
         val m = GAME_MARKER_REGEX.matchEntire(trimmed)
         if (m == null) {
-            return raw
-                .replace(CUSTOM_EMOJI_PLAIN_REGEX) { ":${it.groupValues[1]}:" }
-                .replace(TICKER_DOLLAR_REGEX, "$1")
+            val tickerClean = raw.replace(TICKER_DOLLAR_REGEX, "$1")
+            if (!tickerClean.contains('<') || !CUSTOM_EMOJI_PLAIN_REGEX.containsMatchIn(tickerClean)) {
+                return tickerClean
+            }
+            if (isCustomEmojiOnly(tickerClean)) {
+                return "Emoji"
+            }
+            return tickerClean
+                .replace(CUSTOM_EMOJI_PLAIN_REGEX, "")
+                .replace(Regex("\\s{2,}"), " ")
+                .trim()
+                .ifBlank { "Emoji" }
         }
         return when (m.groupValues[2].lowercase()) {
             "chess" -> "Challenged you to a 3D Chess match"
@@ -323,6 +374,189 @@ object KruzNotificationHelper {
                 if (attempt == 0) kotlinx.coroutines.delay(450)
             }
             null
+        }
+    }
+
+    suspend fun fetchMediaBitmap(url: String?, maxDim: Int = 512): Bitmap? {
+        val clean = url?.trim().orEmpty()
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) return null
+        val safeMax = maxDim.coerceIn(64, 1024)
+        val cacheKey = "media:$safeMax:$clean"
+        avatarCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
+        return withContext(Dispatchers.IO) {
+            repeat(2) { attempt ->
+                val bmp = runCatching {
+                    val req = Request.Builder().url(clean).get().build()
+                    avatarHttpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@runCatching null
+                        val cType = resp.header("Content-Type").orEmpty().lowercase()
+                        if (cType.startsWith("text/") || cType.startsWith("application/json")) return@runCatching null
+                        val bytes = resp.body?.bytes() ?: return@runCatching null
+                        if (bytes.isEmpty() || bytes.size > 12 * 1024 * 1024) return@runCatching null
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                        var sample = 1
+                        while (bounds.outWidth / sample > safeMax || bounds.outHeight / sample > safeMax) {
+                            sample *= 2
+                        }
+                        val decoded = BitmapFactory.decodeByteArray(
+                            bytes,
+                            0,
+                            bytes.size,
+                            BitmapFactory.Options().apply { inSampleSize = sample },
+                        )
+                        if (decoded != null) avatarCache.put(cacheKey, decoded)
+                        decoded
+                    }
+                }.getOrNull()
+                if (bmp != null) return@withContext bmp
+                if (attempt == 0) kotlinx.coroutines.delay(350)
+            }
+            null
+        }
+    }
+
+    /**
+     * Composes a crisp rounded-square post media thumbnail (TikTok/X/Reddit notification style)
+     * with an optional centered play glyph for videos and a `+N` badge for multi-media posts.
+     */
+    fun composePostMediaThumbnailBitmap(
+        mediaBitmap: Bitmap,
+        mediaCount: Int = 1,
+        isVideo: Boolean = false,
+        sizePx: Int = 160,
+    ): Bitmap {
+        val safeSize = sizePx.coerceAtLeast(48)
+        val s = safeSize.toFloat()
+        val out = Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val rect = RectF(0f, 0f, s, s)
+        val cornerRadius = s * 0.16f
+        val clipPath = Path().apply {
+            addRoundRect(rect, cornerRadius, cornerRadius, Path.Direction.CW)
+        }
+        val save = canvas.save()
+        canvas.clipPath(clipPath)
+        if (!mediaBitmap.isRecycled && mediaBitmap.width > 0 && mediaBitmap.height > 0) {
+            val shader = BitmapShader(mediaBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            val matrix = Matrix()
+            val scale = maxOf(s / mediaBitmap.width.toFloat(), s / mediaBitmap.height.toFloat())
+            val dx = (s - mediaBitmap.width * scale) / 2f
+            val dy = (s - mediaBitmap.height * scale) / 2f
+            matrix.setScale(scale, scale)
+            matrix.postTranslate(dx, dy)
+            shader.setLocalMatrix(matrix)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
+            canvas.drawRect(rect, paint)
+        } else {
+            canvas.drawColor(Color.parseColor("#1E2028"))
+        }
+
+        if (isVideo) {
+            val r = s * 0.18f
+            val cx = s / 2f
+            val cy = s / 2f
+            canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#99000000") })
+            val tri = Path().apply {
+                val tx = r * 0.42f
+                val ty = r * 0.48f
+                moveTo(cx - tx * 0.55f, cy - ty)
+                lineTo(cx + tx * 0.95f, cy)
+                lineTo(cx - tx * 0.55f, cy + ty)
+                close()
+            }
+            canvas.drawPath(tri, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        }
+
+        if (mediaCount > 1) {
+            val badgeText = "+${mediaCount - 1}"
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = s * 0.18f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val padX = s * 0.08f
+            val textW = textPaint.measureText(badgeText)
+            val pillW = (textW + padX * 2f).coerceAtLeast(s * 0.30f)
+            val pillH = s * 0.24f
+            val right = s - s * 0.06f
+            val bottom = s - s * 0.06f
+            val pillRect = RectF(right - pillW, bottom - pillH, right, bottom)
+            canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#B8000000")
+            })
+            val fm = textPaint.fontMetrics
+            val baseline = pillRect.centerY() - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(badgeText, pillRect.centerX(), baseline, textPaint)
+        }
+        canvas.restoreToCount(save)
+
+        val borderInset = 1f
+        val borderRect = RectF(borderInset, borderInset, s - borderInset, s - borderInset)
+        canvas.drawRoundRect(
+            borderRect,
+            cornerRadius,
+            cornerRadius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#33FFFFFF")
+                style = Paint.Style.STROKE
+                strokeWidth = 1.5f
+            },
+        )
+        return out
+    }
+
+    /** Fits a bitmap inside a transparent square canvas so stickers & custom emojis never crop. */
+    fun renderCenteredTransparentBitmap(source: Bitmap, targetSizePx: Int): Bitmap {
+        val safeSize = targetSizePx.coerceIn(48, 512)
+        val out = Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888)
+        if (source.isRecycled || source.width <= 0 || source.height <= 0) return out
+        val canvas = Canvas(out)
+        val s = safeSize.toFloat()
+        val scale = minOf(s / source.width.toFloat(), s / source.height.toFloat())
+        val drawW = source.width * scale
+        val drawH = source.height * scale
+        val dst = RectF((s - drawW) / 2f, (s - drawH) / 2f, (s + drawW) / 2f, (s + drawH) / 2f)
+        canvas.drawBitmap(source, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        return out
+    }
+
+    private suspend fun cacheMediaAsContentUri(
+        context: Context,
+        url: String?,
+        targetSizePx: Int,
+        cacheTag: String,
+    ): Pair<Uri, Bitmap>? {
+        val clean = url?.trim().orEmpty()
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) return null
+        val downloaded = fetchMediaBitmap(clean, maxDim = maxOf(targetSizePx, 256)) ?: return null
+        return withContext(Dispatchers.IO) {
+            val rendered = renderCenteredTransparentBitmap(downloaded, targetSizePx)
+            val uri = runCatching {
+                val dir = File(context.cacheDir, "notif_media").apply { mkdirs() }
+                val hash = MessageDigest.getInstance("SHA-256")
+                    .digest("$cacheTag:$targetSizePx:$clean".toByteArray())
+                    .joinToString("") { "%02x".format(it) }
+                    .take(16)
+                val outFile = File(dir, "${cacheTag}_${hash}.png")
+                if (!outFile.exists() || outFile.length() == 0L) {
+                    FileOutputStream(outFile).use { fos ->
+                        rendered.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                    }
+                }
+                val files = dir.listFiles()
+                if (files != null && files.size > 24) {
+                    files.sortedBy { it.lastModified() }.take(files.size - 24).forEach { runCatching { it.delete() } }
+                }
+                val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+                runCatching {
+                    context.grantUriPermission("com.android.systemui", contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                contentUri
+            }.getOrNull() ?: return@withContext null
+            uri to rendered
         }
     }
 
@@ -588,7 +822,8 @@ object KruzNotificationHelper {
             ensureChannels(context)
             val kind = data["kind"].orEmpty().lowercase()
             val notifId = notifIdFor(kind, data)
-            val isGroupChat = kind in setOf("message", "message_reaction", "pinned_message", "group_join") &&
+            val isChatKind = kind in setOf("message", "message_reaction", "pinned_message", "group_join")
+            val isGroupChat = isChatKind &&
                 (data["conversation_kind"].equals("group", ignoreCase = true) || !data["group_title"].isNullOrBlank())
 
             val avatarUrl = when {
@@ -597,11 +832,75 @@ object KruzNotificationHelper {
                 else -> firstNonBlank(data["actor_avatar_url"], data["sender_avatar_url"], data["group_avatar_url"])
             }
             val avatarBitmap = fetchAvatarBitmap(avatarUrl)
+            val postMediaUrl = firstNonBlank(data["post_media_url"])
+            val postMediaBitmap = if (postMediaUrl.isNotBlank()) fetchMediaBitmap(postMediaUrl, maxDim = 512) else null
+
+            val inlineMediaUris = HashMap<String, Uri>()
+            var customEmojiBitmap: Bitmap? = null
+
+            if (isChatKind) {
+                val recent = parseRecentMessages(data["recent_messages"]).takeLast(3)
+                if (recent.isNotEmpty()) {
+                    recent.forEachIndexed { idx, msg ->
+                        when {
+                            msg.mediaType == "sticker" && msg.mediaUrl.isNotBlank() -> {
+                                cacheMediaAsContentUri(context, msg.mediaUrl, 240, "sticker")?.let {
+                                    inlineMediaUris["msg_$idx"] = it.first
+                                }
+                            }
+                            msg.mediaType in setOf("image", "gif") && msg.mediaUrl.isNotBlank() -> {
+                                cacheMediaAsContentUri(context, msg.mediaUrl, 360, msg.mediaType)?.let {
+                                    inlineMediaUris["msg_$idx"] = it.first
+                                }
+                            }
+                            else -> {
+                                val emojiUrl = resolveCustomEmojiUrl(msg.rawBody, msg.customEmojiUrl)
+                                if (emojiUrl.isNotBlank()) {
+                                    cacheMediaAsContentUri(context, emojiUrl, 128, "emoji")?.let {
+                                        inlineMediaUris["emoji_$idx"] = it.first
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                val topMediaType = data["media_type"].orEmpty().lowercase()
+                val topStickerUrl = firstNonBlank(data["sticker_url"], if (topMediaType == "sticker") data["media_url"] else null)
+                if (topStickerUrl.isNotBlank()) {
+                    cacheMediaAsContentUri(context, topStickerUrl, 240, "sticker")?.let {
+                        inlineMediaUris["top_sticker"] = it.first
+                    }
+                } else if (topMediaType in setOf("image", "gif")) {
+                    val topMediaUrl = firstNonBlank(data["media_url"])
+                    if (topMediaUrl.isNotBlank()) {
+                        cacheMediaAsContentUri(context, topMediaUrl, 360, topMediaType)?.let {
+                            inlineMediaUris["top_media"] = it.first
+                        }
+                    }
+                }
+                val topEmojiUrl = resolveCustomEmojiUrl(data["body"].orEmpty(), data["custom_emoji_url"].orEmpty())
+                if (topEmojiUrl.isNotBlank()) {
+                    cacheMediaAsContentUri(context, topEmojiUrl, 128, "emoji")?.let {
+                        inlineMediaUris["top_emoji"] = it.first
+                    }
+                }
+            } else if (postMediaBitmap == null) {
+                val emojiUrl = resolveCustomEmojiUrl(data["body"].orEmpty(), data["custom_emoji_url"].orEmpty())
+                if (emojiUrl.isNotBlank()) {
+                    fetchMediaBitmap(emojiUrl, maxDim = 256)?.let {
+                        customEmojiBitmap = renderCenteredTransparentBitmap(it, 128)
+                    }
+                }
+            }
+
             val notif = buildRichNotification(
                 context = context,
                 data = data,
                 notifId = notifId,
                 primaryAvatar = avatarBitmap,
+                postMediaBitmap = postMediaBitmap,
+                inlineMediaUris = inlineMediaUris,
+                customEmojiBitmap = customEmojiBitmap,
             )
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             nm.notify(notifId, notif)
@@ -613,11 +912,22 @@ object KruzNotificationHelper {
         data: Map<String, String>,
         notifId: Int = notifIdFor(data["kind"].orEmpty(), data),
         primaryAvatar: Bitmap? = null,
+        postMediaBitmap: Bitmap? = null,
+        inlineMediaUris: Map<String, Uri> = emptyMap(),
+        customEmojiBitmap: Bitmap? = null,
     ): Notification {
         ensureChannels(context)
         val kind = data["kind"].orEmpty().lowercase()
+        val topMediaType = data["media_type"].orEmpty().lowercase()
+        val isTopSticker = topMediaType == "sticker" || !data["sticker_url"].isNullOrBlank()
         val rawTitle = sanitizeGameBody(firstNonBlank(data["title"], "Kruz"))
-        val rawBody = sanitizeGameBody(data["body"].orEmpty())
+        val rawBodyOriginal = data["body"].orEmpty()
+        val rawBody = when {
+            isTopSticker && (rawBodyOriginal.isBlank() || rawBodyOriginal.equals("Sent a message", ignoreCase = true)) -> "Sticker"
+            else -> sanitizeGameBody(rawBodyOriginal)
+        }
+        val postMediaCount = data["post_media_count"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val postMediaIsVideo = data["post_media_is_video"].equals("true", ignoreCase = true)
         val rawChannel = data["channel"].orEmpty()
         val resolvedChannel = when {
             rawChannel.isBlank() || rawChannel == "kruz_social" -> channelForKind(kind)
@@ -685,12 +995,18 @@ object KruzNotificationHelper {
             gameType = gameType,
         )
 
+        val collapsedLargeIcon = if (postMediaBitmap != null && kind !in setOf("message", "message_reaction", "pinned_message", "group_join", "dm_typing")) {
+            composePostMediaThumbnailBitmap(postMediaBitmap, postMediaCount, postMediaIsVideo)
+        } else {
+            badgedIcon
+        }
+
         val builder = NotificationCompat.Builder(context, resolvedChannel)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setColor(0xFFFF4F04.toInt())
             .setContentTitle(rawTitle)
             .setContentText(rawBody)
-            .setLargeIcon(badgedIcon)
+            .setLargeIcon(collapsedLargeIcon)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(contentIntent)
@@ -716,10 +1032,10 @@ object KruzNotificationHelper {
                     style.setConversationTitle(chatTitle)
                 }
 
-                val recent = parseRecentMessages(data["recent_messages"])
+                val recent = parseRecentMessages(data["recent_messages"]).takeLast(3)
                 if (recent.isNotEmpty()) {
                     val baseTs = System.currentTimeMillis() - (recent.size * 1000L)
-                    recent.takeLast(3).forEachIndexed { idx, msg ->
+                    recent.forEachIndexed { idx, msg ->
                         val p = Person.Builder()
                             .setName(msg.senderName.ifBlank { chatTitle })
                             .setKey(msg.senderId.ifBlank { msg.senderName.ifBlank { "p_$idx" } })
@@ -728,15 +1044,99 @@ object KruzNotificationHelper {
                             }
                             .build()
                         val ts = if (msg.timestampMs > 0L) msg.timestampMs else baseTs + (idx * 1000L)
-                        style.addMessage(msg.body, ts, p)
+                        val mediaUri = inlineMediaUris["msg_$idx"]
+                        val emojiUri = inlineMediaUris["emoji_$idx"]
+                        val isMsgSticker = msg.mediaType == "sticker"
+                        val isMsgEmojiOnly = isCustomEmojiOnly(msg.rawBody)
+                        when {
+                            isMsgSticker && mediaUri != null -> {
+                                style.addMessage(
+                                    NotificationCompat.MessagingStyle.Message("Sticker", ts, p)
+                                        .setData("image/png", mediaUri),
+                                )
+                            }
+                            isMsgSticker -> {
+                                style.addMessage("Sticker", ts, p)
+                            }
+                            isMsgEmojiOnly && emojiUri != null -> {
+                                style.addMessage(
+                                    NotificationCompat.MessagingStyle.Message("Emoji", ts, p)
+                                        .setData("image/png", emojiUri),
+                                )
+                            }
+                            msg.mediaType in setOf("image", "gif") && mediaUri != null -> {
+                                style.addMessage(
+                                    NotificationCompat.MessagingStyle.Message(
+                                        msg.body.ifBlank { if (msg.mediaType == "gif") "GIF" else "Photo" },
+                                        ts,
+                                        p,
+                                    ).setData("image/png", mediaUri),
+                                )
+                            }
+                            else -> {
+                                style.addMessage(msg.body.ifBlank { "Sent a message" }, ts, p)
+                                if (idx == recent.lastIndex && emojiUri != null) {
+                                    style.addMessage(
+                                        NotificationCompat.MessagingStyle.Message("Emoji", ts + 1L, p)
+                                            .setData("image/png", emojiUri),
+                                    )
+                                }
+                            }
+                        }
                     }
+                    val latest = recent.last()
+                    val latestCollapsed = when {
+                        latest.mediaType == "sticker" -> "Sticker"
+                        isCustomEmojiOnly(latest.rawBody) -> "Emoji"
+                        else -> latest.body.ifBlank { rawBody }
+                    }
+                    if (latestCollapsed.isNotBlank()) builder.setContentText(latestCollapsed)
                 } else {
                     val senderPerson = Person.Builder()
                         .setName(firstNonBlank(data["sender_name"], actorName, chatTitle))
                         .setKey(firstNonBlank(data["actor_id"], actorHandle, chatTitle))
                         .setIcon(IconCompat.createWithBitmap(badgedIcon))
                         .build()
-                    style.addMessage(rawBody.ifBlank { rawTitle }, System.currentTimeMillis(), senderPerson)
+                    val nowTs = System.currentTimeMillis()
+                    val topStickerUri = inlineMediaUris["top_sticker"]
+                    val topMediaUri = inlineMediaUris["top_media"]
+                    val topEmojiUri = inlineMediaUris["top_emoji"]
+                    val isEmojiOnly = isCustomEmojiOnly(rawBodyOriginal)
+                    when {
+                        isTopSticker && topStickerUri != null -> {
+                            style.addMessage(
+                                NotificationCompat.MessagingStyle.Message("Sticker", nowTs, senderPerson)
+                                    .setData("image/png", topStickerUri),
+                            )
+                        }
+                        isTopSticker -> {
+                            style.addMessage("Sticker", nowTs, senderPerson)
+                        }
+                        isEmojiOnly && topEmojiUri != null -> {
+                            style.addMessage(
+                                NotificationCompat.MessagingStyle.Message("Emoji", nowTs, senderPerson)
+                                    .setData("image/png", topEmojiUri),
+                            )
+                        }
+                        topMediaType in setOf("image", "gif") && topMediaUri != null -> {
+                            style.addMessage(
+                                NotificationCompat.MessagingStyle.Message(
+                                    rawBody.ifBlank { if (topMediaType == "gif") "GIF" else "Photo" },
+                                    nowTs,
+                                    senderPerson,
+                                ).setData("image/png", topMediaUri),
+                            )
+                        }
+                        else -> {
+                            style.addMessage(rawBody.ifBlank { rawTitle }, nowTs, senderPerson)
+                            if (topEmojiUri != null) {
+                                style.addMessage(
+                                    NotificationCompat.MessagingStyle.Message("Emoji", nowTs + 1L, senderPerson)
+                                        .setData("image/png", topEmojiUri),
+                                )
+                            }
+                        }
+                    }
                 }
 
                 builder.setStyle(style)
@@ -1206,6 +1606,35 @@ object KruzNotificationHelper {
             }
         }
 
+        if (kind in setOf(
+                "post", "suggested_post", "suggested", "community_post",
+                "quote", "like", "repost", "mention",
+                "reply", "comment", "comment_reply", "story_like", "comment_like",
+                "scheduled_published",
+            )
+        ) {
+            when {
+                postMediaBitmap != null -> {
+                    builder.setStyle(
+                        NotificationCompat.BigPictureStyle()
+                            .bigPicture(postMediaBitmap)
+                            .bigLargeIcon(badgedIcon)
+                            .setBigContentTitle(rawTitle)
+                            .setSummaryText(rawBody),
+                    )
+                }
+                customEmojiBitmap != null -> {
+                    builder.setStyle(
+                        NotificationCompat.BigPictureStyle()
+                            .bigPicture(customEmojiBitmap)
+                            .bigLargeIcon(badgedIcon)
+                            .setBigContentTitle(rawTitle)
+                            .setSummaryText(rawBody.ifBlank { "Emoji" }),
+                    )
+                }
+            }
+        }
+
         return builder.build()
     }
 
@@ -1287,6 +1716,10 @@ object KruzNotificationHelper {
         val senderId: String,
         val senderName: String,
         val body: String,
+        val rawBody: String,
+        val mediaType: String,
+        val mediaUrl: String,
+        val customEmojiUrl: String,
         val timestampMs: Long,
     )
 
@@ -1302,8 +1735,16 @@ object KruzNotificationHelper {
         val list = ArrayList<ParsedRecentMessage>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            val body = cleanJsonString(o, "body")
-            if (body.isEmpty()) continue
+            val rawBody = cleanJsonString(o, "body")
+            val mediaType = cleanJsonString(o, "media_type").lowercase()
+            val mediaUrl = firstNonBlank(cleanJsonString(o, "media_url"), cleanJsonString(o, "sticker_url"))
+            val customEmojiUrl = cleanJsonString(o, "custom_emoji_url")
+            val sanitized = when {
+                mediaType == "sticker" -> "Sticker"
+                mediaType == "gif" -> "GIF"
+                else -> sanitizeGameBody(rawBody)
+            }
+            if (sanitized.isEmpty() && mediaUrl.isEmpty() && customEmojiUrl.isEmpty()) continue
             val senderName = firstNonBlank(
                 cleanJsonString(o, "sender_name"),
                 cleanJsonString(o, "sender_handle"),
@@ -1311,7 +1752,18 @@ object KruzNotificationHelper {
             )
             val senderId = cleanJsonString(o, "sender_id")
             val ts = parseIsoTimestampMs(cleanJsonString(o, "created_at"))
-            list.add(ParsedRecentMessage(senderId, senderName, body, ts))
+            list.add(
+                ParsedRecentMessage(
+                    senderId = senderId,
+                    senderName = senderName,
+                    body = sanitized,
+                    rawBody = rawBody,
+                    mediaType = mediaType,
+                    mediaUrl = mediaUrl,
+                    customEmojiUrl = customEmojiUrl,
+                    timestampMs = ts,
+                ),
+            )
         }
         return list
     }

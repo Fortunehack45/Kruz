@@ -1166,21 +1166,35 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         const displayName = isGroup
           ? String(conv?.title || 'Group chat')
           : String(peerProfile?.display_name || peerProfile?.handle || 'Direct message');
+        const formatGameSub = (raw: string): string => {
+          const gm = String(raw || '').trim().match(/^\[KRUZ_GAME:[0-9a-fA-F-]+:([a-z0-9_]+)\]$/i);
+          if (!gm) return raw;
+          const gt = gm[1].toLowerCase();
+          if (gt === 'chess') return 'Challenged you to a 3D Chess match';
+          if (gt === 'checkers') return 'Challenged you to Checkers';
+          if (gt === 'connect4') return 'Challenged you to Connect 4';
+          if (gt === 'tictactoe') return 'Challenged you to Tic-Tac-Toe';
+          return 'Sent a Campus Game challenge';
+        };
         const previewText = last?.unsent
           ? 'Message unsent'
           : last?.storyReply
-            ? `Replied to story: ${last.text}`
+            ? `Replied to story: ${formatGameSub(last.text)}`
             : last?.isVoiceNote
               ? `Voice note (${last.voiceDuration || '0:05'})`
-              : last?.mediaType === 'image'
-                ? (last.text || 'Photo')
-                : last?.mediaType === 'video'
-                  ? (last.text || 'Video')
-                  : last?.attachment?.kind === 'location'
-                    ? `Location: ${last.attachment.label || 'Pin'}`
-                    : last?.attachment?.kind === 'post'
-                      ? 'Shared a post'
-                      : (last?.text || (isGroup ? String(conv?.description || 'Start chatting') : (peerProfile?.handle ? `@${peerProfile.handle}` : 'Direct message')));
+              : last?.mediaType === 'sticker' || last?.attachment?.kind === 'sticker'
+                ? 'Sticker'
+                : last?.mediaType === 'gif'
+                  ? 'GIF'
+                  : last?.mediaType === 'image'
+                    ? (last.text || 'Photo')
+                    : last?.mediaType === 'video'
+                      ? (last.text || 'Video')
+                      : last?.attachment?.kind === 'location'
+                        ? `Location: ${last.attachment.label || 'Pin'}`
+                        : last?.attachment?.kind === 'post'
+                          ? 'Shared a post'
+                          : (last?.text ? formatGameSub(last.text) : (isGroup ? String(conv?.description || 'Start chatting') : (peerProfile?.handle ? `@${peerProfile.handle}` : 'Direct message')));
         return {
           id: cid,
           type: isGroup ? 'group' : 'dm',
@@ -1753,6 +1767,31 @@ export function mapNotificationRows(rows: any[]): NotificationItem[] {
               ? 'wallet'
               : 'pulse';
       const meta = n.metadata && typeof n.metadata === 'object' ? n.metadata : undefined;
+      const targetMediaArr = Array.isArray(n.target_post?.media_json) ? n.target_post.media_json : [];
+      const firstMedia = targetMediaArr[0] && typeof targetMediaArr[0] === 'object' ? targetMediaArr[0] : undefined;
+      const postMediaUrl =
+        (typeof meta?.post_media_url === 'string' && meta.post_media_url.trim()) ||
+        (typeof firstMedia?.thumbnail_url === 'string' && firstMedia.thumbnail_url.trim()) ||
+        (typeof firstMedia?.url === 'string' && firstMedia.url.trim()) ||
+        undefined;
+      const postMediaCount =
+        (typeof meta?.post_media_count === 'number' && meta.post_media_count > 0 ? meta.post_media_count : 0) ||
+        targetMediaArr.length ||
+        (postMediaUrl ? 1 : 0);
+      const postMediaIsVideo =
+        typeof meta?.post_media_is_video === 'boolean'
+          ? meta.post_media_is_video
+          : String(firstMedia?.type || '').toLowerCase() === 'video';
+      const mediaType =
+        (typeof meta?.media_type === 'string' && meta.media_type.trim()) ||
+        undefined;
+      const stickerUrl =
+        (typeof meta?.sticker_url === 'string' && meta.sticker_url.trim()) ||
+        (mediaType?.toLowerCase() === 'sticker' && typeof meta?.media_url === 'string' && meta.media_url.trim()) ||
+        undefined;
+      const customEmojiUrl =
+        (typeof meta?.custom_emoji_url === 'string' && meta.custom_emoji_url.trim()) ||
+        undefined;
       return {
         id: String(n.id || `n-${Math.random()}`),
         type: kind,
@@ -1778,6 +1817,12 @@ export function mapNotificationRows(rows: any[]): NotificationItem[] {
         targetConversationId: n.target_conversation_id || undefined,
         targetCommunitySlug: n.target_community_slug || undefined,
         metadata: meta,
+        postMediaUrl,
+        postMediaCount,
+        postMediaIsVideo,
+        stickerUrl,
+        mediaType: mediaType || (stickerUrl ? 'sticker' : undefined),
+        customEmojiUrl,
       };
     });
 }
@@ -1785,7 +1830,7 @@ export function mapNotificationRows(rows: any[]): NotificationItem[] {
 export async function fetchNotificationsWeb(userId: string, limit = 60): Promise<any[]> {
   const { data, error } = await supabase
     .from('notifications')
-    .select('id,actor_id,kind,title,body,target_post_id,target_tab,target_conversation_id,target_community_slug,metadata,read_at,created_at,actor:profiles!notifications_actor_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
+    .select('id,actor_id,kind,title,body,target_post_id,target_tab,target_conversation_id,target_community_slug,metadata,read_at,created_at,actor:profiles!notifications_actor_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url),target_post:posts!notifications_target_post_id_fkey(media_json)')
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
     .limit(limit);

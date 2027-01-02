@@ -445,4 +445,67 @@ describe('buildFcmMessage', () => {
     assert.equal(msg.data.recipient_user_id, '22222222-3333-4444-5555-666666666666');
     assert.equal(msg.data.recipient_handle, 'kruz');
   });
+
+  it('protects post_media_url, sticker_url, and custom_emoji_url under budget pressure', () => {
+    const recent = [
+      { id: 'm1', sender_id: 'u1', sender_name: 'Alice', body: 'A'.repeat(1300) },
+      { id: 'm2', sender_id: 'u2', sender_name: 'Bob', body: 'B'.repeat(1300) },
+      { id: 'm3', sender_id: 'u3', sender_name: 'Cara', body: 'C'.repeat(1300) },
+    ];
+    const msg = buildFcmMessage({
+      token: 'fcm-tok-rich-media',
+      title: 'Kruz',
+      body: 'X'.repeat(800),
+      channel: 'kruz_messages',
+      data: {
+        notification_id: 'ffffffff-ffff-ffff-ffff-ffffffffffff',
+        kind: 'message',
+        media_type: 'sticker',
+        sticker_url: 'https://cdn.example.com/sticker.png',
+        post_media_url: 'https://cdn.example.com/post.jpg',
+        post_media_count: 3,
+        post_media_is_video: false,
+        custom_emoji_url: 'https://cdn.example.com/emoji.gif',
+        custom_emoji_id: '1c98f3e8-f7a3-4a53-8c25-81fe13de98f7',
+        recent_messages: recent,
+      },
+    });
+    assertDataOnlyAndroid(msg, 'kruz_messages');
+    assert.equal(msg.data.sticker_url, 'https://cdn.example.com/sticker.png');
+    assert.equal(msg.data.post_media_url, 'https://cdn.example.com/post.jpg');
+    assert.equal(msg.data.post_media_count, '3');
+    assert.equal(msg.data.custom_emoji_url, 'https://cdn.example.com/emoji.gif');
+  });
+
+  it('sanitizes custom emoji & sticker text and sets mutable-content for iOS APNs alerts', () => {
+    const emojiMsg = buildFcmMessage({
+      token: 'apns-tok-emoji',
+      title: 'Kruz',
+      body: '<a:ggg:1c98f3e8-f7a3-4a53-8c25-81fe13de98f7>',
+      channel: 'kruz_messages',
+      platform: 'ios',
+      data: {
+        kind: 'message',
+        custom_emoji_url: 'https://cdn.example.com/ggg.gif',
+      },
+    });
+    assert.equal(emojiMsg.apns.payload.aps.alert.body, 'Sent an emoji');
+    assert.equal(emojiMsg.apns.payload.aps['mutable-content'], 1);
+
+    const stickerMsg = buildFcmMessage({
+      token: 'apns-tok-sticker',
+      title: 'Kruz',
+      body: 'Sent a message',
+      channel: 'kruz_messages',
+      platform: 'ios',
+      data: {
+        kind: 'message',
+        media_type: 'sticker',
+        sticker_url: 'https://cdn.example.com/sticker.png',
+      },
+    });
+    assert.equal(stickerMsg.apns.payload.aps.alert.body, 'Sticker');
+    assert.equal(stickerMsg.apns.payload.aps['mutable-content'], 1);
+  });
 });
+

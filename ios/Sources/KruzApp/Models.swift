@@ -1710,6 +1710,12 @@ public struct NotificationItem: Identifiable, Hashable {
     public var loginIp: String? = nil
     public var loginVerifiedByUser: Bool = false
     public var loginResolvedStatus: String? = nil
+    public var postMediaUrl: String? = nil
+    public var postMediaCount: Int = 0
+    public var postMediaIsVideo: Bool = false
+    public var stickerUrl: String? = nil
+    public var mediaType: String? = nil
+    public var customEmojiUrl: String? = nil
 }
 
 /// Crash-safe compact number formatter shared across Pulse, Squads, Reels, and Analytics.

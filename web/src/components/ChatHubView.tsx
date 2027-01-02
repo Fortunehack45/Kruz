@@ -83,10 +83,24 @@ import { StickerInfoModal } from './StickerCreatorModal';
 const VOICE_BARS = [32, 60, 88, 52, 74, 96, 44, 68, 82, 38, 64, 48];
 const ROLE_COLORS: Record<string, string> = {};
 
+function formatGamePreview(raw?: string): string {
+  const txt = (raw || '').trim();
+  const inv = parseGameInviteMarker(txt);
+  if (!inv) return raw || '';
+  if (inv.gameType === 'chess') return 'Challenged you to a 3D Chess match';
+  if (inv.gameType === 'checkers') return 'Challenged you to Checkers';
+  if (inv.gameType === 'connect4') return 'Challenged you to Connect 4';
+  if (inv.gameType === 'tictactoe') return 'Challenged you to Tic-Tac-Toe';
+  const gm = KRUZ_GAMES.find((g) => g.id === inv.gameType);
+  return gm ? `Challenged you to ${gm.label}` : 'Sent a Campus Game challenge';
+}
+
 function chatReplyLabel(m: ChatMessage, fallbackText?: string): string {
   const txt = (fallbackText ?? m.text ?? '').trim();
-  if (txt) return txt;
+  if (txt) return formatGamePreview(txt);
   if (m.isVoiceNote || m.mediaType === 'audio') return 'Voice note';
+  if (m.mediaType === 'sticker' || m.attachment?.kind === 'sticker') return 'Sticker';
+  if (m.mediaType === 'gif') return 'GIF';
   if (m.mediaType === 'video') return 'Video';
   if (m.mediaType === 'image') return 'Photo';
   if (m.attachment?.kind === 'location') return m.attachment.label || 'Location';
@@ -2000,7 +2014,7 @@ export function ChatHubView({
                                             {rb.verified && <VerifiedSeal size={11.5} variant={rb.isGov ? 'gov' : rb.isOrg ? 'org' : 'premium'} />}
                                             {rb.affiliatedOrg && <AffiliateBadge orgName={rb.affiliatedOrg} avatarUrl={rb.affiliatedOrgAvatarUrl} size={11.5} />}
                                           </strong>
-                                          <span>{m.replyTo.text}</span>
+                                          <span>{formatGamePreview(m.replyTo.text)}</span>
                                         </div>
                                       </div>
                                     );
@@ -2431,7 +2445,7 @@ export function ChatHubView({
                           <strong style={{ flexShrink: 0 }}>{m.replyTo.author}</strong>
                           {rb.verified && <VerifiedSeal size={11} variant={rb.isGov ? 'gov' : rb.isOrg ? 'org' : 'premium'} />}
                           {rb.affiliatedOrg && <AffiliateBadge orgName={rb.affiliatedOrg} avatarUrl={rb.affiliatedOrgAvatarUrl} size={11} />}
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>: {m.replyTo.text}</span>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>: {formatGamePreview(m.replyTo.text)}</span>
                         </span>
                       </div>
                     );
@@ -2700,7 +2714,7 @@ export function ChatHubView({
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 11.5, color: 'var(--brand)', fontWeight: 700 }}>Editing message</div>
                 <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  <RichText text={editingMsg.text} />
+                  <RichText text={formatGamePreview(editingMsg.text)} />
                 </div>
               </div>
             </div>
@@ -2723,7 +2737,7 @@ export function ChatHubView({
                     {rb.affiliatedOrg && <AffiliateBadge orgName={rb.affiliatedOrg} avatarUrl={rb.affiliatedOrgAvatarUrl} size={11.5} />}
                   </div>
                   <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    <RichText text={replyTarget.text} />
+                    <RichText text={formatGamePreview(replyTarget.text)} />
                   </div>
                 </div>
               </div>
@@ -3668,7 +3682,7 @@ export function ChatHubView({
                     {t.affiliatedOrg && <AffiliateBadge orgName={t.affiliatedOrg} avatarUrl={t.affiliatedOrgAvatarUrl} size={13.5} />}
                     {t.encrypted && <LockSimple size={11} weight="fill" color="var(--ink-muted)" />}
                   </div>
-                  <div className={`kchat-thread-sub ${t.unread > 0 ? 'unread' : ''}`}><RichText text={t.subtitle} /></div>
+                  <div className={`kchat-thread-sub ${t.unread > 0 ? 'unread' : ''}`}><RichText text={formatGamePreview(t.subtitle)} /></div>
                 </div>
                 <div className="kchat-thread-right">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>

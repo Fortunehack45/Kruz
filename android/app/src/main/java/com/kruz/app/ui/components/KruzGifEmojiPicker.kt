@@ -174,6 +174,11 @@ object KruzCustomEmojiRegistry {
         _mine.value = (listOf(item) + _mine.value.filterNot { it.id == item.id })
     }
 
+    fun registerDisplayOnly(item: CustomEmojiItem) {
+        if (_byId.value.containsKey(item.id.lowercase())) return
+        _byId.value = _byId.value + (item.id.lowercase() to item)
+    }
+
     fun renameLocal(updated: CustomEmojiItem) {
         _byId.value = _byId.value + (updated.id.lowercase() to updated)
         _mine.value = _mine.value.map { if (it.id == updated.id) updated else it }

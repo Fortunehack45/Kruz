@@ -144,7 +144,7 @@ internal data class GroupMemberRow(
  * with subtle Discord touches (hub pill switcher, collapsible #channels, reply quotes, reactions).
  */
 internal fun chatReplyPreviewText(m: ChatMessageItem): String = when {
-    m.text.isNotBlank() -> m.text
+    m.text.isNotBlank() -> com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(m.text)
     m.isVoiceNote || m.mediaType == "audio" -> "Voice note"
     m.mediaType == "sticker" || m.attachment?.kind == "sticker" -> "Sticker"
     m.mediaType == "video" -> "Video"
@@ -1639,7 +1639,14 @@ fun ChatHubScreen(
                                                                     KruzAffiliateBadge(orgName = rBadge.affiliatedOrg, avatarUrl = rBadge.affiliatedOrgAvatarUrl, size = 11.5.dp)
                                                                 }
                                                             }
-                                                            Text(m.replyTo.text, color = subtleInk, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            com.kruz.app.ui.components.KruzRichText(
+                                                                text = com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(m.replyTo.text),
+                                                                color = subtleInk,
+                                                                fontSize = 12.sp,
+                                                                lineHeight = 16.sp,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
                                                         }
                                                     }
                                                 }
@@ -2052,7 +2059,7 @@ fun ChatHubScreen(
                                                         )
                                                     }
                                                 } else {
-                                                    val gameMatch = Regex("^\\[KRUZ_GAME:([^:\\]]+):([^\\]]+)\\]").find(displayBody.trim())
+                                                    val gameMatch = Regex("^\\[KRUZ_GAME:([^:\\]]+):([^:\\]\\s]+)\\s*\\]", RegexOption.IGNORE_CASE).find(displayBody.trim())
                                                     if (gameMatch != null) {
                                                         val gSid = gameMatch.groupValues[1]
                                                         val gType = gameMatch.groupValues[2].lowercase()
@@ -2225,7 +2232,15 @@ fun ChatHubScreen(
                                             if (!rBadge.affiliatedOrg.isNullOrBlank()) {
                                                 KruzAffiliateBadge(orgName = rBadge.affiliatedOrg, avatarUrl = rBadge.affiliatedOrgAvatarUrl, size = 11.dp)
                                             }
-                                            Text(": ${m.replyTo.text}", color = p.inkMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                            com.kruz.app.ui.components.KruzRichText(
+                                                text = ": ${com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(m.replyTo.text)}",
+                                                color = p.inkMuted,
+                                                fontSize = 11.5.sp,
+                                                lineHeight = 15.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
                                         }
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
@@ -2247,7 +2262,7 @@ fun ChatHubScreen(
                                                 Text(m.time, color = p.inkMuted, fontSize = 11.sp)
                                                 if (m.edited) Text("Edited", color = p.inkMuted, fontSize = 10.5.sp)
                                             }
-                                            val chGameMatch = Regex("^\\[KRUZ_GAME:([^:\\]]+):([^\\]]+)\\]").find(m.text.trim())
+                                            val chGameMatch = Regex("^\\[KRUZ_GAME:([^:\\]]+):([^:\\]\\s]+)\\s*\\]", RegexOption.IGNORE_CASE).find(m.text.trim())
                                             if (chGameMatch != null) {
                                                 val gSid = chGameMatch.groupValues[1]
                                                 val gType = chGameMatch.groupValues[2].lowercase()
@@ -2496,7 +2511,7 @@ fun ChatHubScreen(
                             Icon(KruzIcons.PencilSimpleLine, contentDescription = null, tint = p.brand, modifier = Modifier.size(16.dp))
                             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text("Editing message", color = p.brand, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                Text(em.text, color = p.inkSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(em.text), color = p.inkSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         Box(
@@ -2546,7 +2561,7 @@ fun ChatHubScreen(
                                     }
                                 }
                                 com.kruz.app.ui.components.KruzRichText(
-                                    text = rt.text,
+                                    text = com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(rt.text),
                                     color = p.inkSecondary,
                                     fontSize = 12.5.sp,
                                     lineHeight = 16.sp,
@@ -3680,8 +3695,11 @@ fun ChatHubScreen(
                                     if (!t.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = t.affiliatedOrg, avatarUrl = t.affiliatedOrgAvatarUrl, size = 13.dp)
                                     if (t.encrypted) Icon(KruzIcons.LockSimpleFill, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(11.dp))
                                 }
+                                val displaySub = remember(t.subtitle) {
+                                    com.kruz.app.push.KruzNotificationHelper.sanitizeForInAppDisplay(t.subtitle)
+                                }
                                 com.kruz.app.ui.components.KruzRichText(
-                                    text = t.subtitle,
+                                    text = displaySub,
                                     color = if (t.unread > 0) p.inkPrimary else p.inkSecondary,
                                     fontWeight = if (t.unread > 0) FontWeight.Medium else FontWeight.Normal,
                                     fontSize = 13.sp,

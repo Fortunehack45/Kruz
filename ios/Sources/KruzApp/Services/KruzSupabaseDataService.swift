@@ -119,7 +119,7 @@ public enum KruzSupabaseDataService {
         async let spaceRemRows = client.fetchTable("space_reminders", query: "select=space_id&user_id=eq.\(uid)")
         async let commRows = client.fetchTable("communities", query: "select=slug,name,description,campus,accent_color,icon_url,banner_url,rules,is_private,require_post_flair,creator_id,members_count&order=members_count.desc&limit=60")
         async let joinedCommRows = client.fetchTable("community_members", query: "select=community_slug,role&user_id=eq.\(uid)")
-        async let notifRows = client.fetchTable("notifications", query: "select=*,actor:profiles!notifications_actor_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&user_id=eq.\(uid)&order=created_at.desc&limit=60")
+        async let notifRows = client.fetchTable("notifications", query: "select=*,actor:profiles!notifications_actor_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url),target_post:posts!notifications_target_post_id_fkey(media_json)&user_id=eq.\(uid)&order=created_at.desc&limit=60")
         async let callsRows = client.listMyCalls()
         async let mutualRows = client.listMutualFriends()
         async let txRows = client.fetchTable("wallet_transactions", query: "select=id,title,subtitle,amount_kz,category,status,created_at&user_id=eq.\(uid)&order=created_at.desc&limit=40")
@@ -426,7 +426,46 @@ public enum KruzSupabaseDataService {
                 loginLocation: optStr(row["metadata"] as? [String: Any], "location_label"),
                 loginIp: optStr(row["metadata"] as? [String: Any], "ip_address"),
                 loginVerifiedByUser: optBool(row["metadata"] as? [String: Any], "verified_by_user"),
-                loginResolvedStatus: optStr(row["metadata"] as? [String: Any], "resolved_status")
+                loginResolvedStatus: optStr(row["metadata"] as? [String: Any], "resolved_status"),
+                postMediaUrl: {
+                    let meta = row["metadata"] as? [String: Any]
+                    if let u = optStr(meta, "post_media_url"), !u.isEmpty { return u }
+                    if let tp = row["target_post"] as? [String: Any],
+                       let arr = tp["media_json"] as? [[String: Any]],
+                       let first = arr.first {
+                        return optStr(first, "thumbnail_url") ?? optStr(first, "url")
+                    }
+                    return nil
+                }(),
+                postMediaCount: {
+                    let meta = row["metadata"] as? [String: Any]
+                    if let c = meta?["post_media_count"] as? Int, c > 0 { return c }
+                    if let tp = row["target_post"] as? [String: Any],
+                       let arr = tp["media_json"] as? [[String: Any]] {
+                        return arr.count
+                    }
+                    return 0
+                }(),
+                postMediaIsVideo: {
+                    let meta = row["metadata"] as? [String: Any]
+                    if let b = meta?["post_media_is_video"] as? Bool { return b }
+                    if let tp = row["target_post"] as? [String: Any],
+                       let arr = tp["media_json"] as? [[String: Any]],
+                       let first = arr.first {
+                        return (optStr(first, "type") ?? "").lowercased() == "video"
+                    }
+                    return false
+                }(),
+                stickerUrl: {
+                    let meta = row["metadata"] as? [String: Any]
+                    if let u = optStr(meta, "sticker_url"), !u.isEmpty { return u }
+                    if (optStr(meta, "media_type") ?? "").lowercased() == "sticker" {
+                        return optStr(meta, "media_url")
+                    }
+                    return nil
+                }(),
+                mediaType: optStr(row["metadata"] as? [String: Any], "media_type"),
+                customEmojiUrl: optStr(row["metadata"] as? [String: Any], "custom_emoji_url")
             )
         }
     }
@@ -1392,7 +1431,28 @@ public enum KruzSupabaseDataService {
             let parsedMsgs: [ChatMessageItem] = rawMsgs.compactMap { m in
                 parseChatMessage(m, myUid: uid, profiles: profileById, msgById: msgById)
             }
-            let lastBody = parsedMsgs.last?.unsent == true ? "Message unsent" : (parsedMsgs.last?.text ?? (kind == "group" ? "Group conversation" : "Say hello"))
+            let lastBody: String = {
+                guard let lm = parsedMsgs.last else {
+                    return kind == "group" ? "Group conversation" : "Say hello"
+                }
+                if lm.unsent { return "Message unsent" }
+                if lm.mediaType == "sticker" || lm.attachment?.kind == "sticker" { return "Sticker" }
+                if lm.mediaType == "gif" { return "GIF" }
+                let trimmed = lm.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.hasPrefix("[KRUZ_GAME:") && trimmed.hasSuffix("]") {
+                    let parts = trimmed.dropFirst().dropLast().split(separator: ":")
+                    if parts.count >= 3 {
+                        switch parts[2].lowercased() {
+                        case "chess": return "Challenged you to a 3D Chess match"
+                        case "checkers": return "Challenged you to Checkers"
+                        case "connect4": return "Challenged you to Connect 4"
+                        case "tictactoe": return "Challenged you to Tic-Tac-Toe"
+                        default: return "Sent a Campus Game challenge"
+                        }
+                    }
+                }
+                return lm.text.isEmpty ? (kind == "group" ? "Group conversation" : "Say hello") : lm.text
+            }()
             return ChatThreadItem(
                 id: cid,
                 type: kind,
