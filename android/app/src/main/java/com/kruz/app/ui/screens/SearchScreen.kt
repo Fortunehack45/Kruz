@@ -10,7 +10,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.Context
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -22,9 +25,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,6 +40,7 @@ import com.kruz.app.model.CommunityItem
 import com.kruz.app.model.PulsePostItem
 import com.kruz.app.model.ReelCardItem
 import com.kruz.app.model.SquadThreadItem
+import com.kruz.app.model.UserSearchHistoryItem
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzDraggableSheet
@@ -52,7 +58,10 @@ import com.kruz.app.ui.components.LocalKruzLayoutInfo
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 
 private data class SearchTrend(val topic: String, val subtitle: String, val count: String)
@@ -176,12 +185,66 @@ fun SearchScreen(
     onClose: () -> Unit,
     onToast: (String) -> Unit = {},
 ) {
+    val ctx = LocalContext.current
     val p = LocalKruzPalette.current
     val scope = rememberCoroutineScope()
     val tabs = listOf("Top", "Posts", "Reels", "Squads", "People")
     var query by remember { mutableStateOf(initialQuery) }
     var activeTab by remember { mutableIntStateOf(initialTab.coerceIn(0, tabs.lastIndex)) }
-    var recents by remember { mutableStateOf(emptyList<String>()) }
+    val histKey = remember(KruzSupabaseClient.currentUserId) {
+        "kruz_search_hist_${KruzSupabaseClient.currentUserId ?: "guest"}_global"
+    }
+    fun loadLocalHist(): List<UserSearchHistoryItem> {
+        val raw = ctx.getSharedPreferences("kruz_search_history", Context.MODE_PRIVATE).getString(histKey, null)
+            ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val qStr = o.optString("query")
+                    if (qStr.isNotBlank()) {
+                        add(
+                            UserSearchHistoryItem(
+                                id = o.optString("id").ifBlank { qStr },
+                                scope = "global",
+                                query = qStr,
+                                resultType = o.optString("result_type").ifBlank { "query" },
+                                targetHandle = o.optString("target_handle").takeIf { it.isNotBlank() },
+                                targetLabel = o.optString("target_label").takeIf { it.isNotBlank() },
+                                targetAvatarUrl = o.optString("target_avatar_url").takeIf { it.isNotBlank() },
+                            ),
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+    fun saveLocalHist(list: List<UserSearchHistoryItem>) {
+        val arr = JSONArray()
+        list.take(25).forEach { it ->
+            arr.put(
+                JSONObject()
+                    .put("id", it.id)
+                    .put("query", it.query)
+                    .put("result_type", it.resultType)
+                    .put("target_handle", it.targetHandle ?: JSONObject.NULL)
+                    .put("target_label", it.targetLabel ?: JSONObject.NULL)
+                    .put("target_avatar_url", it.targetAvatarUrl ?: JSONObject.NULL),
+            )
+        }
+        ctx.getSharedPreferences("kruz_search_history", Context.MODE_PRIVATE).edit().putString(histKey, arr.toString()).apply()
+    }
+    var recents by remember(histKey) { mutableStateOf(loadLocalHist()) }
+    LaunchedEffect(histKey, currentUserHandle) {
+        if (KruzSupabaseClient.isSignedIn) {
+            val remote = KruzSupabaseClient.fetchSearchHistory(scope = "global", limit = 20)
+            if (remote.isNotEmpty()) {
+                recents = remote
+                saveLocalHist(remote)
+            }
+        }
+    }
     val globalFollowed by KruzFastCache.followingHandlesFlow.collectAsState()
     var followedHandles by remember { mutableStateOf(globalFollowed) }
     LaunchedEffect(globalFollowed) { followedHandles = globalFollowed }
@@ -452,9 +515,64 @@ fun SearchScreen(
         }
     }
 
+    fun recordHistoryEntry(
+        rawQuery: String,
+        resultType: String = "query",
+        targetHandle: String? = null,
+        targetLabel: String? = null,
+        targetAvatarUrl: String? = null,
+    ) {
+        val clean = rawQuery.trim()
+        if (clean.isEmpty()) return
+        val localItem = UserSearchHistoryItem(
+            id = "tmp-${resultType}-${clean.lowercase()}-${System.currentTimeMillis()}",
+            scope = "global",
+            query = clean,
+            resultType = resultType,
+            targetHandle = targetHandle,
+            targetLabel = targetLabel,
+            targetAvatarUrl = targetAvatarUrl,
+        )
+        val optimistic = (listOf(localItem) + recents.filterNot {
+            (resultType == "profile" && !targetHandle.isNullOrBlank() && it.resultType == "profile" && it.targetHandle.equals(targetHandle, ignoreCase = true)) ||
+                (resultType != "profile" && it.resultType == resultType && it.query.equals(clean, ignoreCase = true))
+        }).take(20)
+        recents = optimistic
+        saveLocalHist(optimistic)
+        if (KruzSupabaseClient.isSignedIn) {
+            scope.launch {
+                val savedItem = KruzSupabaseClient.recordSearchHistory(
+                    query = clean,
+                    scope = "global",
+                    resultType = resultType,
+                    targetHandle = targetHandle,
+                    targetLabel = targetLabel,
+                    targetAvatarUrl = targetAvatarUrl,
+                )
+                if (savedItem != null) {
+                    val synced = (listOf(savedItem) + recents.filterNot {
+                        it.id == localItem.id || it.id == savedItem.id ||
+                            (savedItem.resultType == "profile" && !savedItem.targetHandle.isNullOrBlank() && it.targetHandle.equals(savedItem.targetHandle, ignoreCase = true)) ||
+                            (savedItem.resultType != "profile" && it.query.equals(savedItem.query, ignoreCase = true))
+                    }).take(20)
+                    recents = synced
+                    saveLocalHist(synced)
+                }
+            }
+        }
+    }
+
     fun selectQuery(term: String) {
         query = term
-        recents = (listOf(term) + recents.filterNot { it.equals(term, ignoreCase = true) }).take(6)
+        recordHistoryEntry(term, resultType = "query")
+    }
+
+    // Record settled typed search queries (>= 2 chars) after 1.4s pause
+    LaunchedEffect(query) {
+        val clean = query.trim()
+        if (clean.length < 2) return@LaunchedEffect
+        delay(1400L)
+        recordHistoryEntry(clean, resultType = "query")
     }
 
     val layout = LocalKruzLayoutInfo.current
@@ -502,6 +620,12 @@ fun SearchScreen(
                         textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
                         cursorBrush = SolidColor(p.brand),
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                if (query.trim().isNotEmpty()) recordHistoryEntry(query.trim(), resultType = "query")
+                            },
+                        ),
                         modifier = Modifier.weight(1f),
                         decorationBox = { inner ->
                             if (query.isEmpty()) {
@@ -591,12 +715,12 @@ fun SearchScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (q.isEmpty()) {
-                    // Zero-state: Recent searches
+                    // Zero-state: Persistent per-user Recent searches (Instagram/X style)
                     if (recents.isNotEmpty()) {
                         item(key = "recents") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -606,32 +730,92 @@ fun SearchScreen(
                                         color = p.brand,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.clickable { recents = emptyList() },
+                                        modifier = Modifier.clickable {
+                                            recents = emptyList()
+                                            saveLocalHist(emptyList())
+                                            if (KruzSupabaseClient.isSignedIn) {
+                                                scope.launch { KruzSupabaseClient.clearSearchHistory("global") }
+                                            }
+                                        },
                                     )
                                 }
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    items(recents, key = { it }) { term ->
-                                        Row(
-                                            modifier = Modifier
-                                                .height(34.dp)
-                                                .clip(CircleShape)
-                                                .background(p.bgCard)
-                                                .border(1.dp, p.borderHairline, CircleShape)
-                                                .clickable { selectQuery(term) }
-                                                .padding(start = 13.dp, end = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Text(term, color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                            Icon(
-                                                KruzIcons.XBold,
-                                                contentDescription = "Remove",
-                                                tint = p.inkMuted,
-                                                modifier = Modifier.size(11.dp).clickable { recents = recents.filterNot { it == term } },
+                                recents.take(8).forEach { item ->
+                                    val isProf = item.resultType == "profile" && !item.targetHandle.isNullOrBlank()
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                if (isProf) {
+                                                    val h = item.targetHandle!!.removePrefix("@")
+                                                    recordHistoryEntry(
+                                                        rawQuery = item.targetLabel ?: h,
+                                                        resultType = "profile",
+                                                        targetHandle = h,
+                                                        targetLabel = item.targetLabel,
+                                                        targetAvatarUrl = item.targetAvatarUrl,
+                                                    )
+                                                    onOpenProfile(h)
+                                                } else {
+                                                    selectQuery(item.query)
+                                                }
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        if (isProf) {
+                                            KruzAvatar(
+                                                initials = (item.targetLabel ?: item.targetHandle ?: "K").take(2).uppercase(),
+                                                colorHex = 0xFF2E323B,
+                                                avatarUrl = item.targetAvatarUrl,
+                                                size = 38.dp,
                                             )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(p.bgCard)
+                                                    .border(1.dp, p.borderHairline, CircleShape),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(KruzIcons.Clock, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                if (isProf) (item.targetLabel ?: "@${item.targetHandle}") else item.query,
+                                                color = p.inkPrimary,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (isProf) {
+                                                Text(
+                                                    "@${item.targetHandle!!.removePrefix("@")}",
+                                                    color = p.inkMuted,
+                                                    fontSize = 12.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    val next = recents.filterNot { it.id == item.id }
+                                                    recents = next
+                                                    saveLocalHist(next)
+                                                    if (KruzSupabaseClient.isSignedIn && item.id.length == 36) {
+                                                        scope.launch { KruzSupabaseClient.deleteSearchHistoryItem(item.id) }
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(KruzIcons.XBold, contentDescription = "Remove", tint = p.inkMuted, modifier = Modifier.size(13.dp))
                                         }
                                     }
                                 }
@@ -705,7 +889,16 @@ fun SearchScreen(
                                         }
                                     }
                                 },
-                                onClick = { onOpenProfile(user.handle) },
+                                onClick = {
+                                    recordHistoryEntry(
+                                        rawQuery = user.name,
+                                        resultType = "profile",
+                                        targetHandle = user.handle,
+                                        targetLabel = user.name,
+                                        targetAvatarUrl = user.avatarUrl,
+                                    )
+                                    onOpenProfile(user.handle)
+                                },
                             )
                         }
                     }
@@ -887,7 +1080,16 @@ fun SearchScreen(
                                             }
                                         }
                                     },
-                                    onClick = { onOpenProfile(user.handle) },
+                                    onClick = {
+                                        recordHistoryEntry(
+                                            rawQuery = user.name,
+                                            resultType = "profile",
+                                            targetHandle = user.handle,
+                                            targetLabel = user.name,
+                                            targetAvatarUrl = user.avatarUrl,
+                                        )
+                                        onOpenProfile(user.handle)
+                                    },
                                 )
                             }
                         }

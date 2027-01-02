@@ -10,6 +10,13 @@ export const GIF_CATEGORIES = [
   { id: 'campus', label: 'Campus' },
   { id: 'sad', label: 'Sad' },
   { id: 'applause', label: 'Applause' },
+  { id: 'memes', label: 'Memes' },
+  { id: 'anime', label: 'Anime' },
+  { id: 'sports', label: 'Sports' },
+  { id: 'gaming', label: 'Gaming' },
+  { id: 'music', label: 'Music' },
+  { id: 'greetings', label: 'Greetings' },
+  { id: 'animals', label: 'Animals' },
 ];
 
 export const CURATED_GIFS = [

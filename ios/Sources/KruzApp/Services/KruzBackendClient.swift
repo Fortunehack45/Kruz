@@ -2823,15 +2823,16 @@ public extension KruzBackendClient {
         return rows.reversed()
     }
 
-    func fetchGifs(query: String = "", category: String = "trending") async -> [KruzGifItem] {
+    func fetchGifs(query: String = "", category: String = "trending", pos: String = "") async -> [KruzGifItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let posPart = pos.isEmpty ? "" : "&pos=\(pos.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")"
         let path: String
         if !q.isEmpty {
             let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            path = "/v1/gifs/search?q=\(enc)&limit=32"
+            path = "/v1/gifs/search?q=\(enc)&limit=32\(posPart)"
         } else {
             let enc = category.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "trending"
-            path = "/v1/gifs/trending?category=\(enc)&limit=32"
+            path = "/v1/gifs/trending?category=\(enc)&limit=32\(posPart)"
         }
         guard let url = URL(string: "\(railwayBaseURL)\(path)") else { return [] }
         var req = URLRequest(url: url)
@@ -2842,7 +2843,7 @@ public extension KruzBackendClient {
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let arr = json["gifs"] as? [[String: Any]] else { return [] }
+              let arr = (json["items"] as? [[String: Any]]) ?? (json["gifs"] as? [[String: Any]]) else { return [] }
         return arr.compactMap { row in
             guard let id = row["id"] as? String, let u = row["url"] as? String, !u.isEmpty else { return nil }
             return KruzGifItem(
@@ -2857,17 +2858,46 @@ public extension KruzBackendClient {
         }
     }
 
+    func fetchGiphyEmojis(query: String = "", limit: Int = 24) async -> [KruzGifItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let qPart = q.isEmpty ? "" : "&q=\(q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")"
+        guard let url = URL(string: "\(railwayBaseURL)/v1/gifs/emoji?limit=\(limit)\(qPart)") else { return [] }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        if let tok = accessToken, !tok.isEmpty {
+            req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+        }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = (json["items"] as? [[String: Any]]) ?? (json["gifs"] as? [[String: Any]]) else { return [] }
+        return arr.compactMap { row in
+            guard let id = row["id"] as? String, let u = row["url"] as? String, !u.isEmpty else { return nil }
+            return KruzGifItem(
+                id: id,
+                title: (row["title"] as? String) ?? "Emoji",
+                url: u,
+                previewUrl: (row["previewUrl"] as? String) ?? (row["preview_url"] as? String) ?? u,
+                width: (row["width"] as? Int) ?? 120,
+                height: (row["height"] as? Int) ?? 120,
+                category: "emoji"
+            )
+        }
+    }
+
     private func parseCustomEmoji(_ row: [String: Any]) -> CustomEmojiItem? {
         guard let id = row["id"] as? String,
               let sc = row["shortcode"] as? String,
               let url = row["image_url"] as? String, !url.isEmpty else { return nil }
+        let vis = (row["visibility"] as? String)?.lowercased()
+        let isGlobal = (row["is_global"] as? Bool) ?? (vis == "public" || vis == "global")
         return CustomEmojiItem(
             id: id,
             shortcode: sc,
             imageUrl: url,
             isAnimated: (row["is_animated"] as? Bool) ?? false,
             creatorId: row["creator_id"] as? String,
-            isGlobal: (row["is_global"] as? Bool) ?? false,
+            isGlobal: isGlobal,
             usageCount: (row["usage_count"] as? Int) ?? 0
         )
     }
@@ -2886,12 +2916,45 @@ public extension KruzBackendClient {
     }
 
     func incrementCustomEmojiUsage(emojiId: String) async -> Bool {
-        return await callRPC("increment_custom_emoji_usage", body: ["p_emoji_id": emojiId]) != nil
+        return await callRPC("increment_custom_emoji_usage", body: ["p_emoji_ids": [emojiId]]) != nil
     }
 
     func getCustomEmojisByIds(_ ids: [String]) async -> [CustomEmojiItem] {
         guard !ids.isEmpty else { return [] }
         let rows = await callRPCArray("get_custom_emojis_by_ids", body: ["p_ids": ids])
         return rows.compactMap(parseCustomEmoji)
+    }
+
+    // MARK: - Persistent Per-User Search History RPCs
+
+    func getUserSearchHistory(scope: String = "global", limit: Int = 20) async -> [[String: Any]] {
+        return await callRPCArray("get_user_search_history", body: ["p_scope": scope, "p_limit": limit])
+    }
+
+    func recordUserSearch(
+        scope: String = "global",
+        query: String,
+        resultType: String = "query",
+        targetHandle: String? = nil,
+        targetLabel: String? = nil,
+        targetAvatarUrl: String? = nil
+    ) async -> [String: Any]? {
+        var payload: [String: Any] = [
+            "p_scope": scope,
+            "p_query": query,
+            "p_result_type": resultType,
+        ]
+        if let h = targetHandle { payload["p_target_handle"] = h }
+        if let l = targetLabel { payload["p_target_label"] = l }
+        if let a = targetAvatarUrl { payload["p_target_avatar_url"] = a }
+        return await callRPC("record_user_search", body: payload)
+    }
+
+    func deleteUserSearchItem(id: String) async -> Bool {
+        return await callRPC("delete_user_search_item", body: ["p_id": id]) != nil
+    }
+
+    func clearUserSearchHistory(scope: String = "global") async -> Bool {
+        return await callRPC("clear_user_search_history", body: ["p_scope": scope]) != nil
     }
 }

@@ -111,43 +111,71 @@ private val REPLY_POLICY_OPTIONS = listOf(
     ReplyPolicyOption("mentions", "Only accounts you mention", "Only accounts you mention can reply", KruzIcons.At),
 )
 
-private val SCHEDULE_DAYS = listOf("Today", "Tomorrow", "Mon", "Tue", "Wed", "Thu", "Fri")
-private val SCHEDULE_MINUTES = listOf("00", "15", "30", "45")
+private val SCHEDULE_MINUTES = listOf("00", "05", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55")
 
-private fun computeScheduleIsoUtc(dayIdx: Int, hour12: Int, minIdx: Int, amPm: String): String {
-    val cal = java.util.Calendar.getInstance()
-    cal.set(java.util.Calendar.SECOND, 0)
-    cal.set(java.util.Calendar.MILLISECOND, 0)
-    val hour24 = when {
-        amPm == "AM" && hour12 == 12 -> 0
-        amPm == "PM" && hour12 != 12 -> hour12 + 12
-        else -> hour12
-    }
-    val min = SCHEDULE_MINUTES.getOrElse(minIdx) { "00" }.toIntOrNull() ?: 0
-    when (dayIdx) {
-        0 -> Unit
-        1 -> cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
-        else -> {
-            val targetDow = when (dayIdx) {
-                2 -> java.util.Calendar.MONDAY
-                3 -> java.util.Calendar.TUESDAY
-                4 -> java.util.Calendar.WEDNESDAY
-                5 -> java.util.Calendar.THURSDAY
-                else -> java.util.Calendar.FRIDAY
+/** Returns the next 7 calendar days starting Today (offset 0..6), including weekends. */
+private fun buildScheduleDayOptions(): List<Pair<String, Int>> {
+    val labelFmt = java.text.SimpleDateFormat("EEE, MMM d", java.util.Locale.US)
+    val base = java.util.Calendar.getInstance()
+    return (0..6).map { offset ->
+        val label = when (offset) {
+            0 -> "Today"
+            1 -> "Tomorrow"
+            else -> {
+                val c = base.clone() as java.util.Calendar
+                c.add(java.util.Calendar.DAY_OF_YEAR, offset)
+                labelFmt.format(c.time)
             }
-            var delta = (targetDow - cal.get(java.util.Calendar.DAY_OF_WEEK) + 7) % 7
-            if (delta == 0) delta = 7
-            cal.add(java.util.Calendar.DAY_OF_YEAR, delta)
         }
+        label to offset
     }
-    cal.set(java.util.Calendar.HOUR_OF_DAY, hour24)
-    cal.set(java.util.Calendar.MINUTE, min)
+}
+
+private data class ScheduleTarget(
+    val preview: String,
+    val isoUtc: String,
+    val rolledToNextDay: Boolean,
+)
+
+/**
+ * Computes BOTH the human-readable preview AND the UTC ISO string from the exact same Calendar
+ * instance so the displayed time never disagrees with what is sent to Supabase.
+ */
+private fun computeScheduleTarget(dayOffset: Int, hour12: Int, minIdx: Int, amPm: String): ScheduleTarget {
+    val now = java.util.Calendar.getInstance()
+    val cal = (now.clone() as java.util.Calendar).apply {
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+        add(java.util.Calendar.DAY_OF_YEAR, dayOffset.coerceIn(0, 30))
+        val hour24 = when {
+            amPm == "AM" && hour12 == 12 -> 0
+            amPm == "PM" && hour12 != 12 -> hour12 + 12
+            else -> hour12
+        }
+        val min = SCHEDULE_MINUTES.getOrElse(minIdx) { "00" }.toIntOrNull() ?: 0
+        set(java.util.Calendar.HOUR_OF_DAY, hour24)
+        set(java.util.Calendar.MINUTE, min)
+    }
+    var rolled = false
     if (cal.timeInMillis <= System.currentTimeMillis() + 60_000L) {
         cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        rolled = true
     }
-    return java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+    val tomorrow = (now.clone() as java.util.Calendar).apply { add(java.util.Calendar.DAY_OF_YEAR, 1) }
+    val timeStr = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(cal.time)
+    val sameDay = { a: java.util.Calendar, b: java.util.Calendar ->
+        a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR) &&
+            a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR)
+    }
+    val preview = when {
+        sameDay(cal, now) -> "Today, $timeStr"
+        sameDay(cal, tomorrow) -> "Tomorrow, $timeStr"
+        else -> java.text.SimpleDateFormat("EEE, MMM d · h:mm a", java.util.Locale.US).format(cal.time)
+    }
+    val isoUtc = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
         timeZone = java.util.TimeZone.getTimeZone("UTC")
     }.format(cal.time)
+    return ScheduleTarget(preview = preview, isoUtc = isoUtc, rolledToNextDay = rolled)
 }
 
 private fun formatUtcIsoReadable(iso: String?): String {
@@ -623,6 +651,8 @@ fun ComposeScreen(
                 if (file != null) {
                     reelVideoUri = Uri.fromFile(file)
                     reelReady = true
+                } else {
+                    onToast("Could not save video. Please try again.")
                 }
             }
         }
@@ -1167,6 +1197,8 @@ fun ComposeScreen(
                             if (file != null) {
                                 reelVideoUri = Uri.fromFile(file)
                                 reelReady = true
+                            } else {
+                                onToast("Hold a bit longer to record your Reel")
                             }
                         }
                     } else {
@@ -2543,7 +2575,7 @@ private fun ComposeReplyPolicySheet(
         onDismiss = onDismiss,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 22.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text("Who can reply?", color = p.inkPrimary, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
@@ -2599,8 +2631,10 @@ private fun ComposeScheduleSheet(
     onDismiss: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    val preview = "${SCHEDULE_DAYS[schedDayIdx]}, $schedHour:${SCHEDULE_MINUTES[schedMinIdx]} $schedAmPm"
-    val computedIso = computeScheduleIsoUtc(schedDayIdx, schedHour, schedMinIdx, schedAmPm)
+    val dayOptions = remember { buildScheduleDayOptions() }
+    val safeDayIdx = schedDayIdx.coerceIn(0, dayOptions.lastIndex)
+    val safeMinIdx = schedMinIdx.coerceIn(0, SCHEDULE_MINUTES.lastIndex)
+    val target = computeScheduleTarget(dayOptions[safeDayIdx].second, schedHour, safeMinIdx, schedAmPm)
     KruzDraggableSheet(
         defaultHeightFraction = null,
         allowExpand = false,
@@ -2610,7 +2644,7 @@ private fun ComposeScheduleSheet(
         onDismiss = onDismiss,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 22.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -2631,20 +2665,31 @@ private fun ComposeScheduleSheet(
                 }
             }
 
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.bgSubtle).padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(KruzIcons.CalendarBlank, contentDescription = null, tint = p.brand, modifier = Modifier.size(17.dp))
-                Text("Will send on $preview", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(KruzIcons.CalendarBlank, contentDescription = null, tint = p.brand, modifier = Modifier.size(17.dp))
+                    Text("Will send on ${target.preview}", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (target.rolledToNextDay && safeDayIdx == 0) {
+                    Text(
+                        "That time already passed today — moved to tomorrow.",
+                        color = p.inkMuted,
+                        fontSize = 11.5.sp,
+                    )
+                }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Day", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SCHEDULE_DAYS.forEachIndexed { idx, label ->
-                        val active = schedDayIdx == idx
+                    dayOptions.forEachIndexed { idx, (label, _) ->
+                        val active = safeDayIdx == idx
                         Text(
                             label,
                             color = if (active) p.btnSolidInk else p.inkSecondary,
@@ -2669,9 +2714,25 @@ private fun ComposeScheduleSheet(
                 ) {
                     Text("Min", color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("−", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onChangeMin((schedMinIdx + 3) % 4) }.padding(horizontal = 6.dp))
-                        Text(SCHEDULE_MINUTES[schedMinIdx], color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
-                        Text("+", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onChangeMin((schedMinIdx + 1) % 4) }.padding(horizontal = 6.dp))
+                        Text(
+                            "−",
+                            color = p.inkPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clickable { onChangeMin((safeMinIdx + SCHEDULE_MINUTES.size - 1) % SCHEDULE_MINUTES.size) }
+                                .padding(horizontal = 6.dp),
+                        )
+                        Text(SCHEDULE_MINUTES[safeMinIdx], color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(
+                            "+",
+                            color = p.inkPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clickable { onChangeMin((safeMinIdx + 1) % SCHEDULE_MINUTES.size) }
+                                .padding(horizontal = 6.dp),
+                        )
                     }
                 }
                 Column(
@@ -2687,10 +2748,10 @@ private fun ComposeScheduleSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp)
+                    .height(48.dp)
                     .clip(CircleShape)
                     .background(p.btnSolidBg)
-                    .clickable { onConfirm(preview, computedIso) },
+                    .clickable { onConfirm(target.preview, target.isoUtc) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text("Confirm", color = p.btnSolidInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)

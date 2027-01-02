@@ -10,6 +10,7 @@ import {
 import { Avatar } from './Avatar';
 import { EmojiInspectorModal } from './CustomEmojiStudioModal';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
+import { AppleEmoji, splitTextWithUnicodeEmojis } from '../utils/appleEmoji';
 
 export interface MentionUser {
   name: string;
@@ -178,7 +179,17 @@ export function RichText({
               </span>
             );
           }
-          return <span key={i}>{part}</span>;
+          return (
+            <span key={i}>
+              {splitTextWithUnicodeEmojis(part).map((seg, j) =>
+                seg.type === 'emoji' ? (
+                  <AppleEmoji key={j} emoji={seg.value} size={jumbo ? 44 : 20} />
+                ) : (
+                  <span key={j}>{seg.value}</span>
+                ),
+              )}
+            </span>
+          );
         })}
       </span>
       {inspectEmoji && (

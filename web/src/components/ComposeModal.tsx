@@ -732,7 +732,7 @@ export function ComposeModal({
     <div className="sheet-backdrop" style={{ ...schedSheet.backdropStyle, zIndex: 112 }} onClick={() => setShowScheduleSheet(false)}>
       <div className="sheet-panel verified-sheet-panel" style={schedSheet.panelStyle} onClick={(e) => e.stopPropagation()}>
         <div {...schedSheet.handleProps}><div className="sheet-handle" /></div>
-        <div style={{ padding: '6px 20px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ padding: '6px 20px max(28px, calc(18px + var(--safe-bottom)))', display: 'flex', flexDirection: 'column', gap: 14, overflowY: 'auto', flex: '1 1 auto' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <strong style={{ fontSize: 18, fontWeight: 800 }}>Schedule post</strong>
             {scheduled && (
@@ -2076,7 +2076,7 @@ export function ComposeModal({
         <div className="sheet-backdrop" style={{ ...policySheet.backdropStyle, zIndex: 112 }} onClick={() => setShowReplyPolicySheet(false)}>
           <div className="sheet-panel verified-sheet-panel" style={policySheet.panelStyle} onClick={(e) => e.stopPropagation()}>
             <div {...policySheet.handleProps}><div className="sheet-handle" /></div>
-            <div style={{ padding: '6px 20px 22px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ padding: '6px 20px max(28px, calc(18px + var(--safe-bottom)))', display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto', flex: '1 1 auto' }}>
               <strong style={{ fontSize: 19, fontWeight: 800, color: 'var(--ink-primary)' }}>Who can reply?</strong>
               <span style={{ fontSize: 13.5, color: 'var(--ink-muted)', marginBottom: 8 }}>
                 Choose who can reply to this post. Anyone mentioned can always reply.

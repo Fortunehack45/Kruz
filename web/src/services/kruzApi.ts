@@ -847,6 +847,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       caption: s.caption || '',
       textOverlay: s.text_overlay || '',
       textStyle: s.text_style === 'white' ? 1 : s.text_style === 'coral' ? 2 : Number(s.text_style || 0),
+      textOffsetX: Number(s.text_offset_x || 0),
+      textOffsetY: Number(s.text_offset_y || 0),
       campusSticker: s.location_label || undefined,
       locationStyle: s.location_style === 'dark' ? 1 : s.location_style === 'coral' ? 2 : Number(s.location_style || 0),
       locationOffsetX: Number(s.location_offset_x || 0),
@@ -924,7 +926,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       supabase.from('wallet_transactions').select('*').eq('user_id', currentUserId).order('created_at', { ascending: false }).limit(40),
       supabase.from('notifications').select('*, actor:profiles!notifications_actor_id_fkey(*)').eq('user_id', currentUserId).order('created_at', { ascending: false }).limit(40),
       supabase.rpc('ensure_the_square_membership').then(() => null, () => null),
-      supabase.from('conversation_members').select('conversation_id, unread_count, role, pinned, muted_until, notify_member_joins').eq('user_id', currentUserId),
+      supabase.from('conversation_members').select('conversation_id, unread_count, role, pinned, pinned_at, muted_until, notify_member_joins').eq('user_id', currentUserId),
     ]);
 
     walletTxs = (txRows || []).map((t: any) => ({
@@ -945,7 +947,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       const [{ data: convRows }, { data: allMembers }, perConvMsgResults, { data: pinnedRows }] = await Promise.all([
         supabase
           .from('conversations')
-          .select('id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,is_global_square,slow_mode_seconds,is_read_only,members_count,created_by')
+          .select('id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,is_global_square,slow_mode_seconds,is_read_only,members_count,created_by,last_message_at,updated_at,created_at')
           .in('id', convIds),
         supabase
           .from('conversation_members')
@@ -1201,6 +1203,16 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           affiliatedOrgAvatarUrl: !isGroup ? (peerProfile?.affiliated_org_avatar_url || undefined) : undefined,
           unread: Number(m.unread_count || 0),
           lastTime: last?.time || 'now',
+          lastActivityAtMs: (() => {
+            const raw = conv?.last_message_at || conv?.updated_at || conv?.created_at;
+            const t = raw ? Date.parse(String(raw)) : NaN;
+            return Number.isFinite(t) ? t : 0;
+          })(),
+          pinnedAtMs: (() => {
+            const raw = m?.pinned_at;
+            const t = raw ? Date.parse(String(raw)) : NaN;
+            return Number.isFinite(t) ? t : 0;
+          })(),
           encrypted: !isGroup,
           online: !isGroup && Boolean(peerProfile?.is_online),
           pinned: Boolean(m.pinned),

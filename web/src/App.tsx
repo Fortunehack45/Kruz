@@ -1493,7 +1493,7 @@ export function App() {
               return {
                 ...t,
                 subtitle: preview,
-                lastTime: 'now',
+                lastTime: 'now', lastActivityAtMs: Date.now(),
                 unread: isMe ? t.unread : t.unread + 1,
                 messages: [
                   ...t.messages,
@@ -1868,7 +1868,7 @@ export function App() {
       status: 'sent' as const,
     };
     setThreads((prev) =>
-      prev.map((t) => (t.id !== cid ? t : { ...t, subtitle: previewText, lastTime: 'now', messages: [...t.messages, msgObj] })),
+      prev.map((t) => (t.id !== cid ? t : { ...t, subtitle: previewText, lastTime: 'now', lastActivityAtMs: Date.now(), messages: [...t.messages, msgObj] })),
     );
     showToast(`Sent to ${friend.name}`);
   };
@@ -3750,7 +3750,7 @@ export function App() {
                             peerUserId: target.id,
                             peerHandle: target.handle,
                             unread: 0,
-                            lastTime: 'now',
+                            lastTime: 'now', lastActivityAtMs: Date.now(),
                             encrypted: true,
                             messages: [],
                           },
@@ -4525,7 +4525,7 @@ export function App() {
                           peerUserId: peer.id,
                           peerHandle: peer.handle,
                           unread: 1,
-                          lastTime: 'now',
+                          lastTime: 'now', lastActivityAtMs: Date.now(),
                           encrypted: true,
                           online: true,
                           messages: [{ id: `sys-${Date.now()}`, sender: 'system', text: `Added ${peer.name} from VibeMatch.`, time: 'now' }],
@@ -5018,7 +5018,7 @@ export function App() {
                           : {
                               ...t,
                               subtitle: previewLabel,
-                              lastTime: 'now',
+                              lastTime: 'now', lastActivityAtMs: Date.now(),
                               messages: [
                                 ...t.messages,
                                 {
@@ -5089,7 +5089,7 @@ export function App() {
                       accentColor: '#FF4F04',
                       avatarShape: 'square',
                       unread: 0,
-                      lastTime: 'now',
+                      lastTime: 'now', lastActivityAtMs: Date.now(),
                       encrypted: false,
                       memberCount: 1,
                       messages: [{ id: `sys-${Date.now()}`, sender: 'system', text: `Created group ${form.name}.`, time: 'now' }],
@@ -5141,7 +5141,7 @@ export function App() {
                       accentColor: String(data.accent_color || '#FF4F04'),
                       avatarShape: 'square',
                       unread: 0,
-                      lastTime: 'now',
+                      lastTime: 'now', lastActivityAtMs: Date.now(),
                       encrypted: false,
                       memberCount: Number(data.members_count || 1),
                       messages: [],
@@ -5152,7 +5152,7 @@ export function App() {
                     if (!authUserId) { showToast('Sign in to join groups'); return; }
                     const { error } = await supabase.rpc('join_group_chat', { p_conversation_id: grp.id, p_invite_code: null });
                     if (error) { showToast(friendlyError(error, 'Could not join group')); return; }
-                    setThreads((prev) => prev.some((t) => t.id === grp.id) ? prev : [{ ...grp, memberCount: (grp.memberCount || 1) + 1, lastTime: 'now' }, ...prev]);
+                    setThreads((prev) => prev.some((t) => t.id === grp.id) ? prev : [{ ...grp, memberCount: (grp.memberCount || 1) + 1, lastTime: 'now', lastActivityAtMs: Date.now() }, ...prev]);
                     showToast(`Joined ${grp.name}`);
                   }}
                   onLeaveGroup={async (groupId) => {
@@ -5181,7 +5181,7 @@ export function App() {
                       peerUserId: peer?.id || otherId,
                       peerHandle: peer?.handle || dHandle,
                       unread: 0,
-                      lastTime: 'now',
+                      lastTime: 'now', lastActivityAtMs: Date.now(),
                       encrypted: true,
                       messages: [],
                     }, ...prev]);
@@ -5238,7 +5238,7 @@ export function App() {
                           ? {
                               ...t,
                               subtitle: text,
-                              lastTime: 'now',
+                              lastTime: 'now', lastActivityAtMs: Date.now(),
                               messages: [
                                 ...t.messages,
                                 {
@@ -6860,7 +6860,7 @@ export function App() {
                       : {
                           ...t,
                           subtitle: `Replied to story: ${text}`,
-                          lastTime: 'now',
+                          lastTime: 'now', lastActivityAtMs: Date.now(),
                           messages: [
                             ...t.messages,
                             { id: `m-st-${Date.now()}`, sender: 'me' as const, senderName: user.name, text, time: 'now', storyReply },
@@ -7025,6 +7025,8 @@ export function App() {
                       caption: slide.caption || '',
                       text_overlay: slide.textOverlay || '',
                       text_style: slide.textStyle ?? 0,
+                      text_offset_x: slide.textOffsetX ?? 0,
+                      text_offset_y: slide.textOffsetY ?? 0,
                       location_label: slide.campusSticker || null,
                       location_style: slide.locationStyle ?? 0,
                       location_offset_x: slide.locationOffsetX ?? 0,

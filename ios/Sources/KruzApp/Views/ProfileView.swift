@@ -112,7 +112,7 @@ struct VerifiedAccountSheet: View {
         .padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.sheetBg)
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 
@@ -900,7 +900,7 @@ struct ProfileView: View {
             }
             .padding(20)
             .background(palette.sheetBg.ignoresSafeArea())
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
         }
         .fullScreenCover(isPresented: $showAboutAccount) {
             AboutAccountView(

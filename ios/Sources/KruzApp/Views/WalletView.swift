@@ -618,7 +618,7 @@ struct WalletView: View {
             .navigationTitle("Withdraw ₦")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { showWithdrawSheet = false } } }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     private func loadBanksAndShowSheet() {

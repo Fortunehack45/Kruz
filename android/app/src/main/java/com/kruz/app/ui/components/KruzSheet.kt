@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -133,6 +134,14 @@ fun KruzDraggableSheet(
     var sheetHeightPx by remember { mutableFloatStateOf(0f) }
     val dragOffsetY = remember { Animatable(0f) }
 
+    // Capture host Activity insets BEFORE entering the Dialog subwindow, because Android 11-15
+    // often reports 0.dp for WindowInsets.navigationBars inside decorFitsSystemWindows=false Dialogs.
+    val hostNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val hostDisplayCutoutBottom = WindowInsets.displayCutout.asPaddingValues().calculateBottomPadding()
+    val hostImeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    val hostStatusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val guaranteedNavBottom = maxOf(hostNavBottom, hostDisplayCutoutBottom, 20.dp)
+
     Dialog(
         onDismissRequest = { if (!isDismissing) onDismiss() },
         properties = DialogProperties(
@@ -154,6 +163,7 @@ fun KruzDraggableSheet(
                 @Suppress("DEPRECATION")
                 win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                 WindowCompat.setDecorFitsSystemWindows(win, false)
+                ViewCompat.requestApplyInsets(win.decorView)
             }
         }
 
@@ -174,11 +184,16 @@ fun KruzDraggableSheet(
         val containerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val dismissTargetPx = maxOf(sheetHeightPx, containerHeightPx * 0.85f) + offscreenBufferPx
 
+        val innerNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val innerImeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+        val effectiveBottomInset = maxOf(innerImeBottom, hostImeBottom, innerNavBottom, guaranteedNavBottom)
+        val safeMaxSheetH = (containerMaxH - hostStatusTop - 18.dp).coerceAtLeast(240.dp)
+
         val targetHeight = if (defaultHeightFraction != null) {
-            if (expanded) containerMaxH * expandedHeightFraction
-            else minOf(containerMaxH * defaultHeightFraction, maxDefaultHeightDp)
+            if (expanded) minOf(containerMaxH * expandedHeightFraction, safeMaxSheetH)
+            else minOf(containerMaxH * defaultHeightFraction, maxDefaultHeightDp, safeMaxSheetH)
         } else {
-            containerMaxH * 0.9f
+            safeMaxSheetH
         }
         val animatedHeight by animateDpAsState(
             targetValue = targetHeight,
@@ -201,7 +216,7 @@ fun KruzDraggableSheet(
         } else {
             baseWidthMod
                 .wrapContentHeight()
-                .heightIn(max = containerMaxH * 0.9f)
+                .heightIn(max = safeMaxSheetH)
         }
 
         val sheetShape = RoundedCornerShape(topStart = topCornerRadius, topEnd = topCornerRadius)
@@ -218,7 +233,7 @@ fun KruzDraggableSheet(
                     else Modifier,
                 )
                 .background(sheetBg)
-                .kruzImeNavPadding()
+                .padding(bottom = effectiveBottomInset)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,

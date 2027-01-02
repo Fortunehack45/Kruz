@@ -355,25 +355,126 @@ export function trackEmojiUsageInText(text: string) {
   void supabase.rpc('increment_custom_emoji_usage', { p_emoji_ids: ids }).then(() => null, () => null);
 }
 
-// ─── GIF Search & Recents ────────────────────────────────────────────────────
-const gifMemCache = new Map<string, { ts: number; items: KruzGifItem[] }>();
+// ─── GIF Search, Pagination, Categories, Autocomplete & Recents ──────────────
+export interface KruzGifPage {
+  items: KruzGifItem[];
+  nextPos?: string | null;
+  provider?: string;
+  needsGiphyKey?: boolean;
+}
 
-export async function fetchGifs(q = '', category = 'trending', limit = 24): Promise<KruzGifItem[]> {
+export interface KruzGifCategory {
+  id: string;
+  label: string;
+  query?: string;
+}
+
+const gifMemCache = new Map<string, { ts: number; page: KruzGifPage }>();
+const gifCatCache: { ts: number; items: KruzGifCategory[] } = { ts: 0, items: [] };
+
+export async function fetchGifsPage(q = '', category = 'trending', limit = 24, pos = ''): Promise<KruzGifPage> {
   const cleanQ = q.trim();
   const cleanCat = category.trim().toLowerCase() || 'trending';
-  const key = `${cleanQ.toLowerCase()}:${cleanCat}:${limit}`;
+  const cleanPos = pos.trim();
+  const key = `${cleanQ.toLowerCase()}:${cleanCat}:${limit}:${cleanPos}`;
   const hit = gifMemCache.get(key);
-  if (hit && Date.now() - hit.ts < 120_000) return hit.items;
+  if (hit && Date.now() - hit.ts < 120_000) return hit.page;
   try {
+    const posParam = cleanPos ? `&pos=${encodeURIComponent(cleanPos)}` : '';
     const url = cleanQ
-      ? `${API_BASE}/v1/gifs/search?q=${encodeURIComponent(cleanQ)}&limit=${limit}`
-      : `${API_BASE}/v1/gifs/trending?category=${encodeURIComponent(cleanCat)}&limit=${limit}`;
+      ? `${API_BASE}/v1/gifs/search?q=${encodeURIComponent(cleanQ)}&limit=${limit}${posParam}`
+      : `${API_BASE}/v1/gifs/trending?category=${encodeURIComponent(cleanCat)}&limit=${limit}${posParam}`;
     const r = await fetch(url);
     if (r.ok) {
       const json = await r.json();
-      const items = Array.isArray(json?.items) ? (json.items as KruzGifItem[]) : [];
-      gifMemCache.set(key, { ts: Date.now(), items });
-      return items;
+      const page: KruzGifPage = {
+        items: Array.isArray(json?.items) ? (json.items as KruzGifItem[]) : [],
+        nextPos: typeof json?.nextPos === 'string' && json.nextPos ? json.nextPos : null,
+        provider: typeof json?.provider === 'string' ? json.provider : undefined,
+        needsGiphyKey: Boolean(json?.needsGiphyKey),
+      };
+      gifMemCache.set(key, { ts: Date.now(), page });
+      return page;
+    }
+  } catch {}
+  return { items: [], nextPos: null };
+}
+
+export async function fetchGifs(q = '', category = 'trending', limit = 24): Promise<KruzGifItem[]> {
+  const page = await fetchGifsPage(q, category, limit);
+  return page.items;
+}
+
+export async function fetchGiphyEmojis(q = '', limit = 30, pos = ''): Promise<KruzGifPage> {
+  try {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (q.trim()) params.set('q', q.trim());
+    if (pos.trim()) params.set('pos', pos.trim());
+    const r = await fetch(`${API_BASE}/v1/gifs/emoji?${params.toString()}`);
+    if (r.ok) {
+      const json = await r.json();
+      return {
+        items: Array.isArray(json?.items) ? (json.items as KruzGifItem[]) : [],
+        nextPos: typeof json?.nextPos === 'string' && json.nextPos ? json.nextPos : null,
+        provider: typeof json?.provider === 'string' ? json.provider : undefined,
+        needsGiphyKey: Boolean(json?.needsGiphyKey),
+      };
+    }
+  } catch {}
+  return { items: [], nextPos: null };
+}
+
+export async function fetchGifCategories(): Promise<KruzGifCategory[]> {
+  if (gifCatCache.items.length && Date.now() - gifCatCache.ts < 6 * 3600_000) {
+    return gifCatCache.items;
+  }
+  try {
+    const r = await fetch(`${API_BASE}/v1/gifs/categories`);
+    if (r.ok) {
+      const json = await r.json();
+      const raw = Array.isArray(json?.categories) ? json.categories : Array.isArray(json?.items) ? json.items : [];
+      const items: KruzGifCategory[] = raw
+        .map((c: unknown) => {
+          if (typeof c === 'string') return { id: c.toLowerCase(), label: c };
+          const obj = c as Record<string, unknown>;
+          const id = String(obj.id || obj.slug || obj.name || '').toLowerCase();
+          const label = String(obj.label || obj.name || id);
+          return id ? { id, label, query: typeof obj.query === 'string' ? obj.query : undefined } : null;
+        })
+        .filter(Boolean) as KruzGifCategory[];
+      if (items.length) {
+        gifCatCache.ts = Date.now();
+        gifCatCache.items = items;
+        return items;
+      }
+    }
+  } catch {}
+  return [
+    { id: 'trending', label: 'Trending' },
+    { id: 'reactions', label: 'Reactions' },
+    { id: 'memes', label: 'Memes' },
+    { id: 'campus', label: 'Campus' },
+    { id: 'celebrate', label: 'Celebrate' },
+    { id: 'laugh', label: 'Laugh' },
+    { id: 'love', label: 'Love' },
+    { id: 'anime', label: 'Anime' },
+    { id: 'gaming', label: 'Gaming' },
+    { id: 'sports', label: 'Sports' },
+    { id: 'music', label: 'Music' },
+    { id: 'greetings', label: 'Greetings' },
+    { id: 'animals', label: 'Animals' },
+  ];
+}
+
+export async function fetchGifAutocomplete(q: string): Promise<string[]> {
+  const clean = q.trim();
+  if (!clean) return [];
+  try {
+    const r = await fetch(`${API_BASE}/v1/gifs/autocomplete?q=${encodeURIComponent(clean)}`);
+    if (r.ok) {
+      const json = await r.json();
+      const arr = Array.isArray(json?.suggestions) ? json.suggestions : Array.isArray(json?.items) ? json.items : [];
+      return arr.map((x: unknown) => String(x)).filter(Boolean).slice(0, 8);
     }
   } catch {}
   return [];

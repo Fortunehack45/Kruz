@@ -184,7 +184,7 @@ struct SendMoneySheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { dismiss() } } }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     private func send() {
@@ -243,7 +243,7 @@ struct SetWalletPinSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { dismiss() } } }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     private func savePin() {
@@ -306,7 +306,7 @@ struct TipCreatorSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { dismiss() } } }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     private func sendTip() {
@@ -393,6 +393,6 @@ struct TransactionReceiptSheet: View {
             }
             #endif
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 }

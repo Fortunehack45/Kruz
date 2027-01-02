@@ -79,6 +79,8 @@ data class StorySlideItem(
     val locationOffsetY: Float = 0f,
     val textOverlay: String = "",
     val textStyle: Int = 0, // 0 bold shadow | 1 white pill | 2 coral pill
+    val textOffsetX: Float = 0f,
+    val textOffsetY: Float = 0f,
     val timeAgo: String = "now",
     val durationMs: Long = 5500L,
     val liked: Boolean = false,
@@ -1131,6 +1133,8 @@ data class ChatThreadItem(
     val myRole: String = "member",
     val mutedUntil: String? = null,
     val notifyMemberJoins: Boolean = true,
+    val lastActivityAtMs: Long = 0L,
+    val pinnedAtMs: Long = 0L,
     val messages: List<ChatMessageItem> = emptyList(),
 )
 
@@ -1772,6 +1776,25 @@ data class KruzGifItem(
     val width: Int = 320,
     val height: Int = 240,
     val provider: String = "kruz",
+)
+
+@Immutable
+data class KruzGifPage(
+    val items: List<KruzGifItem> = emptyList(),
+    val nextPos: String = "",
+    val provider: String = "kruz",
+    val needsGiphyKey: Boolean = false,
+)
+
+@Immutable
+data class UserSearchHistoryItem(
+    val id: String,
+    val scope: String = "global",
+    val query: String,
+    val resultType: String = "query",
+    val targetHandle: String? = null,
+    val targetLabel: String? = null,
+    val targetAvatarUrl: String? = null,
 )
 
 @Immutable

@@ -3266,13 +3266,9 @@ private fun ColumnScope.SignupContactsStep(
                     fontSize = 12.sp,
                 )
             }
-            androidx.compose.material3.Switch(
+            com.kruz.app.ui.components.KruzSwitch(
                 checked = contactsSyncEnabled,
                 onCheckedChange = onToggleContactsSync,
-                colors = androidx.compose.material3.SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = KruzBrandOrange,
-                ),
             )
         }
         if (statusMessage != null) {

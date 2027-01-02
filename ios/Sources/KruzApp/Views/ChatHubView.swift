@@ -638,7 +638,9 @@ struct ChatHubView: View {
 
                     let sortedThreads = threads.sorted {
                         if $0.isGlobalSquare != $1.isGlobalSquare { return $0.isGlobalSquare }
-                        return ($0.pinned ? 0 : 1) < ($1.pinned ? 0 : 1)
+                        if $0.pinned != $1.pinned { return $0.pinned }
+                        if $0.lastActivityAtMs != $1.lastActivityAtMs { return $0.lastActivityAtMs > $1.lastActivityAtMs }
+                        return $0.pinnedAtMs > $1.pinnedAtMs
                     }
                     let visible = sortedThreads.filter { t in
                         let q = query.trimmingCharacters(in: .whitespaces).lowercased()

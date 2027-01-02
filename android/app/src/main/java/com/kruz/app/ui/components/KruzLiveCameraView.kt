@@ -15,6 +15,7 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
@@ -41,6 +42,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 
+private val cameraGlobalLock = Any()
+@Volatile private var activeGlobalCameraHolder: Camera2StateHolder? = null
+private val mainHandler = Handler(Looper.getMainLooper())
+
+private fun runOnMainThread(block: () -> Unit) {
+    if (Looper.myLooper() == Looper.getMainLooper()) block()
+    else mainHandler.post(block)
+}
+
 internal class Camera2StateHolder {
     @Volatile var cameraDevice: CameraDevice? = null
     @Volatile var session: CameraCaptureSession? = null
@@ -51,32 +61,43 @@ internal class Camera2StateHolder {
     @Volatile var recorderSurface: Surface? = null
     @Volatile var recordingFile: File? = null
     @Volatile var recordingStartMs: Long = 0L
+    @Volatile var isStopping: Boolean = false
     @Volatile var bestSize: Size = Size(1280, 720)
-    @Volatile var bestVideoSize: Size = Size(1920, 1080)
+    @Volatile var bestVideoSize: Size = Size(1280, 720)
     @Volatile var camId: String? = null
     @Volatile var isFront: Boolean = true
     @Volatile var appContext: Context? = null
 
     fun closeAll() {
-        runCatching { recorder?.stop() }
-        runCatching { recorder?.release() }
+        synchronized(cameraGlobalLock) {
+            if (activeGlobalCameraHolder === this) activeGlobalCameraHolder = null
+        }
+        val mr = recorder
+        val rFile = recordingFile
+        recorder = null
+        recordingFile = null
+        runCatching { session?.stopRepeating() }
+        runCatching { mr?.stop() }
+        runCatching { mr?.release() }
+        if (mr != null && rFile != null && rFile.length() < 1_024L) {
+            runCatching { rFile.delete() }
+        }
         runCatching { recorderSurface?.release() }
         runCatching { session?.close() }
         runCatching { cameraDevice?.close() }
         runCatching { surface?.release() }
         runCatching { thread?.quitSafely() }
-        recorder = null
         recorderSurface = null
-        recordingFile = null
         session = null
         cameraDevice = null
         surface = null
         thread = null
         handler = null
+        isStopping = false
     }
 }
 
-/** Controller allowing Story & Reel composers to record real HD `.mp4` video from the active Camera2 viewfinder. */
+/** Controller allowing Story & Reel composers to record reliable HD `.mp4` video from the active Camera2 viewfinder. */
 class KruzCameraController {
     internal var holder: Camera2StateHolder? = null
 
@@ -88,10 +109,14 @@ class KruzCameraController {
         onStarted: () -> Unit = {},
         onError: (String) -> Unit = {},
     ) {
-        val h = holder ?: run { onError("Camera not ready"); return }
-        val camera = h.cameraDevice ?: run { onError("Camera not ready"); return }
-        val previewSurface = h.surface ?: run { onError("Preview not ready"); return }
-        val handler = h.handler ?: run { onError("Camera busy"); return }
+        val h = holder ?: run { runOnMainThread { onError("Camera not ready") }; return }
+        val camera = h.cameraDevice ?: run { runOnMainThread { onError("Camera not ready") }; return }
+        val previewSurface = h.surface ?: run { runOnMainThread { onError("Preview not ready") }; return }
+        val handler = h.handler ?: run { runOnMainThread { onError("Camera busy") }; return }
+        if (h.recorder != null || h.isStopping) {
+            runOnMainThread { onError("Camera busy") }
+            return
+        }
         runCatching {
             val outFile = File(context.cacheDir, "kruz_vid_${System.currentTimeMillis()}.mp4")
             val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -99,10 +124,10 @@ class KruzCameraController {
             val sensorOrient = h.camId?.let { mgr?.getCameraCharacteristics(it)?.get(CameraCharacteristics.SENSOR_ORIENTATION) } ?: 90
             val orientHint = if (h.isFront) (sensorOrient + 180) % 360 else sensorOrient
 
-            fun prepareRecorder(w: Int, ht: Int, bitrate: Int): MediaRecorder {
+            fun prepareRecorder(w: Int, ht: Int, bitrate: Int, withAudio: Boolean): MediaRecorder {
                 val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
                 try {
-                    if (hasMic) r.setAudioSource(MediaRecorder.AudioSource.MIC)
+                    if (withAudio) r.setAudioSource(MediaRecorder.AudioSource.MIC)
                     r.setVideoSource(MediaRecorder.VideoSource.SURFACE)
                     r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                     r.setOutputFile(outFile.absolutePath)
@@ -110,15 +135,16 @@ class KruzCameraController {
                     r.setVideoFrameRate(30)
                     r.setVideoSize(w, ht)
                     r.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-                    if (hasMic) {
+                    if (withAudio) {
                         r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                         r.setAudioEncodingBitRate(128_000)
-                        r.setAudioSamplingRate(48_000)
+                        r.setAudioSamplingRate(44_100)
                     }
                     if (maxDurationMs > 0) {
                         r.setMaxDuration(maxDurationMs)
                     }
                     r.setOrientationHint(orientHint)
+                    r.setOnInfoListener { _, _, _ -> }
                     r.prepare()
                     return r
                 } catch (e: Throwable) {
@@ -128,19 +154,25 @@ class KruzCameraController {
             }
 
             val vSize = h.bestVideoSize
-            val is1080p = vSize.width >= 1920 || vSize.height >= 1080
-            val targetW = vSize.width.coerceAtMost(1920)
-            val targetH = vSize.height.coerceAtMost(1080)
-            val defaultBitrate = if (is1080p) 10_000_000 else 8_000_000
-            val targetBitrate = maxBitrateBps?.let { minOf(defaultBitrate, it) } ?: defaultBitrate
-            val fallbackBitrate = maxBitrateBps?.let { minOf(6_000_000, it) } ?: 6_000_000
-            val mr = runCatching { prepareRecorder(targetW, targetH, targetBitrate) }.getOrElse {
-                prepareRecorder(1280, 720, fallbackBitrate)
-            }
+            val prefW = vSize.width.coerceAtMost(1920)
+            val prefH = vSize.height.coerceAtMost(1080)
+            val targetBitrate = maxBitrateBps?.let { minOf(8_000_000, it) } ?: 8_000_000
+            val fallbackBitrate = maxBitrateBps?.let { minOf(5_000_000, it) } ?: 5_000_000
+            val mr = runCatching { prepareRecorder(prefW, prefH, targetBitrate, hasMic) }
+                .recoverCatching { prepareRecorder(1280, 720, fallbackBitrate, hasMic) }
+                .recoverCatching { prepareRecorder(1280, 720, fallbackBitrate, false) }
+                .recoverCatching { prepareRecorder(640, 480, 2_500_000, false) }
+                .getOrThrow()
+
             val recSurface = mr.surface
             h.recorder = mr
             h.recorderSurface = recSurface
             h.recordingFile = outFile
+
+            // Cleanly tear down preview-only session before opening recording session
+            runCatching { h.session?.stopRepeating() }
+            runCatching { h.session?.close() }
+            h.session = null
 
             val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                 addTarget(previewSurface)
@@ -158,22 +190,50 @@ class KruzCameraController {
                             session.setRepeatingRequest(req.build(), null, handler)
                             mr.start()
                             h.recordingStartMs = System.currentTimeMillis()
-                            onStarted()
+                            runOnMainThread { onStarted() }
                         }.onFailure { err ->
                             cleanupFailedRecorder(h)
-                            onError(err.message ?: "Recording failed")
+                            restorePreviewSession(h)
+                            runOnMainThread { onError(err.message ?: "Recording failed") }
                         }
                     }
                     override fun onConfigureFailed(session: CameraCaptureSession) {
                         cleanupFailedRecorder(h)
-                        onError("Could not start video session")
+                        restorePreviewSession(h)
+                        runOnMainThread { onError("Could not start video session") }
                     }
                 },
                 handler,
             )
         }.onFailure { err ->
             cleanupFailedRecorder(h)
-            onError(err.message ?: "Recording failed")
+            restorePreviewSession(h)
+            runOnMainThread { onError(err.message ?: "Recording failed") }
+        }
+    }
+
+    private fun restorePreviewSession(h: Camera2StateHolder) {
+        val camera = h.cameraDevice ?: return
+        val surf = h.surface ?: return
+        val handler = h.handler ?: return
+        runCatching {
+            val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(surf)
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            }
+            @Suppress("DEPRECATION")
+            camera.createCaptureSession(
+                listOf(surf),
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        h.session = session
+                        runCatching { session.setRepeatingRequest(req.build(), null, handler) }
+                    }
+                    override fun onConfigureFailed(session: CameraCaptureSession) {}
+                },
+                handler,
+            )
         }
     }
 
@@ -188,58 +248,54 @@ class KruzCameraController {
 
     @SuppressLint("MissingPermission")
     fun stopVideoRecording(onSaved: (File?) -> Unit) {
-        val h = holder ?: run { onSaved(null); return }
-        val mr = h.recorder ?: run { onSaved(null); return }
+        val h = holder ?: run { runOnMainThread { onSaved(null) }; return }
+        val mr = h.recorder ?: run { runOnMainThread { onSaved(null) }; return }
         val file = h.recordingFile
         val elapsed = System.currentTimeMillis() - h.recordingStartMs
         h.recorder = null
         h.recordingFile = null
-        val savedFile = runCatching {
-            mr.stop()
-            mr.release()
-            if (elapsed >= 350L && file != null && file.exists() && file.length() > 2_048L) file else {
-                runCatching { file?.delete() }
-                null
-            }
-        }.getOrElse {
+        h.isStopping = true
+
+        val work = Runnable {
+            // Stop Camera2 frame feeder FIRST so MediaRecorder flushes the MP4 moov atom cleanly
+            runCatching { h.session?.stopRepeating() }
+            runCatching { h.session?.abortCaptures() }
+            runCatching { Thread.sleep(90L) }
+            runCatching { h.session?.close() }
+            h.session = null
+
+            val stopOk = runCatching { mr.stop() }.isSuccess
             runCatching { mr.release() }
-            runCatching { file?.delete() }
-            null
-        }
-        runCatching { h.recorderSurface?.release() }
-        h.recorderSurface = null
-        // Restore preview-only session
-        val camera = h.cameraDevice
-        val surf = h.surface
-        val handler = h.handler
-        if (camera != null && surf != null && handler != null) {
-            runCatching {
-                val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                    addTarget(surf)
-                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                    set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            runCatching { h.recorderSurface?.release() }
+            h.recorderSurface = null
+
+            val hasUsableFile = file != null && file.exists() && file.length() > 1_024L
+            val savedFile = when {
+                stopOk && elapsed >= 250L && hasUsableFile -> file
+                file != null && file.exists() && file.length() > 8_192L -> file
+                else -> {
+                    runCatching { file?.delete() }
+                    null
                 }
-                @Suppress("DEPRECATION")
-                camera.createCaptureSession(
-                    listOf(surf),
-                    object : CameraCaptureSession.StateCallback() {
-                        override fun onConfigured(session: CameraCaptureSession) {
-                            h.session = session
-                            runCatching { session.setRepeatingRequest(req.build(), null, handler) }
-                        }
-                        override fun onConfigureFailed(session: CameraCaptureSession) {}
-                    },
-                    handler,
-                )
             }
+            h.isStopping = false
+            restorePreviewSession(h)
+            runOnMainThread { onSaved(savedFile) }
         }
-        onSaved(savedFile)
+
+        val bg = h.handler
+        if (bg != null) {
+            bg.post(work)
+        } else {
+            Thread(work, "kruz-rec-stop").start()
+        }
     }
 }
 
 /**
- * Native Camera2 highest-quality live viewfinder (1080p guaranteed preview stream on all Android devices,
- * continuous autofocus, front/rear lens switching, and automatic permission request).
+ * Native Camera2 highest-quality live viewfinder with exclusive process-wide camera ownership
+ * (eliminates black screen when opening Story AR Lenses), automatic single retry on CAMERA_IN_USE,
+ * continuous autofocus, front/rear lens switching, and reliable HD video capture.
  */
 @SuppressLint("MissingPermission")
 @Composable
@@ -330,10 +386,10 @@ fun KruzLiveCameraView(
                     onTextureViewReady?.invoke(this)
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-                            openBestCamera(context, this@apply, surface, width, height, frontCamera, stateHolder)
+                            openBestCamera(context, this@apply, surface, width, height, frontCamera, stateHolder, allowRetry = true)
                         }
                         override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-                            applyPreviewTransform(this@apply, width, height, 1920, 1080)
+                            applyPreviewTransform(this@apply, width, height, stateHolder.bestSize.width, stateHolder.bestSize.height)
                         }
                         override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
                             stateHolder.closeAll()
@@ -350,7 +406,6 @@ fun KruzLiveCameraView(
 private fun applyPreviewTransform(tv: TextureView, viewW: Int, viewH: Int, camW: Int, camH: Int) {
     if (viewW <= 0 || viewH <= 0 || camW <= 0 || camH <= 0) return
     val matrix = Matrix()
-    // Sensor is landscape (camW > camH), portrait view swaps axes
     val bufW = minOf(camW, camH).toFloat()
     val bufH = maxOf(camW, camH).toFloat()
     val scale = maxOf(viewW / bufW, viewH / bufH)
@@ -369,9 +424,22 @@ private fun openBestCamera(
     viewH: Int,
     frontCamera: Boolean,
     holder: Camera2StateHolder,
+    allowRetry: Boolean = true,
 ) {
     runCatching {
+        // Release any other active Camera2 holder first so hardware isn't locked (prevents black screen!)
+        val prev = synchronized(cameraGlobalLock) {
+            val old = activeGlobalCameraHolder
+            activeGlobalCameraHolder = holder
+            old
+        }
+        if (prev != null && prev !== holder) {
+            runCatching { prev.closeAll() }
+            synchronized(cameraGlobalLock) { activeGlobalCameraHolder = holder }
+        }
         holder.closeAll()
+        synchronized(cameraGlobalLock) { activeGlobalCameraHolder = holder }
+
         val mgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
         val desiredFacing = if (frontCamera) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
         val camId = mgr.cameraIdList.firstOrNull { id ->
@@ -381,7 +449,6 @@ private fun openBestCamera(
         val chars = mgr.getCameraCharacteristics(camId)
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         val sizes = map?.getOutputSizes(SurfaceTexture::class.java) ?: emptyArray()
-        // Pick highest supported preview resolution up to Full HD 1920x1080 (guaranteed across all Camera2 HALs)
         val best: Size = sizes
             .filter { it.width <= 1920 && it.height <= 1080 }
             .maxByOrNull { it.width.toLong() * it.height.toLong() }
@@ -392,9 +459,9 @@ private fun openBestCamera(
         holder.bestSize = best
         val recSizes = map?.getOutputSizes(MediaRecorder::class.java) ?: sizes
         holder.bestVideoSize = recSizes
-            .filter { it.width <= 1920 && it.height <= 1080 }
-            .maxByOrNull { it.width.toLong() * it.height.toLong() }
-            ?: best
+            .firstOrNull { it.width == 1280 && it.height == 720 }
+            ?: recSizes.filter { it.width <= 1920 && it.height <= 1080 }.maxByOrNull { it.width.toLong() * it.height.toLong() }
+            ?: Size(1280, 720)
         holder.camId = camId
         holder.isFront = frontCamera
         holder.appContext = context.applicationContext
@@ -433,10 +500,27 @@ private fun openBestCamera(
                     }
                 }
                 override fun onDisconnected(camera: CameraDevice) { holder.closeAll() }
-                override fun onError(camera: CameraDevice, error: Int) { holder.closeAll() }
+                override fun onError(camera: CameraDevice, error: Int) {
+                    holder.closeAll()
+                    if (allowRetry && (error == ERROR_CAMERA_IN_USE || error == ERROR_MAX_CAMERAS_IN_USE) && tv.isAvailable) {
+                        mainHandler.postDelayed({
+                            if (tv.isAvailable) {
+                                openBestCamera(context, tv, st, tv.width, tv.height, frontCamera, holder, allowRetry = false)
+                            }
+                        }, 200L)
+                    }
+                }
             },
             handler,
         )
+    }.onFailure {
+        if (allowRetry && tv.isAvailable) {
+            mainHandler.postDelayed({
+                if (tv.isAvailable) {
+                    openBestCamera(context, tv, st, tv.width, tv.height, frontCamera, holder, allowRetry = false)
+                }
+            }, 220L)
+        }
     }
 }
 

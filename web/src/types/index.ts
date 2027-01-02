@@ -149,6 +149,8 @@ export interface StorySlide {
   locationOffsetY?: number;
   textOverlay?: string;
   textStyle?: number;
+  textOffsetX?: number;
+  textOffsetY?: number;
   timeAgo: string;
   durationMs?: number;
   liked?: boolean;
@@ -809,6 +811,8 @@ export interface ChatThread {
   online?: boolean;
   memberCount?: number;
   pinned?: boolean;
+  lastActivityAtMs?: number;
+  pinnedAtMs?: number;
   pinnedMessageIds?: string[];
   isGlobalSquare?: boolean;
   slowModeSeconds?: number;

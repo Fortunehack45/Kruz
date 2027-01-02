@@ -178,7 +178,7 @@ struct DraftsScheduledView: View {
                     }
                 }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
         }
         .sheet(item: $reminderDraftTarget) { target in
             NavigationStack {
@@ -211,7 +211,7 @@ struct DraftsScheduledView: View {
                     }
                 }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
         }
     }
 

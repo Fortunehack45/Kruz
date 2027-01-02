@@ -114,7 +114,7 @@ struct KruzSpaceReplaySheet: View {
         .background(palette.bgCanvas)
         .onAppear { setupAudio() }
         .onDisappear { cleanupAudio() }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     private func setupAudio() {

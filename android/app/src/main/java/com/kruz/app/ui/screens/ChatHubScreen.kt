@@ -2994,7 +2994,9 @@ fun ChatHubScreen(
         }
         .sortedWith(
             compareByDescending<ChatThreadItem> { it.isGlobalSquare }
-                .thenByDescending { it.pinned },
+                .thenByDescending { it.pinned }
+                .thenByDescending { it.lastActivityAtMs }
+                .thenByDescending { it.pinnedAtMs },
         )
     val activeNow = threads.filter { it.online }
     val totalDmUnread = threads.sumOf { it.unread }

@@ -660,6 +660,6 @@ struct SettingsPrivacyView: View {
             .navigationTitle("Switch Account")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showAccountSwitcher = false } } }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 }

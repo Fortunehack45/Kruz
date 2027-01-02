@@ -1,29 +1,35 @@
 package com.kruz.app.ui.components
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,10 +38,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,7 +52,11 @@ import androidx.compose.ui.window.Dialog
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.CustomEmojiItem
 import com.kruz.app.model.KruzGifItem
+import com.kruz.app.model.UserSearchHistoryItem
 import com.kruz.app.ui.theme.LocalKruzPalette
+import com.kruz.app.util.KruzEmojiCatalog
+import com.kruz.app.util.KruzEmojiCategory
+import com.kruz.app.util.KruzEmojiEntry
 import com.kruz.app.util.KruzGifEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -52,6 +64,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 val CUSTOM_EMOJI_TOKEN_REGEX = Regex("<(a?):([a-zA-Z0-9_]{2,32}):([0-9a-fA-F-]{36})>")
 private val TRAILING_SHORTCODE_REGEX = Regex("(?:^|\\s):([a-zA-Z0-9_]{1,24})$")
@@ -80,13 +94,12 @@ fun isEmojiOnlyShortMessage(text: String): Boolean {
     val customCount = CUSTOM_EMOJI_TOKEN_REGEX.findAll(trimmed).count()
     remaining = remaining.replace(Regex("\\s+"), "")
     val withoutCustomTokens = remaining.replace("\u0001", "")
-    // Check if remaining unicode chars are emoji-like (non-ASCII symbols)
     var unicodeCount = 0
     var i = 0
     while (i < withoutCustomTokens.length) {
         val cp = withoutCustomTokens.codePointAt(i)
         i += Character.charCount(cp)
-        if (cp == 0xFE0F || cp == 0x200D) continue
+        if (cp == 0xFE0F || cp == 0x200D || cp in 0x1F3FB..0x1F3FF) continue
         if (cp < 0x2000) return false
         unicodeCount++
     }
@@ -139,6 +152,9 @@ object KruzCustomEmojiRegistry {
     fun registerLocal(item: CustomEmojiItem) {
         _byId.value = _byId.value + (item.id.lowercase() to item)
         _mine.value = (listOf(item) + _mine.value.filterNot { it.id == item.id })
+        if (item.isPublic) {
+            _community.value = (listOf(item) + _community.value.filterNot { it.id == item.id })
+        }
     }
 
     fun removeLocal(emojiId: String) {
@@ -178,13 +194,51 @@ object KruzCustomEmojiRegistry {
     }
 }
 
-private val STANDARD_EMOJIS = listOf(
-    "😂", "😭", "🔥", "❤️", "💀", "✨", "🙌", "👏",
-    "😍", "🥹", "😮", "🤔", "😎", "🥳", "🎉", "💯",
-    "🙏", "👍", "👎", "👀", "🤝", "🫶", "💔", "😅",
-    "🤣", "😤", "🫡", "🤡", "🥶", "🥵", "😴", "🤯",
-    "⚡", "🚀", "💎", "👑", "🎯", "🏆", "🎵", "📸",
-)
+private fun localGifHistoryKey(): String =
+    "kruz_search_hist_${KruzSupabaseClient.currentUserId ?: "guest"}_gif"
+
+private fun loadLocalGifHistory(ctx: Context): List<UserSearchHistoryItem> {
+    val raw = ctx.getSharedPreferences("kruz_search_history", Context.MODE_PRIVATE)
+        .getString(localGifHistoryKey(), null) ?: return emptyList()
+    return runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                val q = o.optString("q")
+                if (q.isNotBlank()) add(UserSearchHistoryItem(id = id.ifBlank { q }, scope = "gif", query = q))
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun saveLocalGifHistory(ctx: Context, list: List<UserSearchHistoryItem>) {
+    val arr = JSONArray()
+    list.take(20).forEach { arr.put(JSONObject().put("id", it.id).put("q", it.query)) }
+    ctx.getSharedPreferences("kruz_search_history", Context.MODE_PRIVATE).edit()
+        .putString(localGifHistoryKey(), arr.toString())
+        .apply()
+}
+
+private fun categoryIconFor(id: String): ImageVector = when (id) {
+    "recent" -> KruzIcons.Clock
+    "smileys" -> KruzIcons.Smiley
+    "people" -> KruzIcons.UsersThree
+    "animals" -> KruzIcons.Sparkle
+    "food" -> KruzIcons.FlameFill
+    "travel" -> KruzIcons.Globe
+    "activities" -> KruzIcons.Lightning
+    "objects" -> KruzIcons.Lightbulb
+    "symbols" -> KruzIcons.Heart
+    "flags" -> KruzIcons.FlagFill
+    else -> KruzIcons.Smiley
+}
+
+private sealed class EmojiGridEntry {
+    data class Header(val catId: String, val label: String) : EmojiGridEntry()
+    data class Cell(val catId: String, val entry: KruzEmojiEntry, val displayEmoji: String, val isRecent: Boolean = false) : EmojiGridEntry()
+}
 
 /** Inline autocomplete bar shown above composers when user types `:query`. */
 @Composable
@@ -249,8 +303,13 @@ fun KruzEmojiShortcodeSuggestions(
 }
 
 /**
- * Unified 3-tab Discord-style drawer: GIFs | Custom | Emoji
+ * Unified 3-tab drawer:
+ *  - GIFs: GIPHY-powered trending/search/categories/autocomplete/infinite-scroll + per-user search history
+ *  - Custom: Discord-style static/motion custom emojis + GIPHY Animated Emojis (/v2/emoji)
+ *  - Emoji: Complete WhatsApp-style Unicode 16.0 emoji picker (all 1,906+ base emojis, 9 categories + Recent,
+ *           instant search, long-press Fitzpatrick skin-tone bar, and synced bottom category strip)
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun KruzGifEmojiSheet(
     initialTab: String = "gif",
@@ -259,6 +318,7 @@ fun KruzGifEmojiSheet(
     onSelectEmoji: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val ctx = LocalContext.current
     val p = LocalKruzPalette.current
     val scope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(if (!allowGif && initialTab == "gif") "custom" else initialTab) }
@@ -266,30 +326,175 @@ fun KruzGifEmojiSheet(
     var selectedCategory by remember { mutableStateOf("trending") }
     var categories by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var gifs by remember { mutableStateOf<List<KruzGifItem>>(emptyList()) }
+    var gifNextPos by remember { mutableStateOf("") }
+    var gifProvider by remember { mutableStateOf("kruz") }
     var loadingGifs by remember { mutableStateOf(false) }
+    var loadingMoreGifs by remember { mutableStateOf(false) }
+    var autocompleteTerms by remember { mutableStateOf<List<String>>(emptyList()) }
+    var gifHistory by remember { mutableStateOf(loadLocalGifHistory(ctx)) }
+
+    var giphyEmojis by remember { mutableStateOf<List<KruzGifItem>>(emptyList()) }
+    var giphyEmojiNextPos by remember { mutableStateOf("") }
+    var loadingGiphyEmojis by remember { mutableStateOf(false) }
+
+    var unicodeCats by remember { mutableStateOf<List<KruzEmojiCategory>>(emptyList()) }
+    var recentEmojis by remember { mutableStateOf(KruzEmojiCatalog.getRecentEmojis(ctx)) }
+    var skinTonePopup by remember { mutableStateOf<KruzEmojiEntry?>(null) }
+    var skinToneVersion by remember { mutableIntStateOf(0) }
+    var activeEmojiCat by remember { mutableStateOf(if (recentEmojis.isNotEmpty()) "recent" else "smileys") }
+
     var showStudio by remember { mutableStateOf(false) }
 
     val mine by KruzCustomEmojiRegistry.mine.collectAsState()
     val saved by KruzCustomEmojiRegistry.saved.collectAsState()
     val community by KruzCustomEmojiRegistry.community.collectAsState()
 
+    val gifGridState = rememberLazyGridState()
+    val emojiGridState = rememberLazyGridState()
+
+    fun recordGifSearch(term: String) {
+        val clean = term.trim()
+        if (clean.length < 2) return
+        val localItem = UserSearchHistoryItem(id = "tmp-${System.currentTimeMillis()}", scope = "gif", query = clean)
+        val optimistic = (listOf(localItem) + gifHistory.filterNot { it.query.equals(clean, ignoreCase = true) }).take(16)
+        gifHistory = optimistic
+        saveLocalGifHistory(ctx, optimistic)
+        if (KruzSupabaseClient.isSignedIn) {
+            scope.launch {
+                val savedItem = KruzSupabaseClient.recordSearchHistory(query = clean, scope = "gif", resultType = "gif")
+                if (savedItem != null) {
+                    val synced = (listOf(savedItem) + gifHistory.filterNot { it.query.equals(savedItem.query, ignoreCase = true) }).take(16)
+                    gifHistory = synced
+                    saveLocalGifHistory(ctx, synced)
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         KruzCustomEmojiRegistry.refresh()
+        unicodeCats = KruzEmojiCatalog.load(ctx)
         if (allowGif) {
             categories = KruzSupabaseClient.fetchGifCategories()
+            if (KruzSupabaseClient.isSignedIn) {
+                val remote = KruzSupabaseClient.fetchSearchHistory(scope = "gif", limit = 16)
+                if (remote.isNotEmpty()) {
+                    gifHistory = remote
+                    saveLocalGifHistory(ctx, remote)
+                }
+            }
         }
     }
 
     LaunchedEffect(activeTab, searchQuery, selectedCategory) {
-        if (activeTab != "gif" || !allowGif) return@LaunchedEffect
-        loadingGifs = true
-        if (searchQuery.isNotBlank()) delay(220)
-        gifs = KruzSupabaseClient.fetchGifs(query = searchQuery, category = selectedCategory, limit = 30)
-        loadingGifs = false
+        if (activeTab == "gif" && allowGif) {
+            loadingGifs = true
+            if (searchQuery.isNotBlank()) delay(220)
+            val page = KruzSupabaseClient.fetchGifsPage(query = searchQuery, category = selectedCategory, limit = 28, pos = "")
+            gifs = page.items
+            gifNextPos = page.nextPos
+            gifProvider = page.provider
+            loadingGifs = false
+            gifGridState.scrollToItem(0)
+        } else if (activeTab == "custom" && allowGif) {
+            loadingGiphyEmojis = true
+            if (searchQuery.isNotBlank()) delay(220)
+            val page = KruzSupabaseClient.fetchGiphyEmojis(query = searchQuery, limit = 24, pos = "")
+            giphyEmojis = page.items
+            giphyEmojiNextPos = page.nextPos
+            gifProvider = page.provider
+            loadingGiphyEmojis = false
+        }
+    }
+
+    // Live GIPHY autocomplete suggestions while typing in GIF tab
+    LaunchedEffect(activeTab, searchQuery) {
+        if (activeTab != "gif" || !allowGif || searchQuery.trim().length < 2) {
+            autocompleteTerms = emptyList()
+            return@LaunchedEffect
+        }
+        delay(200)
+        autocompleteTerms = KruzSupabaseClient.fetchGifAutocomplete(searchQuery)
+            .filterNot { it.equals(searchQuery.trim(), ignoreCase = true) }
+    }
+
+    // Infinite scroll pagination for GIF grid
+    val shouldLoadMoreGifs by remember {
+        derivedStateOf {
+            val info = gifGridState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 6
+        }
+    }
+    LaunchedEffect(shouldLoadMoreGifs, gifNextPos, activeTab) {
+        if (activeTab != "gif" || !shouldLoadMoreGifs || gifNextPos.isBlank() || loadingMoreGifs || loadingGifs) return@LaunchedEffect
+        loadingMoreGifs = true
+        val page = KruzSupabaseClient.fetchGifsPage(query = searchQuery, category = selectedCategory, limit = 24, pos = gifNextPos)
+        if (page.items.isNotEmpty()) {
+            val existing = gifs.map { it.id }.toSet()
+            gifs = gifs + page.items.filterNot { it.id in existing }
+            gifNextPos = page.nextPos
+        } else {
+            gifNextPos = ""
+        }
+        loadingMoreGifs = false
+    }
+
+    // Build flat emoji grid items + section start indices
+    val emojiQuery = if (activeTab == "emoji") searchQuery.trim().lowercase() else ""
+    val (emojiGridItems, sectionStartIndex) = remember(unicodeCats, recentEmojis, emojiQuery, skinToneVersion) {
+        val list = ArrayList<EmojiGridEntry>(2100)
+        val indices = LinkedHashMap<String, Int>()
+        if (emojiQuery.isNotEmpty()) {
+            unicodeCats.forEach { cat ->
+                cat.items.forEach { entry ->
+                    if (entry.name.contains(emojiQuery) || entry.emoji.contains(emojiQuery)) {
+                        val tone = if (entry.supportsSkinTone) KruzEmojiCatalog.getSkinToneFor(ctx, entry.emoji) else 0
+                        list.add(EmojiGridEntry.Cell(cat.id, entry, KruzEmojiCatalog.applySkinTone(entry.emoji, tone)))
+                    }
+                }
+            }
+        } else {
+            if (recentEmojis.isNotEmpty()) {
+                indices["recent"] = list.size
+                list.add(EmojiGridEntry.Header("recent", "Recently Used"))
+                recentEmojis.forEach { rec ->
+                    list.add(EmojiGridEntry.Cell("recent", KruzEmojiEntry(rec, ""), rec, isRecent = true))
+                }
+            }
+            unicodeCats.forEach { cat ->
+                indices[cat.id] = list.size
+                list.add(EmojiGridEntry.Header(cat.id, cat.label))
+                cat.items.forEach { entry ->
+                    val tone = if (entry.supportsSkinTone) KruzEmojiCatalog.getSkinToneFor(ctx, entry.emoji) else 0
+                    list.add(EmojiGridEntry.Cell(cat.id, entry, KruzEmojiCatalog.applySkinTone(entry.emoji, tone)))
+                }
+            }
+        }
+        list to indices
+    }
+
+    // Sync active bottom category indicator as user scrolls Emoji grid
+    LaunchedEffect(emojiGridState, emojiGridItems, emojiQuery) {
+        if (emojiQuery.isNotEmpty() || emojiGridItems.isEmpty()) return@LaunchedEffect
+        snapshotFlow { emojiGridState.firstVisibleItemIndex }.collect { idx ->
+            val catId = when (val item = emojiGridItems.getOrNull(idx)) {
+                is EmojiGridEntry.Header -> item.catId
+                is EmojiGridEntry.Cell -> item.catId
+                null -> null
+            }
+            if (catId != null && catId != activeEmojiCat) activeEmojiCat = catId
+        }
+    }
+
+    val searchPlaceholder = when (activeTab) {
+        "gif" -> "Search GIPHY GIFs..."
+        "custom" -> "Search custom & GIPHY emojis..."
+        else -> "Search all emojis..."
     }
 
     KruzDraggableSheet(
-        defaultHeightFraction = 0.62f,
+        defaultHeightFraction = 0.64f,
         onDismiss = onDismiss,
         headerContent = {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -308,8 +513,11 @@ fun KruzGifEmojiSheet(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) p.brand else p.bgSubtle)
-                                .clickable { activeTab = id }
+                                .background(if (active) p.brand else p.bgCard)
+                                .clickable {
+                                    activeTab = id
+                                    skinTonePopup = null
+                                }
                                 .padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
                             Text(
@@ -325,51 +533,52 @@ fun KruzGifEmojiSheet(
                         modifier = Modifier
                             .size(30.dp)
                             .clip(CircleShape)
-                            .background(p.bgSubtle)
+                            .background(p.bgCard)
                             .clickable(onClick = onDismiss),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkSecondary, modifier = Modifier.size(14.dp))
                     }
                 }
-                if (activeTab == "gif" || activeTab == "custom") {
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(p.bgCard)
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(KruzIcons.MagnifyingGlassBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(15.dp))
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
-                            cursorBrush = SolidColor(p.brand),
-                            modifier = Modifier.weight(1f),
-                            decorationBox = { inner ->
-                                if (searchQuery.isEmpty()) {
-                                    Text(
-                                        if (activeTab == "gif") "Search animated GIFs..." else "Search custom emojis...",
-                                        color = p.inkMuted,
-                                        fontSize = 14.sp,
-                                    )
-                                }
-                                inner()
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.bgCard)
+                        .border(1.dp, p.borderHairline, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(KruzIcons.MagnifyingGlassBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(15.dp))
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                if (activeTab == "gif" && searchQuery.isNotBlank()) recordGifSearch(searchQuery)
                             },
+                        ),
+                        textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
+                        cursorBrush = SolidColor(p.brand),
+                        modifier = Modifier.weight(1f),
+                        decorationBox = { inner ->
+                            if (searchQuery.isEmpty()) {
+                                Text(searchPlaceholder, color = p.inkMuted, fontSize = 14.sp)
+                            }
+                            inner()
+                        },
+                    )
+                    if (searchQuery.isNotEmpty()) {
+                        Icon(
+                            KruzIcons.XBold,
+                            contentDescription = "Clear",
+                            tint = p.inkMuted,
+                            modifier = Modifier.size(14.dp).clickable { searchQuery = "" },
                         )
-                        if (searchQuery.isNotEmpty()) {
-                            Icon(
-                                KruzIcons.XBold,
-                                contentDescription = "Clear",
-                                tint = p.inkMuted,
-                                modifier = Modifier.size(14.dp).clickable { searchQuery = "" },
-                            )
-                        }
                     }
                 }
             }
@@ -377,43 +586,133 @@ fun KruzGifEmojiSheet(
     ) {
         when (activeTab) {
             "gif" -> {
-                if (categories.isNotEmpty() && searchQuery.isBlank()) {
+                if (searchQuery.isBlank()) {
+                    // Per-user recent GIF searches
+                    if (gifHistory.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(KruzIcons.Clock, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(13.dp))
+                            gifHistory.take(8).forEach { item ->
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(p.bgCard)
+                                        .border(1.dp, p.borderHairline, RoundedCornerShape(99.dp))
+                                        .clickable { searchQuery = item.query }
+                                        .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(item.query, color = p.inkPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                                    Icon(
+                                        KruzIcons.XBold,
+                                        contentDescription = "Remove",
+                                        tint = p.inkMuted,
+                                        modifier = Modifier.size(10.dp).clickable {
+                                            val next = gifHistory.filterNot { it.id == item.id }
+                                            gifHistory = next
+                                            saveLocalGifHistory(ctx, next)
+                                            if (KruzSupabaseClient.isSignedIn && item.id.length == 36) {
+                                                scope.launch { KruzSupabaseClient.deleteSearchHistoryItem(item.id) }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                            Text(
+                                "Clear",
+                                color = p.brand,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clickable {
+                                        gifHistory = emptyList()
+                                        saveLocalGifHistory(ctx, emptyList())
+                                        if (KruzSupabaseClient.isSignedIn) {
+                                            scope.launch { KruzSupabaseClient.clearSearchHistory("gif") }
+                                        }
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    if (categories.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            categories.forEach { (id, label) ->
+                                val active = selectedCategory == id
+                                Text(
+                                    label,
+                                    color = if (active) p.btnSolidInk else p.inkSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(if (active) p.btnSolidBg else p.bgCard)
+                                        .then(if (!active) Modifier.border(1.dp, p.borderHairline, RoundedCornerShape(99.dp)) else Modifier)
+                                        .clickable { selectedCategory = id }
+                                        .padding(horizontal = 12.dp, vertical = 5.5.dp),
+                                )
+                            }
+                        }
+                    }
+                } else if (autocompleteTerms.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .padding(horizontal = 16.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        categories.forEach { (id, label) ->
-                            val active = selectedCategory == id
+                        autocompleteTerms.forEach { term ->
                             Text(
-                                label,
-                                color = if (active) Color.White else p.inkSecondary,
-                                fontSize = 12.sp,
+                                term,
+                                color = p.inkSecondary,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(99.dp))
-                                    .background(if (active) p.inkPrimary else p.bgSubtle)
-                                    .clickable { selectedCategory = id }
-                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                                    .background(p.bgCard)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(99.dp))
+                                    .clickable {
+                                        searchQuery = term
+                                        recordGifSearch(term)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.5.dp),
                             )
                         }
                     }
                 }
+
                 if (loadingGifs) {
                     Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = p.brand, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
                     }
                 } else if (gifs.isEmpty()) {
                     Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                        Text("No GIFs found", color = p.inkMuted, fontSize = 13.5.sp)
+                        Text(
+                            if (searchQuery.isNotBlank()) "No GIFs found for \"${searchQuery.trim()}\"" else "No GIFs found",
+                            color = p.inkMuted,
+                            fontSize = 13.5.sp,
+                        )
                     }
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
+                        state = gifGridState,
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        contentPadding = PaddingValues(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -423,8 +722,11 @@ fun KruzGifEmojiSheet(
                                     .fillMaxWidth()
                                     .height(126.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(p.bgSubtle)
-                                    .clickable { onSelectGif(gif) },
+                                    .background(p.bgCard)
+                                    .clickable {
+                                        if (searchQuery.isNotBlank()) recordGifSearch(searchQuery)
+                                        onSelectGif(gif)
+                                    },
                             ) {
                                 KruzAnimatedImage(
                                     url = gif.previewUrl.ifBlank { gif.url },
@@ -441,11 +743,28 @@ fun KruzGifEmojiSheet(
                                         .align(Alignment.BottomStart)
                                         .padding(6.dp)
                                         .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0x99000000))
+                                        .background(Color(0xA6000000))
                                         .padding(horizontal = 5.dp, vertical = 1.5.dp),
                                 )
                             }
                         }
+                        if (loadingMoreGifs) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Box(modifier = Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = p.brand, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                    }
+                    if (gifProvider == "giphy") {
+                        Text(
+                            "Powered by GIPHY",
+                            color = p.inkMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        )
                     }
                 }
             }
@@ -479,9 +798,7 @@ fun KruzGifEmojiSheet(
                         }
                     }
                     if (myAll.isNotEmpty()) {
-                        item {
-                            Text("My Emojis", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
+                        item { Text("My Emojis", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                         item {
                             CustomEmojiGridRows(items = myAll) { em ->
                                 scope.launch { KruzSupabaseClient.incrementCustomEmojiUsage(em.id) }
@@ -490,9 +807,7 @@ fun KruzGifEmojiSheet(
                         }
                     }
                     if (commAll.isNotEmpty()) {
-                        item {
-                            Text("Campus Public", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
+                        item { Text("Campus Public", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                         item {
                             CustomEmojiGridRows(items = commAll) { em ->
                                 scope.launch { KruzSupabaseClient.incrementCustomEmojiUsage(em.id) }
@@ -500,7 +815,79 @@ fun KruzGifEmojiSheet(
                             }
                         }
                     }
-                    if (myAll.isEmpty() && commAll.isEmpty()) {
+                    if (allowGif) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("GIPHY Animated Emojis", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                if (gifProvider == "giphy") {
+                                    Text("Powered by GIPHY", color = p.inkMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                        if (loadingGiphyEmojis) {
+                            item {
+                                Box(modifier = Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = p.brand, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                                }
+                            }
+                        } else if (giphyEmojis.isNotEmpty()) {
+                            item {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    giphyEmojis.chunked(4).forEach { rowItems ->
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            rowItems.forEach { ge ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .aspectRatio(1f)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(p.bgCard)
+                                                        .clickable { onSelectGif(ge) }
+                                                        .padding(6.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    KruzAnimatedImage(
+                                                        url = ge.previewUrl.ifBlank { ge.url },
+                                                        contentDescription = ge.title,
+                                                        contentScale = ContentScale.Fit,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                }
+                                            }
+                                            repeat(4 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                                        }
+                                    }
+                                    if (giphyEmojiNextPos.isNotBlank()) {
+                                        Text(
+                                            "Load more animated emojis",
+                                            color = p.brand,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(p.bgCard)
+                                                .clickable {
+                                                    scope.launch {
+                                                        val more = KruzSupabaseClient.fetchGiphyEmojis(searchQuery, 24, giphyEmojiNextPos)
+                                                        val seen = giphyEmojis.map { it.id }.toSet()
+                                                        giphyEmojis = giphyEmojis + more.items.filterNot { it.id in seen }
+                                                        giphyEmojiNextPos = more.nextPos
+                                                    }
+                                                }
+                                                .padding(vertical = 9.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (myAll.isEmpty() && commAll.isEmpty() && giphyEmojis.isEmpty() && !loadingGiphyEmojis) {
                         item {
                             Text(
                                 "No custom emojis yet. Tap above to create your first static or moving emoji!",
@@ -515,22 +902,164 @@ fun KruzGifEmojiSheet(
             }
 
             else -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(8),
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    items(STANDARD_EMOJIS) { em ->
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        if (unicodeCats.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = p.brand, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                            }
+                        } else if (emojiGridItems.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                Text("No emojis matching \"${searchQuery.trim()}\"", color = p.inkMuted, fontSize = 13.sp)
+                            }
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(8),
+                                state = emojiGridState,
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                items(
+                                    count = emojiGridItems.size,
+                                    span = { idx ->
+                                        if (emojiGridItems[idx] is EmojiGridEntry.Header) GridItemSpan(maxLineSpan)
+                                        else GridItemSpan(1)
+                                    },
+                                    key = { idx ->
+                                        when (val it = emojiGridItems[idx]) {
+                                            is EmojiGridEntry.Header -> "h-${it.catId}"
+                                            is EmojiGridEntry.Cell -> "c-${it.catId}-${if (it.isRecent) "r" else ""}-$idx-${it.displayEmoji}"
+                                        }
+                                    },
+                                ) { idx ->
+                                    when (val item = emojiGridItems[idx]) {
+                                        is EmojiGridEntry.Header -> {
+                                            Text(
+                                                item.label.uppercase(),
+                                                color = p.inkMuted,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.5.sp,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
+                                            )
+                                        }
+                                        is EmojiGridEntry.Cell -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .aspectRatio(1f)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            recentEmojis = KruzEmojiCatalog.recordRecentEmoji(ctx, item.displayEmoji)
+                                                            onSelectEmoji(item.displayEmoji)
+                                                        },
+                                                        onLongClick = if (item.entry.supportsSkinTone && !item.isRecent) {
+                                                            { skinTonePopup = item.entry }
+                                                        } else null,
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                KruzAppleEmoji(emoji = item.displayEmoji, size = 28.dp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // WhatsApp-style bottom category navigation strip (Recent + all 9 Unicode groups)
+                        if (emojiQuery.isEmpty() && unicodeCats.isNotEmpty()) {
+                            HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)
+                            val catIds = buildList {
+                                if (recentEmojis.isNotEmpty()) add("recent")
+                                unicodeCats.forEach { add(it.id) }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .background(p.sheetBg)
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                catIds.forEach { cid ->
+                                    val selected = activeEmojiCat == cid
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clickable {
+                                                activeEmojiCat = cid
+                                                skinTonePopup = null
+                                                val targetIdx = sectionStartIndex[cid]
+                                                if (targetIdx != null) {
+                                                    scope.launch { emojiGridState.animateScrollToItem(targetIdx) }
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            categoryIconFor(cid),
+                                            contentDescription = cid,
+                                            tint = if (selected) p.brand else p.inkMuted,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        if (selected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .width(20.dp)
+                                                    .height(2.5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(p.brand),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // WhatsApp-style floating Fitzpatrick skin-tone bar on long-press
+                    skinTonePopup?.let { baseEntry ->
                         Box(
                             modifier = Modifier
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelectEmoji(em) },
+                                .fillMaxSize()
+                                .background(Color(0x44000000))
+                                .clickable { skinTonePopup = null },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(em, fontSize = 24.sp)
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(p.bgCard)
+                                    .border(1.dp, p.borderStrong, RoundedCornerShape(18.dp))
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                KruzEmojiCatalog.getVariants(baseEntry.emoji).forEachIndexed { toneIdx, variant ->
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                KruzEmojiCatalog.saveSkinToneFor(ctx, baseEntry.emoji, toneIdx)
+                                                skinToneVersion += 1
+                                                recentEmojis = KruzEmojiCatalog.recordRecentEmoji(ctx, variant)
+                                                skinTonePopup = null
+                                                onSelectEmoji(variant)
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        KruzAppleEmoji(emoji = variant, size = 30.dp)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -564,7 +1093,7 @@ private fun CustomEmojiGridRows(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(p.bgSubtle)
+                            .background(p.bgCard)
                             .clickable { onPick(em) }
                             .padding(vertical = 8.dp, horizontal = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -593,7 +1122,8 @@ private fun CustomEmojiGridRows(
 }
 
 /**
- * Motion Emoji Studio: pick image/GIF, choose motion preset, validate :shortcode:, upload & save.
+ * Motion Emoji Studio: pick image/GIF, choose motion preset, validate :shortcode:, upload & save atomically.
+ * Wraps content tightly (zero empty bottom space), uses KruzSwitch (no raw Material3 purple).
  */
 @Composable
 fun KruzCustomEmojiStudioSheet(
@@ -624,8 +1154,11 @@ fun KruzCustomEmojiStudioSheet(
         }
     }
 
+    val canCreate = !busy && previewBmp != null && shortcode.length >= 2
+
     KruzDraggableSheet(
-        defaultHeightFraction = 0.72f,
+        defaultHeightFraction = null,
+        allowExpand = false,
         onDismiss = onDismiss,
         headerContent = {
             Row(
@@ -634,20 +1167,35 @@ fun KruzCustomEmojiStudioSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text("Emoji Studio", color = p.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkSecondary, modifier = Modifier.size(18.dp).clickable(onClick = onDismiss))
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(p.bgCard)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkSecondary, modifier = Modifier.size(14.dp))
+                }
             }
         },
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Preview dark & light chips
+            // Preview dark & light chips with explicit high-contrast icon/label colors
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                listOf(Color(0xFF14161B) to "Dark", Color(0xFFF3F4F6) to "Light").forEach { (bg, label) ->
+                listOf(
+                    Triple(Color(0xFF14161B), Color(0xFF9CA3AF), "Dark"),
+                    Triple(Color(0xFFF3F4F6), Color(0xFF4B5563), "Light"),
+                ).forEach { (bg, fg, label) ->
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -669,9 +1217,9 @@ fun KruzCustomEmojiStudioSheet(
                                 modifier = Modifier.size(56.dp),
                             )
                         } else {
-                            Icon(KruzIcons.Image, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(30.dp))
+                            Icon(KruzIcons.Image, contentDescription = null, tint = fg, modifier = Modifier.size(30.dp))
                         }
-                        Text(label, color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(label, color = fg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -708,7 +1256,8 @@ fun KruzCustomEmojiStudioSheet(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(99.dp))
-                            .background(if (active) p.brand else p.bgSubtle)
+                            .background(if (active) p.brand else p.bgCard)
+                            .then(if (!active) Modifier.border(1.dp, p.borderHairline, RoundedCornerShape(99.dp)) else Modifier)
                             .clickable { preset = id }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                     )
@@ -723,6 +1272,7 @@ fun KruzCustomEmojiStudioSheet(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(p.bgCard)
+                        .border(1.dp, p.borderHairline, RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -750,21 +1300,22 @@ fun KruzCustomEmojiStudioSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("Public on campus", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                     Text("Let others discover and save this emoji", color = p.inkMuted, fontSize = 11.5.sp)
                 }
-                Switch(checked = isPublic, onCheckedChange = { isPublic = it })
+                KruzSwitch(checked = isPublic, onCheckedChange = { isPublic = it })
             }
 
-            errorMsg?.let { Text(it, color = p.crimson, fontSize = 12.sp) }
+            errorMsg?.let { Text(it, color = p.crimson, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (!busy && previewBmp != null && shortcode.length >= 2) p.brand else p.bgSubtle)
-                    .clickable(enabled = !busy && previewBmp != null && shortcode.length >= 2) {
+                    .background(if (canCreate) p.brand else p.bgCard)
+                    .then(if (!canCreate) Modifier.border(1.dp, p.borderHairline, RoundedCornerShape(14.dp)) else Modifier)
+                    .clickable(enabled = canCreate) {
                         val bmp = previewBmp ?: return@clickable
                         busy = true
                         errorMsg = null
@@ -772,17 +1323,16 @@ fun KruzCustomEmojiStudioSheet(
                             val (bytes, mime, isAnim) = withContext(Dispatchers.Default) {
                                 KruzGifEncoder.encodeMotionEmoji(bmp, preset)
                             }
-                            val ext = if (isAnim) "gif" else "png"
-                            val uploaded = KruzSupabaseClient.uploadCustomEmojiBytes(bytes, mime, "${shortcode}.$ext")
-                            if (uploaded.isNullOrBlank()) {
-                                errorMsg = "Upload failed. Try again."
-                                busy = false
-                                return@launch
-                            }
-                            val created = KruzSupabaseClient.createCustomEmoji(shortcode, uploaded, isAnim, isPublic)
+                            val created = KruzSupabaseClient.uploadAndCreateCustomEmoji(
+                                bytes = bytes,
+                                mimeType = mime,
+                                shortcode = shortcode,
+                                isAnimated = isAnim,
+                                isPublic = isPublic,
+                            )
                             busy = false
                             created.onSuccess { onCreated(it) }
-                                .onFailure { errorMsg = it.message ?: "Could not save emoji" }
+                                .onFailure { errorMsg = it.message ?: "Could not save emoji. Try again." }
                         }
                     }
                     .padding(vertical = 13.dp),
@@ -791,7 +1341,12 @@ fun KruzCustomEmojiStudioSheet(
                 if (busy) {
                     CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                 } else {
-                    Text("Create Emoji", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Create Emoji",
+                        color = if (canCreate) Color.White else p.inkMuted,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
         }
@@ -859,7 +1414,7 @@ fun KruzEmojiInspectorDialog(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(99.dp))
-                            .background(if (saved) p.bgSubtle else p.brand)
+                            .background(if (saved) p.bgCard else p.brand)
                             .clickable {
                                 scope.launch {
                                     val res = KruzSupabaseClient.toggleSaveCustomEmoji(emoji.id)
@@ -879,7 +1434,7 @@ fun KruzEmojiInspectorDialog(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(99.dp))
-                        .background(p.bgSubtle)
+                        .background(p.bgCard)
                         .clickable(onClick = onDismiss)
                         .padding(horizontal = 18.dp, vertical = 9.dp),
                 )

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
+  Clock,
   MagnifyingGlass,
   Play,
   SlidersHorizontal,
@@ -11,6 +12,14 @@ import type { CommunityItem, PostMediaItem, PulsePost, ReelItem, SquadPost } fro
 import { supabase } from '../services/supabase';
 import { buildWhoToFollowList, fetchMyFollowingHandles, MAX_WHO_TO_FOLLOW, searchProfiles, toggleFollow } from '../services/kruzApi';
 import { getFollowingHandles, subscribeFollowingHandles } from '../services/kruzCache';
+import {
+  clearUserSearchHistory,
+  deleteUserSearchItem,
+  fetchUserSearchHistory,
+  loadLocalSearchHistory,
+  recordUserSearch,
+  type UserSearchHistoryItem,
+} from '../services/searchHistoryStore';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { PersonRowSkeleton, PulsePostSkeleton, SearchCommunityStripSkeleton, SearchReelGridSkeleton, SquadThreadSkeleton } from './KruzSkeleton';
@@ -79,12 +88,22 @@ export function SearchPage({
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [tab, setTab] = useState<'top' | 'posts' | 'reels' | 'squads' | 'people'>(initialTab);
-  const [recents, setRecents] = useState<string[]>([]);
+  const [currentUid, setCurrentUid] = useState<string | null>(null);
+  const [historyItems, setHistoryItems] = useState<UserSearchHistoryItem[]>(() => loadLocalSearchHistory('global'));
   const [followed, setFollowed] = useState<Record<string, boolean>>(() => {
     const map: Record<string, boolean> = {};
     getFollowingHandles().forEach((h) => { map[h] = true; });
     return map;
   });
+
+  useEffect(() => {
+    void supabase.auth.getUser().then(({ data }) => {
+      const uid = data.user?.id ?? null;
+      setCurrentUid(uid);
+      setHistoryItems(loadLocalSearchHistory('global', uid));
+      void fetchUserSearchHistory('global', 20, uid).then(setHistoryItems);
+    });
+  }, []);
 
   useEffect(() => {
     return subscribeFollowingHandles((set) => {
@@ -280,9 +299,37 @@ export function SearchPage({
 
   const matchedPeople = useMemo(() => (q ? livePeople : []), [q, livePeople]);
 
+  const recordEntry = (
+    rawQuery: string,
+    resultType: UserSearchHistoryItem['resultType'] = 'query',
+    targetHandle?: string,
+    targetLabel?: string,
+    targetAvatarUrl?: string,
+  ) => {
+    void recordUserSearch({
+      scope: 'global',
+      query: rawQuery,
+      resultType,
+      targetHandle,
+      targetLabel,
+      targetAvatarUrl,
+      userId: currentUid,
+    }).then(setHistoryItems);
+  };
+
+  useEffect(() => {
+    const clean = query.trim();
+    if (clean.length < 2) return;
+    const t = window.setTimeout(() => {
+      recordEntry(clean, 'query');
+    }, 1400);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, currentUid]);
+
   const selectQuery = (term: string) => {
     setQuery(term);
-    setRecents((prev) => [term, ...prev.filter((r) => r.toLowerCase() !== term.toLowerCase())].slice(0, 6));
+    recordEntry(term, 'query');
   };
 
   return (
@@ -334,20 +381,60 @@ export function SearchPage({
       <div style={{ flex: 1, overflowY: 'auto', padding: '12px 0 28px', display: 'flex', flexDirection: 'column', gap: 14 }}>
         {!q ? (
           <>
-            {recents.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0 16px' }}>
+            {historyItems.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 16px 4px' }}>
                   <strong style={{ fontSize: 14.5 }}>Recent</strong>
-                  <button type="button" onClick={() => setRecents([])} style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--brand)' }}>Clear all</button>
+                  <button
+                    type="button"
+                    onClick={() => void clearUserSearchHistory('global', currentUid).then(setHistoryItems)}
+                    style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--brand)' }}
+                  >
+                    Clear all
+                  </button>
                 </div>
-                <div style={{ display: 'flex', gap: 8, overflowX: 'auto', padding: '0 16px' }}>
-                  {recents.map((term) => (
-                    <span key={term} style={{ height: 34, borderRadius: 99, background: 'var(--bg-card)', border: '1px solid var(--border-hairline)', display: 'inline-flex', alignItems: 'center', gap: 6, padding: '0 10px 0 13px', flexShrink: 0 }}>
-                      <button type="button" onClick={() => selectQuery(term)} style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ink-primary)' }}>{term}</button>
-                      <button type="button" onClick={() => setRecents((p) => p.filter((x) => x !== term))} style={{ color: 'var(--ink-muted)', display: 'flex' }}><X size={11} weight="bold" /></button>
-                    </span>
-                  ))}
-                </div>
+                {historyItems.map((item) => {
+                  const isProfile = item.resultType === 'profile' && Boolean(item.targetHandle);
+                  const primary = isProfile ? (item.targetLabel || item.query) : item.query;
+                  const secondary = isProfile ? `@${item.targetHandle}` : null;
+                  const initials = primary.slice(0, 2).toUpperCase();
+                  return (
+                    <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '6px 16px' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isProfile && item.targetHandle) {
+                            recordEntry(primary, 'profile', item.targetHandle, primary, item.targetAvatarUrl);
+                            onOpenProfile(item.targetHandle);
+                          } else {
+                            selectQuery(item.query);
+                          }
+                        }}
+                        style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, minWidth: 0, textAlign: 'left' }}
+                      >
+                        {isProfile ? (
+                          <Avatar initials={initials} color="#FF4F04" src={item.targetAvatarUrl} size={38} />
+                        ) : (
+                          <span style={{ width: 38, height: 38, borderRadius: '50%', background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-muted)', flexShrink: 0 }}>
+                            <Clock size={16} weight="bold" />
+                          </span>
+                        )}
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 14, fontWeight: isProfile ? 700 : 500, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{primary}</div>
+                          {secondary && <div style={{ fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{secondary}</div>}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Remove recent search"
+                        onClick={() => void deleteUserSearchItem('global', item, currentUid).then(setHistoryItems)}
+                        style={{ width: 28, height: 28, borderRadius: '50%', color: 'var(--ink-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                      >
+                        <X size={13} weight="bold" />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -370,7 +457,7 @@ export function SearchPage({
                   const isFol = Boolean(followed[u.handle.toLowerCase()] ?? followed[u.handle]);
                   return (
                   <div key={u.handle} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '4px 16px' }}>
-                    <button type="button" onClick={() => onOpenProfile(u.handle)} style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, textAlign: 'left' }}>
+                    <button type="button" onClick={() => { recordEntry(u.name, 'profile', u.handle, u.name, u.img); onOpenProfile(u.handle); }} style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, textAlign: 'left' }}>
                       <Avatar initials={u.initials} color={u.color} src={u.img} shape={u.isOrg ? 'square' : 'circle'} size={40} />
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -497,7 +584,7 @@ export function SearchPage({
                   const isFol = Boolean(followed[u.handle.toLowerCase()] ?? followed[u.handle]);
                   return (
                   <div key={u.handle} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '4px 16px' }}>
-                    <button type="button" onClick={() => onOpenProfile(u.handle)} style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, textAlign: 'left' }}>
+                    <button type="button" onClick={() => { recordEntry(u.name, 'profile', u.handle, u.name, u.img); onOpenProfile(u.handle); }} style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, textAlign: 'left' }}>
                       <Avatar initials={u.initials} color={u.color} src={u.img} shape={u.isOrg ? 'square' : 'circle'} size={40} />
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>

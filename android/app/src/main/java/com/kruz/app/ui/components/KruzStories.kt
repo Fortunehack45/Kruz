@@ -405,13 +405,14 @@ fun StoryViewerOverlay(
                 ) {
                     val textFont = storyFontFromStyle(slide.textStyle)
                     Text(
-                        text = slide.caption,
+                        text = if (textFont.id == 4) slide.caption.uppercase() else slide.caption,
                         color = Color.White,
                         fontSize = 25.sp,
                         lineHeight = 33.sp,
                         fontFamily = textFont.family,
                         fontWeight = textFont.weight,
-                        letterSpacing = if (textFont.id == 4) 0.8.sp else 0.sp,
+                        fontStyle = textFont.style,
+                        letterSpacing = if (textFont.id == 4) 1.2.sp else 0.sp,
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -495,16 +496,29 @@ fun StoryViewerOverlay(
                 2 -> Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFFFF4F04)).padding(horizontal = 14.dp, vertical = 7.dp)
                 else -> Modifier.padding(horizontal = 24.dp)
             }
-            Text(
-                text = if (fontSpec.id == 4) slide.textOverlay.uppercase() else slide.textOverlay,
-                color = if (pill == 1) Color(0xFF121216) else Color.White,
-                fontSize = 22.sp,
-                fontFamily = fontSpec.family,
-                fontWeight = fontSpec.weight,
-                letterSpacing = if (fontSpec.id == 4) 0.8.sp else 0.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.Center).offset(y = (-54).dp).then(txtMod),
-            )
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val maxW = with(LocalDensity.current) { maxWidth.toPx() }
+                val maxH = with(LocalDensity.current) { maxHeight.toPx() }
+                Text(
+                    text = if (fontSpec.id == 4) slide.textOverlay.uppercase() else slide.textOverlay,
+                    color = if (pill == 1) Color(0xFF121216) else Color.White,
+                    fontSize = 22.sp,
+                    fontFamily = fontSpec.family,
+                    fontWeight = fontSpec.weight,
+                    fontStyle = fontSpec.style,
+                    letterSpacing = if (fontSpec.id == 4) 1.2.sp else 0.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .offset {
+                            IntOffset(
+                                x = (slide.textOffsetX * maxW).roundToInt(),
+                                y = (slide.textOffsetY * maxH).roundToInt(),
+                            )
+                        }
+                        .then(txtMod),
+                )
+            }
         }
         if (!slide.campusSticker.isNullOrBlank()) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -1175,15 +1189,28 @@ private data class StoryFontSpec(
     val label: String,
     val family: androidx.compose.ui.text.font.FontFamily,
     val weight: FontWeight,
+    val style: androidx.compose.ui.text.font.FontStyle = androidx.compose.ui.text.font.FontStyle.Normal,
 )
 
 private val STORY_FONTS = listOf(
     StoryFontSpec(0, "Modern", androidx.compose.ui.text.font.FontFamily.SansSerif, FontWeight.ExtraBold),
     StoryFontSpec(1, "Classic", androidx.compose.ui.text.font.FontFamily.Serif, FontWeight.Bold),
     StoryFontSpec(2, "Mono", androidx.compose.ui.text.font.FontFamily.Monospace, FontWeight.Bold),
-    StoryFontSpec(3, "Script", androidx.compose.ui.text.font.FontFamily.Cursive, FontWeight.Bold),
+    StoryFontSpec(3, "Script", androidx.compose.ui.text.font.FontFamily.Cursive, FontWeight.Bold, androidx.compose.ui.text.font.FontStyle.Italic),
     StoryFontSpec(4, "Strong", androidx.compose.ui.text.font.FontFamily.SansSerif, FontWeight.Black),
 )
+
+private val StoryUppercaseTransformation = androidx.compose.ui.text.input.VisualTransformation { text ->
+    val upper = text.text.uppercase()
+    val mapping = object : androidx.compose.ui.text.input.OffsetMapping {
+        override fun originalToTransformed(offset: Int): Int = offset.coerceIn(0, upper.length)
+        override fun transformedToOriginal(offset: Int): Int = offset.coerceIn(0, text.text.length)
+    }
+    androidx.compose.ui.text.input.TransformedText(
+        androidx.compose.ui.text.AnnotatedString(upper),
+        mapping,
+    )
+}
 
 private fun storyFontFromStyle(packed: Int): StoryFontSpec =
     STORY_FONTS[(packed / 3).coerceAtLeast(0) % STORY_FONTS.size]
@@ -1603,12 +1630,14 @@ fun StoryComposerOverlay(
                 }
             } else {
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-                    KruzLiveCameraView(
-                        frontCamera = storyFrontCamera,
-                        onTextureViewReady = { cameraTextureView = it },
-                        controller = cameraController,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    if (!showArLens) {
+                        KruzLiveCameraView(
+                            frontCamera = storyFrontCamera,
+                            onTextureViewReady = { cameraTextureView = it },
+                            controller = cameraController,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                     if (isRecordingVideo) {
                         Row(
                             modifier = Modifier
@@ -1628,107 +1657,6 @@ fun StoryComposerOverlay(
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                             )
-                        }
-                    }
-                    // Floating camera shutter + flip + gallery controls above bottom strip
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = if (stageMaxHeight < 620.dp) 156.dp else 208.dp)
-                            .fillMaxWidth()
-                            .padding(horizontal = 36.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x99000000))
-                                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                                .clickable {
-                                    mediaPicker.launch(
-                                        PickVisualMediaRequest(
-                                            if (mode == "video") ActivityResultContracts.PickVisualMedia.VideoOnly
-                                            else ActivityResultContracts.PickVisualMedia.ImageAndVideo,
-                                        ),
-                                    )
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                if (mode == "video") KruzIcons.VideoCamera else KruzIcons.Image,
-                                contentDescription = "Open Gallery",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-
-                        // Shutter button: captures photo OR records HD MP4 video in Video mode
-                        Box(
-                            modifier = Modifier
-                                .size(72.dp)
-                                .clip(CircleShape)
-                                .border(4.dp, if (isRecordingVideo) Color(0xFFFF4F04) else Color.White, CircleShape)
-                                .padding(if (isRecordingVideo) 18.dp else 5.dp)
-                                .clip(if (isRecordingVideo) RoundedCornerShape(8.dp) else CircleShape)
-                                .background(if (mode == "video" || isRecordingVideo) Color(0xFFFF4F04) else Color.White)
-                                .clickable {
-                                    if (mode == "video") {
-                                        if (isRecordingVideo) {
-                                            isRecordingVideo = false
-                                            cameraController.stopVideoRecording { file ->
-                                                if (file != null) {
-                                                    selectedMediaUri = Uri.fromFile(file)
-                                                    selectedIsVideo = true
-                                                }
-                                            }
-                                        } else {
-                                            val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
-                                                ctx,
-                                                android.Manifest.permission.RECORD_AUDIO,
-                                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                                            if (!hasMic) {
-                                                micPermLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
-                                            } else {
-                                                cameraController.startVideoRecording(
-                                                    ctx,
-                                                    maxDurationMs = MAX_STORY_VIDEO_DURATION_MS.toInt(),
-                                                    maxBitrateBps = STORY_VIDEO_MAX_BITRATE_BPS,
-                                                    onStarted = { isRecordingVideo = true },
-                                                    onError = {},
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        val bmp = captureCameraFrame(cameraTextureView) ?: cameraTextureView?.bitmap
-                                        if (bmp != null) {
-                                            runCatching {
-                                                shutterFlash = true
-                                                val outFile = java.io.File(ctx.cacheDir, "kruz_story_${System.currentTimeMillis()}.jpg")
-                                                java.io.FileOutputStream(outFile).use { fos ->
-                                                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, fos)
-                                                }
-                                                selectedMediaUri = Uri.fromFile(outFile)
-                                                selectedIsVideo = false
-                                            }
-                                        } else {
-                                            mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                                        }
-                                    }
-                                },
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x99000000))
-                                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                                .clickable(enabled = !isRecordingVideo) { storyFrontCamera = !storyFrontCamera },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(KruzIcons.Repeat, contentDescription = "Flip Camera", tint = Color.White, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -1758,7 +1686,7 @@ fun StoryComposerOverlay(
             )
         }
 
-        // Top controls: Close | Photo/Text | Aa / Location / Music
+        // Symmetric top bar: Close | Photo/Video/Text pill | Spacer(40.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1769,7 +1697,12 @@ fun StoryComposerOverlay(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0x88000000)).clickable(onClick = onClose),
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x9912141A))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                    .clickable(onClick = onClose),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(KruzIcons.XBold, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(16.dp))
@@ -1782,7 +1715,7 @@ fun StoryComposerOverlay(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(Color(0x9912141A))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
                         .padding(3.dp),
                 ) {
                     listOf("photo" to "Photo", "video" to "Video", "text" to "Text").forEach { (key, label) ->
@@ -1804,61 +1737,154 @@ fun StoryComposerOverlay(
                 Spacer(Modifier.weight(1f))
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Spacer(Modifier.size(40.dp))
+        }
+
+        // Right-side vertical frosted creative tool rail (uniform 40.dp circles, zero squishing)
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 68.dp, end = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (activeFilterId != "none") Color(0xFFFF4F04) else Color(0x9912141A))
+                    .border(1.dp, Color.White.copy(alpha = if (activeFilterId != "none") 0.35f else 0.18f), CircleShape)
+                    .clickable { showArLens = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(KruzIcons.SparkleFill, contentDescription = "AR Lenses", tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (stickersList.isNotEmpty()) Color(0xFFFF4F04) else Color(0x9912141A))
+                    .border(1.dp, Color.White.copy(alpha = if (stickersList.isNotEmpty()) 0.35f else 0.18f), CircleShape)
+                    .clickable { showStickerSheet = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(KruzIcons.FlameFill, contentDescription = "Interactive sticker", tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (editingTextOverlay || textOverlay.isNotBlank()) Color(0xFFFF4F04) else Color(0x9912141A))
+                    .border(1.dp, Color.White.copy(alpha = if (editingTextOverlay || textOverlay.isNotBlank()) 0.35f else 0.18f), CircleShape)
+                    .clickable { editingTextOverlay = !editingTextOverlay },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Aa", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (!locationLabel.isNullOrBlank()) Color(0xFFFF4F04) else Color(0x9912141A))
+                    .border(1.dp, Color.White.copy(alpha = if (!locationLabel.isNullOrBlank()) 0.35f else 0.18f), CircleShape)
+                    .clickable { showLocationSheet = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(KruzIcons.MapPin, contentDescription = "Location sticker", tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (!selectedMusic.isNullOrBlank()) Color(0xFFFF4F04) else Color(0x9912141A))
+                    .border(1.dp, Color.White.copy(alpha = if (!selectedMusic.isNullOrBlank()) 0.35f else 0.18f), CircleShape)
+                    .clickable { showMusicSheet = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(KruzIcons.MusicNotesFill, contentDescription = "Add music", tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+        }
+
+        // Draggable persisted textOverlay rendered directly inside full-bleed BoxWithConstraints (exact coordinates!)
+        if (mode != "text" && !editingTextOverlay && textOverlay.isNotBlank()) {
+            val pill = storyPillFromStyle(textStyle)
+            val fontSpec = storyFontFromStyle(textStyle)
+            val txtBg = when (pill) {
+                1 -> Color.White
+                2 -> Color(0xFFFF4F04)
+                else -> Color.Transparent
+            }
+            val txtFg = if (pill == 1) Color(0xFF121216) else Color.White
+            Row(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset {
+                        IntOffset(
+                            x = (textOffsetX * canvasW).roundToInt(),
+                            y = (textOffsetY * canvasH).roundToInt(),
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDragStart = {
+                                activeDragTarget = "text"
+                                isDraggingSticker = true
+                            },
+                            onDragCancel = {
+                                activeDragTarget = null
+                                isDraggingSticker = false
+                                isOverTrash = false
+                            },
+                            onDragEnd = {
+                                if (isOverTrash && activeDragTarget == "text") {
+                                    textOverlay = ""
+                                    textOffsetX = 0f
+                                    textOffsetY = 0f
+                                }
+                                activeDragTarget = null
+                                isDraggingSticker = false
+                                isOverTrash = false
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                textOffsetX = (textOffsetX + dragAmount.x / canvasW).coerceIn(-0.42f, 0.42f)
+                                textOffsetY = (textOffsetY + dragAmount.y / canvasH).coerceIn(-0.38f, 0.32f)
+                                isOverTrash = textOffsetY > 0.24f
+                            },
+                        )
+                    }
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(txtBg)
+                    .clickable { editingTextOverlay = true }
+                    .padding(start = 14.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    if (fontSpec.id == 4) textOverlay.uppercase() else textOverlay,
+                    color = txtFg,
+                    fontSize = 22.sp,
+                    fontFamily = fontSpec.family,
+                    fontWeight = fontSpec.weight,
+                    fontStyle = fontSpec.style,
+                    letterSpacing = if (fontSpec.id == 4) 1.2.sp else 0.sp,
+                    textAlign = TextAlign.Center,
+                )
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(20.dp)
                         .clip(CircleShape)
-                        .background(if (activeFilterId != "none") Color(0xFFFF4F04) else Color(0x88000000))
-                        .clickable { showArLens = true },
+                        .background(if (pill == 1) Color(0x1F000000) else Color.White.copy(alpha = 0.24f))
+                        .clickable { textStyle = fontSpec.id * 3 + ((pill + 1) % 3) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(KruzIcons.SparkleFill, contentDescription = "AR Lenses", tint = Color.White, modifier = Modifier.size(16.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (stickersList.isNotEmpty()) Color(0xFFFF4F04) else Color(0x88000000))
-                        .clickable { showStickerSheet = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(KruzIcons.FlameFill, contentDescription = "Interactive sticker", tint = Color.White, modifier = Modifier.size(16.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (editingTextOverlay || textOverlay.isNotBlank()) Color(0xFFFF4F04) else Color(0x88000000))
-                        .clickable { editingTextOverlay = !editingTextOverlay },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("Aa", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
-                }
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (!locationLabel.isNullOrBlank()) Color(0xFFFF4F04) else Color(0x88000000))
-                        .clickable { showLocationSheet = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(KruzIcons.MapPin, contentDescription = "Location sticker", tint = Color.White, modifier = Modifier.size(16.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (!selectedMusic.isNullOrBlank()) Color(0xFFFF4F04) else Color(0x88000000))
-                        .clickable { showMusicSheet = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(KruzIcons.MusicNotesFill, contentDescription = "Add music", tint = Color.White, modifier = Modifier.size(16.dp))
+                    Text("Aa", color = txtFg, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
                 }
             }
         }
 
-        // Center text mode input OR optional Aa overlay
+        // Center text mode input OR optional Aa overlay editor
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -1869,24 +1895,32 @@ fun StoryComposerOverlay(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (mode == "text") {
+                val textModeFont = storyFontFromStyle(textStyle)
                 BasicTextField(
                     value = caption,
                     onValueChange = { if (it.length <= 160) caption = it },
+                    visualTransformation = if (textModeFont.id == 4) StoryUppercaseTransformation else androidx.compose.ui.text.input.VisualTransformation.None,
                     textStyle = TextStyle(
                         color = Color.White,
                         fontSize = 25.sp,
                         lineHeight = 33.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = textModeFont.family,
+                        fontWeight = textModeFont.weight,
+                        fontStyle = textModeFont.style,
+                        letterSpacing = if (textModeFont.id == 4) 1.2.sp else 0.sp,
                         textAlign = TextAlign.Center,
                     ),
                     cursorBrush = SolidColor(Color(0xFFFF4F04)),
                     decorationBox = { inner ->
                         if (caption.isEmpty()) {
                             Text(
-                                "Share a moment...",
+                                if (textModeFont.id == 4) "SHARE A MOMENT..." else "Share a moment...",
                                 color = Color.White.copy(alpha = 0.55f),
                                 fontSize = 25.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = textModeFont.family,
+                                fontWeight = textModeFont.weight,
+                                fontStyle = textModeFont.style,
+                                letterSpacing = if (textModeFont.id == 4) 1.2.sp else 0.sp,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -1904,12 +1938,14 @@ fun StoryComposerOverlay(
                     BasicTextField(
                         value = textOverlay,
                         onValueChange = { if (it.length <= 80) textOverlay = it },
+                        visualTransformation = if (activeFont.id == 4) StoryUppercaseTransformation else androidx.compose.ui.text.input.VisualTransformation.None,
                         textStyle = TextStyle(
                             color = if (activePill == 1) Color(0xFF121216) else Color.White,
                             fontSize = 22.sp,
                             fontFamily = activeFont.family,
                             fontWeight = activeFont.weight,
-                            letterSpacing = if (activeFont.id == 4) 0.8.sp else 0.sp,
+                            fontStyle = activeFont.style,
+                            letterSpacing = if (activeFont.id == 4) 1.2.sp else 0.sp,
                             textAlign = TextAlign.Center,
                         ),
                         cursorBrush = SolidColor(Color(0xFFFF4F04)),
@@ -1925,7 +1961,15 @@ fun StoryComposerOverlay(
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         decorationBox = { inner ->
                             if (textOverlay.isEmpty()) {
-                                Text("Type overlay text...", color = if (activePill == 1) Color(0x99121216) else Color.White.copy(alpha = 0.6f), fontSize = 20.sp, fontFamily = activeFont.family, fontWeight = activeFont.weight)
+                                Text(
+                                    if (activeFont.id == 4) "TYPE OVERLAY TEXT..." else "Type overlay text...",
+                                    color = if (activePill == 1) Color(0x99121216) else Color.White.copy(alpha = 0.6f),
+                                    fontSize = 20.sp,
+                                    fontFamily = activeFont.family,
+                                    fontWeight = activeFont.weight,
+                                    fontStyle = activeFont.style,
+                                    letterSpacing = if (activeFont.id == 4) 1.2.sp else 0.sp,
+                                )
                             }
                             inner()
                         },
@@ -1942,6 +1986,7 @@ fun StoryComposerOverlay(
                                 fontSize = 12.sp,
                                 fontFamily = f.family,
                                 fontWeight = f.weight,
+                                fontStyle = f.style,
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(if (selected) Color.White else Color(0xB312141A))
@@ -1949,79 +1994,6 @@ fun StoryComposerOverlay(
                                     .padding(horizontal = 12.dp, vertical = 5.dp),
                             )
                         }
-                    }
-                }
-            } else if (textOverlay.isNotBlank()) {
-                val pill = storyPillFromStyle(textStyle)
-                val fontSpec = storyFontFromStyle(textStyle)
-                val txtBg = when (pill) {
-                    1 -> Color.White
-                    2 -> Color(0xFFFF4F04)
-                    else -> Color.Transparent
-                }
-                val txtFg = if (pill == 1) Color(0xFF121216) else Color.White
-                Row(
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                x = (textOffsetX * canvasW).roundToInt(),
-                                y = (textOffsetY * canvasH).roundToInt(),
-                            )
-                        }
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = {
-                                    activeDragTarget = "text"
-                                    isDraggingSticker = true
-                                },
-                                onDragCancel = {
-                                    activeDragTarget = null
-                                    isDraggingSticker = false
-                                    isOverTrash = false
-                                },
-                                onDragEnd = {
-                                    if (isOverTrash && activeDragTarget == "text") {
-                                        textOverlay = ""
-                                        textOffsetX = 0f
-                                        textOffsetY = 0f
-                                    }
-                                    activeDragTarget = null
-                                    isDraggingSticker = false
-                                    isOverTrash = false
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    textOffsetX = (textOffsetX + dragAmount.x / canvasW).coerceIn(-0.4f, 0.4f)
-                                    textOffsetY = (textOffsetY + dragAmount.y / canvasH).coerceIn(-0.4f, 0.4f)
-                                    isOverTrash = textOffsetY > 0.24f
-                                },
-                            )
-                        }
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(txtBg)
-                        .clickable { editingTextOverlay = true }
-                        .padding(start = 14.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        if (fontSpec.id == 4) textOverlay.uppercase() else textOverlay,
-                        color = txtFg,
-                        fontSize = 22.sp,
-                        fontFamily = fontSpec.family,
-                        fontWeight = fontSpec.weight,
-                        letterSpacing = if (fontSpec.id == 4) 0.8.sp else 0.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(if (pill == 1) Color(0x1F000000) else Color.White.copy(alpha = 0.24f))
-                            .clickable { textStyle = fontSpec.id * 3 + ((pill + 1) % 3) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("Aa", color = txtFg, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }
@@ -2160,6 +2132,118 @@ fun StoryComposerOverlay(
                 .alpha(if (isDraggingSticker) 0.25f else 1f),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if ((mode == "photo" || mode == "video") && selectedMediaUri == null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x9912141A))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                            .clickable {
+                                mediaPicker.launch(
+                                    PickVisualMediaRequest(
+                                        if (mode == "video") ActivityResultContracts.PickVisualMedia.VideoOnly
+                                        else ActivityResultContracts.PickVisualMedia.ImageAndVideo,
+                                    ),
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (mode == "video") KruzIcons.VideoCamera else KruzIcons.Image,
+                            contentDescription = "Open Gallery",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .border(4.dp, if (isRecordingVideo) Color(0xFFFF4F04) else Color.White, CircleShape)
+                            .padding(if (isRecordingVideo) 18.dp else 5.dp)
+                            .clip(if (isRecordingVideo) RoundedCornerShape(8.dp) else CircleShape)
+                            .background(if (mode == "video" || isRecordingVideo) Color(0xFFFF4F04) else Color.White)
+                            .clickable {
+                                if (mode == "video") {
+                                    if (isRecordingVideo) {
+                                        isRecordingVideo = false
+                                        cameraController.stopVideoRecording { file ->
+                                            if (file != null) {
+                                                selectedMediaUri = Uri.fromFile(file)
+                                                selectedIsVideo = true
+                                            } else {
+                                                android.widget.Toast.makeText(
+                                                    ctx,
+                                                    "Could not save video. Please try recording again.",
+                                                    android.widget.Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        }
+                                    } else {
+                                        val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+                                            ctx,
+                                            android.Manifest.permission.RECORD_AUDIO,
+                                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                        if (!hasMic) {
+                                            micPermLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                        } else {
+                                            cameraController.startVideoRecording(
+                                                ctx,
+                                                maxDurationMs = MAX_STORY_VIDEO_DURATION_MS.toInt(),
+                                                maxBitrateBps = STORY_VIDEO_MAX_BITRATE_BPS,
+                                                onStarted = { isRecordingVideo = true },
+                                                onError = { msg ->
+                                                    isRecordingVideo = false
+                                                    android.widget.Toast.makeText(
+                                                        ctx,
+                                                        msg.ifBlank { "Unable to start recording" },
+                                                        android.widget.Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                },
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    val bmp = captureCameraFrame(cameraTextureView) ?: cameraTextureView?.bitmap
+                                    if (bmp != null) {
+                                        runCatching {
+                                            shutterFlash = true
+                                            val outFile = java.io.File(ctx.cacheDir, "kruz_story_${System.currentTimeMillis()}.jpg")
+                                            java.io.FileOutputStream(outFile).use { fos ->
+                                                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, fos)
+                                            }
+                                            selectedMediaUri = Uri.fromFile(outFile)
+                                            selectedIsVideo = false
+                                        }
+                                    } else {
+                                        mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                    }
+                                }
+                            },
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x9912141A))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                            .clickable(enabled = !isRecordingVideo) { storyFrontCamera = !storyFrontCamera },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.Repeat, contentDescription = "Flip Camera", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
             if (mode == "photo" || mode == "video") {
                 if (selectedIsVideo && selectedMediaUri != null && videoDurationMs > MAX_STORY_VIDEO_DURATION_MS) {
                     Row(
@@ -2352,6 +2436,7 @@ fun StoryComposerOverlay(
                                 fontSize = 12.sp,
                                 fontFamily = f.family,
                                 fontWeight = f.weight,
+                                fontStyle = f.style,
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(if (selected) Color.White else Color(0xB312141A))
@@ -2513,6 +2598,8 @@ fun StoryComposerOverlay(
                                     locationOffsetY = locationOffsetY,
                                     textOverlay = textOverlay.trim(),
                                     textStyle = textStyle,
+                                    textOffsetX = textOffsetX,
+                                    textOffsetY = textOffsetY,
                                     timeAgo = "now",
                                     durationMs = if (mode != "text" && selectedIsVideo) resolvedClipMs else 5500L,
                                     viewers = emptyList(),
@@ -2717,34 +2804,34 @@ fun StoryComposerOverlay(
         }
 
         if (showStickerSheet) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x99000000))
-                    .clickable { showStickerSheet = false },
-                contentAlignment = Alignment.BottomCenter,
+            KruzDraggableSheet(
+                defaultHeightFraction = null,
+                allowExpand = false,
+                scrimMaxAlpha = 0.56f,
+                sheetBg = p.sheetBg,
+                topCornerRadius = 24.dp,
+                onDismiss = { showStickerSheet = false },
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                        .background(p.sheetBg)
-                        .clickable(enabled = false) {}
-                        .navigationBarsPadding()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp)
+                        .padding(top = 4.dp, bottom = 26.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text("Interactive sticker", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("poll" to "Poll", "question" to "Q&A", "slider" to "Slider").forEach { (id, lbl) ->
                             val act = stickerType == id
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(CircleShape)
-                                    .background(if (act) Color(0xFFFF4F04) else p.bgSubtle)
+                                    .background(if (act) Color(0xFFFF4F04) else p.bgCard)
+                                    .border(1.dp, if (act) Color(0xFFFF4F04) else p.borderHairline, CircleShape)
                                     .clickable { stickerType = id }
-                                    .padding(vertical = 8.dp),
+                                    .padding(vertical = 9.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(lbl, color = if (act) Color.White else p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
@@ -2761,8 +2848,9 @@ fun StoryComposerOverlay(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(p.bgSubtle)
-                                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    .background(p.bgCard)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
                             ) {
                                 if (stkPrompt.isEmpty()) Text("Ask a question or prompt...", color = p.inkMuted, fontSize = 13.5.sp)
                                 inner()
@@ -2778,7 +2866,14 @@ fun StoryComposerOverlay(
                                 cursorBrush = SolidColor(Color(0xFFFF4F04)),
                                 modifier = Modifier.weight(1f),
                                 decorationBox = { inner ->
-                                    Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.bgSubtle).padding(horizontal = 10.dp, vertical = 10.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(p.bgCard)
+                                            .border(1.dp, p.borderHairline, RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 10.dp, vertical = 11.dp),
+                                    ) {
                                         if (stkOptA.isEmpty()) Text("Option A (Yes)", color = p.inkMuted, fontSize = 12.5.sp)
                                         inner()
                                     }
@@ -2791,7 +2886,14 @@ fun StoryComposerOverlay(
                                 cursorBrush = SolidColor(Color(0xFFFF4F04)),
                                 modifier = Modifier.weight(1f),
                                 decorationBox = { inner ->
-                                    Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.bgSubtle).padding(horizontal = 10.dp, vertical = 10.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(p.bgCard)
+                                            .border(1.dp, p.borderHairline, RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 10.dp, vertical = 11.dp),
+                                    ) {
                                         if (stkOptB.isEmpty()) Text("Option B (No)", color = p.inkMuted, fontSize = 12.5.sp)
                                         inner()
                                     }
@@ -2801,22 +2903,24 @@ fun StoryComposerOverlay(
                     } else if (stickerType == "slider") {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             listOf("🔥", "❤️", "😂", "🎓").forEach { em ->
-                                Text(
-                                    em,
-                                    fontSize = 22.sp,
+                                Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (stkEmoji == em) Color(0xFFFF4F04).copy(alpha = 0.22f) else p.bgSubtle)
+                                        .background(if (stkEmoji == em) Color(0xFFFF4F04).copy(alpha = 0.2f) else p.bgCard)
+                                        .border(1.dp, if (stkEmoji == em) Color(0xFFFF4F04) else p.borderHairline, RoundedCornerShape(12.dp))
                                         .clickable { stkEmoji = em }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    KruzAppleEmoji(emoji = em, size = 24.dp)
+                                }
                             }
                         }
                     }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
+                            .height(46.dp)
                             .clip(CircleShape)
                             .background(Color(0xFFFF4F04))
                             .clickable {
@@ -2852,6 +2956,7 @@ fun StoryComposerOverlay(
 
         if (showArLens) {
             KruzArCameraSheet(
+                initialFrontCamera = storyFrontCamera,
                 onPhotoCaptured = { uri, filterId ->
                     showArLens = false
                     selectedMediaUri = uri

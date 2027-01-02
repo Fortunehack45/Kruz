@@ -639,6 +639,18 @@ private fun isStoryExpiredIso(expiresIso: String?): Boolean {
 private fun isFutureIso(iso: String?): Boolean =
     !iso.isNullOrBlank() && !isStoryExpiredIso(iso)
 
+private fun parseIsoToEpochMs(iso: String?): Long {
+    if (iso.isNullOrBlank() || iso.equals("null", ignoreCase = true)) return 0L
+    return runCatching {
+        val trimmed = iso.trim().replace(" ", "T")
+        val clean = trimmed.substringBefore(".").substringBefore("+").substringBefore("Z")
+            .let { if (it.length >= 19) it.substring(0, 19) else it }
+        java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.parse(clean)?.time ?: 0L
+    }.getOrDefault(0L)
+}
+
 private fun parseNotificationRows(arr: org.json.JSONArray): List<NotificationItem> = buildList {
     for (i in 0 until arr.length()) {
         val o = arr.optJSONObject(i) ?: continue
@@ -3175,10 +3187,11 @@ fun KruzAppRoot(
                 "coral", "2" -> 2
                 else -> 0
             }
-            val txtStyleInt = when (KruzSupabaseClient.optClean(s, "text_style") ?: "0") {
-                "white", "1" -> 1
-                "coral", "2" -> 2
-                else -> 0
+            val rawTxtStyle = KruzSupabaseClient.optClean(s, "text_style") ?: "0"
+            val txtStyleInt = when (rawTxtStyle) {
+                "white" -> 1
+                "coral" -> 2
+                else -> rawTxtStyle.toIntOrNull()?.coerceAtLeast(0) ?: s.optInt("text_style", 0).coerceAtLeast(0)
             }
             slidesByAuthor.getOrPut(aid) { mutableListOf() }.add(
                 StorySlideItem(
@@ -3406,6 +3419,13 @@ fun KruzAppRoot(
                     myRole = (KruzSupabaseClient.optClean(mem, "role") ?: "member").lowercase(),
                     mutedUntil = KruzSupabaseClient.optClean(mem, "muted_until"),
                     notifyMemberJoins = if (mem.has("notify_member_joins") && !mem.isNull("notify_member_joins")) mem.optBoolean("notify_member_joins", true) else true,
+                    lastActivityAtMs = maxOf(
+                        parseIsoToEpochMs(last?.createdAtIso),
+                        parseIsoToEpochMs(conv?.let { KruzSupabaseClient.optClean(it, "last_message_at") }),
+                        parseIsoToEpochMs(conv?.let { KruzSupabaseClient.optClean(it, "updated_at") }),
+                        parseIsoToEpochMs(conv?.let { KruzSupabaseClient.optClean(it, "created_at") }),
+                    ),
+                    pinnedAtMs = parseIsoToEpochMs(KruzSupabaseClient.optClean(mem, "pinned_at")),
                     messages = cMsgs,
                 ),
             )
@@ -6318,7 +6338,7 @@ fun KruzAppRoot(
                                                         online = true,
                                                         encrypted = true,
                                                         unread = 1,
-                                                        lastTime = "now",
+                                                        lastTime = "now", lastActivityAtMs = System.currentTimeMillis(),
                                                         messages = listOf(
                                                             ChatMessageItem("sys-${System.currentTimeMillis()}", "system", text = "Added ${peer.name} from VibeMatch.", time = "now"),
                                                         ),
@@ -6975,7 +6995,7 @@ fun KruzAppRoot(
                                             } else {
                                                 chats = chats.map { t ->
                                                     if (t.id != threadId) t
-                                                    else t.copy(subtitle = previewLabel, lastTime = "now", messages = t.messages + msgItem)
+                                                    else t.copy(subtitle = previewLabel, lastTime = "now", lastActivityAtMs = System.currentTimeMillis(), messages = t.messages + msgItem)
                                                 }
                                                 if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
                                                     scope.launch {
@@ -7037,7 +7057,7 @@ fun KruzAppRoot(
                                                             memberCount = 1,
                                                             encrypted = false,
                                                             unread = 0,
-                                                            lastTime = "now",
+                                                            lastTime = "now", lastActivityAtMs = System.currentTimeMillis(),
                                                             messages = listOf(ChatMessageItem("sys-${System.currentTimeMillis()}", "system", text = "Created group ${form.name}.", time = "now")),
                                                         ),
                                                     ) + chats
@@ -7105,7 +7125,7 @@ fun KruzAppRoot(
                                                                 memberCount = obj.optInt("members_count", 1),
                                                                 encrypted = false,
                                                                 unread = 0,
-                                                                lastTime = "now",
+                                                                lastTime = "now", lastActivityAtMs = System.currentTimeMillis(),
                                                             ),
                                                         ) + chats
                                                     }
@@ -7157,7 +7177,7 @@ fun KruzAppRoot(
                                                                 avatarUrl = avUrl,
                                                                 encrypted = true,
                                                                 unread = 0,
-                                                                lastTime = "now",
+                                                                lastTime = "now", lastActivityAtMs = System.currentTimeMillis(),
                                                             ),
                                                         ) + chats
                                                     }
@@ -7279,7 +7299,7 @@ fun KruzAppRoot(
                                                 if (t.id == id) {
                                                     t.copy(
                                                         subtitle = text,
-                                                        lastTime = "now",
+                                                        lastTime = "now", lastActivityAtMs = System.currentTimeMillis(),
                                                         messages = t.messages + ChatMessageItem(
                                                             id = newMsgId,
                                                             sender = "me",
@@ -7895,7 +7915,7 @@ fun KruzAppRoot(
                                                         affiliatedOrgAvatarUrl = dmAffilAvatar,
                                                         encrypted = true,
                                                         unread = 0,
-                                                        lastTime = "now",
+                                                        lastTime = "now", lastActivityAtMs = System.currentTimeMillis(),
                                                     ),
                                                 ) + chats
                                             }
@@ -9071,6 +9091,8 @@ fun KruzAppRoot(
                                             .put("caption", optimisticSlide.caption)
                                             .put("text_overlay", optimisticSlide.textOverlay)
                                             .put("text_style", optimisticSlide.textStyle)
+                                            .put("text_offset_x", optimisticSlide.textOffsetX.toDouble())
+                                            .put("text_offset_y", optimisticSlide.textOffsetY.toDouble())
                                             .put("location_label", optimisticSlide.campusSticker ?: JSONObject.NULL)
                                             .put("location_style", optimisticSlide.locationStyle)
                                             .put("location_offset_x", optimisticSlide.locationOffsetX.toDouble())
@@ -9866,7 +9888,7 @@ fun KruzAppRoot(
                                             if (t.id != cid || t.messages.any { it.id == mid }) t
                                             else t.copy(
                                                 subtitle = msgItem.text.ifBlank { t.subtitle },
-                                                lastTime = "now",
+                                                lastTime = "now", lastActivityAtMs = System.currentTimeMillis(),
                                                 messages = t.messages + msgItem,
                                             )
                                         }
@@ -10104,7 +10126,7 @@ fun KruzAppRoot(
                                 if (it.id == existingConv.id) it.copy(
                                     messages = it.messages + localMsg,
                                     subtitle = "Shared a $label",
-                                    lastTime = "now",
+                                    lastTime = "now", lastActivityAtMs = System.currentTimeMillis(),
                                 ) else it
                             }
                         }
@@ -10789,7 +10811,8 @@ fun KruzAppRoot(
                                         if (isStoryExpiredIso(KruzSupabaseClient.optClean(s, "expires_at"))) continue
                                         sMeta[aid] = s
                                         val locI = when (KruzSupabaseClient.optClean(s, "location_style") ?: "0") { "dark", "1" -> 1; "coral", "2" -> 2; else -> 0 }
-                                        val txtI = when (KruzSupabaseClient.optClean(s, "text_style") ?: "0") { "white", "1" -> 1; "coral", "2" -> 2; else -> 0 }
+                                        val rawTxtI = KruzSupabaseClient.optClean(s, "text_style") ?: "0"
+                                        val txtI = when (rawTxtI) { "white" -> 1; "coral" -> 2; else -> rawTxtI.toIntOrNull()?.coerceAtLeast(0) ?: s.optInt("text_style", 0).coerceAtLeast(0) }
                                         sByAuth.getOrPut(aid) { mutableListOf() }.add(
                                             StorySlideItem(
                                                 id = sid,
@@ -12150,4 +12173,5 @@ private fun BoxScope.KruzToastBanner(
             }
         }
     }
+}
 }

@@ -3077,7 +3077,11 @@ export function ChatHubView({
     .sort((a, b) => {
       const sqDiff = Number(Boolean(b.isGlobalSquare)) - Number(Boolean(a.isGlobalSquare));
       if (sqDiff !== 0) return sqDiff;
-      return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      const timeDiff = (b.lastActivityAtMs || 0) - (a.lastActivityAtMs || 0);
+      if (timeDiff !== 0) return timeDiff;
+      return (b.pinnedAtMs || 0) - (a.pinnedAtMs || 0);
     });
   const activeNow = threads.filter((t) => t.online);
   const totalDmUnread = threads.reduce((acc, t) => acc + t.unread, 0);

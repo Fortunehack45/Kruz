@@ -2487,7 +2487,7 @@ object KruzSupabaseClient {
         val uid = currentUserId ?: return@withContext ConversationHydration(JSONArray(), JSONArray(), JSONArray(), emptyMap())
         runCatching {
             runCatching { rpc("ensure_the_square_membership", JSONObject()) }
-            val memberships = fetchTable("conversation_members", "select=conversation_id,unread_count,role,pinned,muted,snoozed_until,muted_until,notify_member_joins&user_id=eq.$uid")
+            val memberships = fetchTable("conversation_members", "select=conversation_id,unread_count,role,pinned,pinned_at,muted,snoozed_until,muted_until,notify_member_joins&user_id=eq.$uid")
             val ids = buildList {
                 for (i in 0 until memberships.length()) {
                     memberships.optJSONObject(i)?.optString("conversation_id")?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -2497,7 +2497,7 @@ object KruzSupabaseClient {
             val inList = ids.joinToString(",")
             val convs = fetchTable(
                 "conversations",
-                "select=id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,is_global_square,slow_mode_seconds,is_read_only,members_count,created_by&id=in.($inList)",
+                "select=id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,is_global_square,slow_mode_seconds,is_read_only,members_count,created_by,last_message_at,updated_at,created_at&id=in.($inList)",
             )
             val allMembers = fetchTable(
                 "conversation_members",
@@ -4093,32 +4093,42 @@ object KruzSupabaseClient {
         }.getOrDefault(emptyList())
     }
 
+    private fun parseCustomEmojiJson(r: JSONObject, fallbackSaved: Boolean = false): com.kruz.app.model.CustomEmojiItem? {
+        val id = optClean(r, "id") ?: return null
+        val sc = optClean(r, "shortcode") ?: return null
+        val url = optClean(r, "image_url") ?: return null
+        val vis = optClean(r, "visibility")
+        val isPub = if (vis != null) vis.equals("public", ignoreCase = true) else r.optBoolean("is_public", true)
+        val isSav = when {
+            r.has("is_saved") && !r.isNull("is_saved") -> r.optBoolean("is_saved", fallbackSaved)
+            r.has("saved") && !r.isNull("saved") -> r.optBoolean("saved", fallbackSaved)
+            else -> fallbackSaved
+        }
+        return com.kruz.app.model.CustomEmojiItem(
+            id = id,
+            shortcode = sc,
+            imageUrl = url,
+            isAnimated = r.optBoolean("is_animated", false),
+            isPublic = isPub,
+            creatorId = optClean(r, "creator_id"),
+            creatorHandle = optClean(r, "creator_handle"),
+            usageCount = r.optInt("usage_count", 0),
+            saved = isSav,
+        )
+    }
+
     suspend fun listCustomEmojis(query: String = ""): Triple<List<com.kruz.app.model.CustomEmojiItem>, List<com.kruz.app.model.CustomEmojiItem>, List<com.kruz.app.model.CustomEmojiItem>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val raw = rpc("list_custom_emojis", JSONObject().put("p_query", query.trim())).getOrNull().orEmpty()
+                val payload = JSONObject().put("p_query", if (query.trim().isEmpty()) JSONObject.NULL else query.trim())
+                val raw = rpc("list_custom_emojis", payload).getOrNull().orEmpty()
                 val obj = JSONObject(raw.ifBlank { "{}" })
                 fun parseArr(arr: JSONArray?): List<com.kruz.app.model.CustomEmojiItem> {
                     if (arr == null) return emptyList()
                     return buildList {
                         for (i in 0 until arr.length()) {
                             val r = arr.optJSONObject(i) ?: continue
-                            val id = optClean(r, "id") ?: continue
-                            val sc = optClean(r, "shortcode") ?: continue
-                            val url = optClean(r, "image_url") ?: continue
-                            add(
-                                com.kruz.app.model.CustomEmojiItem(
-                                    id = id,
-                                    shortcode = sc,
-                                    imageUrl = url,
-                                    isAnimated = r.optBoolean("is_animated", false),
-                                    isPublic = r.optBoolean("is_public", true),
-                                    creatorId = optClean(r, "creator_id"),
-                                    creatorHandle = optClean(r, "creator_handle"),
-                                    usageCount = r.optInt("usage_count", 0),
-                                    saved = r.optBoolean("saved", false),
-                                ),
-                            )
+                            parseCustomEmojiJson(r)?.let { add(it) }
                         }
                     }
                 }
@@ -4135,27 +4145,97 @@ object KruzSupabaseClient {
         imageUrl: String,
         isAnimated: Boolean,
         isPublic: Boolean,
+        format: String = if (isAnimated) "gif" else "png",
+        emojiId: String = java.util.UUID.randomUUID().toString(),
     ): Result<com.kruz.app.model.CustomEmojiItem> = withContext(Dispatchers.IO) {
         runCatching {
+            val cleanCode = shortcode.trim().lowercase().replace(Regex("[^a-z0-9_]"), "").take(32)
+            val cleanFmt = format.trim().lowercase().let { if (it in setOf("png", "webp", "gif")) it else if (isAnimated) "gif" else "png" }
             val payload = JSONObject()
-                .put("p_shortcode", shortcode.trim().lowercase())
+                .put("p_id", emojiId)
+                .put("p_shortcode", cleanCode)
                 .put("p_image_url", imageUrl.trim())
+                .put("p_format", cleanFmt)
                 .put("p_is_animated", isAnimated)
-                .put("p_is_public", isPublic)
+                .put("p_visibility", if (isPublic) "public" else "private")
+                .put("p_community_slug", JSONObject.NULL)
             val raw = rpc("create_custom_emoji", payload).getOrThrow()
             val obj = JSONObject(raw)
             val r = obj.optJSONObject("emoji") ?: obj
-            com.kruz.app.model.CustomEmojiItem(
-                id = optClean(r, "id") ?: throw IllegalStateException("Missing emoji id"),
-                shortcode = optClean(r, "shortcode") ?: shortcode,
-                imageUrl = optClean(r, "image_url") ?: imageUrl,
-                isAnimated = r.optBoolean("is_animated", isAnimated),
-                isPublic = r.optBoolean("is_public", isPublic),
-                creatorId = optClean(r, "creator_id") ?: currentUserId,
-                creatorHandle = optClean(r, "creator_handle"),
-                usageCount = r.optInt("usage_count", 0),
-                saved = true,
+            parseCustomEmojiJson(r, fallbackSaved = true)
+                ?: throw IllegalStateException("Missing emoji id")
+        }
+    }
+
+    suspend fun uploadAndCreateCustomEmoji(
+        bytes: ByteArray,
+        mimeType: String,
+        shortcode: String,
+        isAnimated: Boolean,
+        isPublic: Boolean,
+    ): Result<com.kruz.app.model.CustomEmojiItem> = withContext(Dispatchers.IO) {
+        val cleanCode = shortcode.trim().lowercase().replace(Regex("[^a-z0-9_]"), "").take(32)
+        if (cleanCode.length < 2) {
+            return@withContext Result.failure(IllegalArgumentException("Name must be at least 2 characters."))
+        }
+        val emojiId = java.util.UUID.randomUUID().toString()
+        val format = when {
+            isAnimated || mimeType.contains("gif", ignoreCase = true) -> "gif"
+            mimeType.contains("webp", ignoreCase = true) -> "webp"
+            else -> "png"
+        }
+        val normalizedMime = when (format) {
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            else -> "image/png"
+        }
+        val directUrl = runCatching {
+            uploadMedia(
+                folder = "custom-emojis",
+                fileName = "$emojiId.$format",
+                bytes = bytes,
+                contentType = normalizedMime,
             )
+        }.getOrNull()
+        if (!directUrl.isNullOrBlank()) {
+            return@withContext createCustomEmoji(
+                shortcode = cleanCode,
+                imageUrl = directUrl,
+                isAnimated = isAnimated || format == "gif",
+                isPublic = isPublic,
+                format = format,
+                emojiId = emojiId,
+            )
+        }
+        // Fallback: Railway backend handles storage upload + create_custom_emoji atomically
+        runCatching {
+            val token = accessToken?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Please sign in first.")
+            val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            val body = JSONObject()
+                .put("dataUrl", "data:$normalizedMime;base64,$b64")
+                .put("emojiId", emojiId)
+                .put("shortcode", cleanCode)
+                .put("contentType", normalizedMime)
+                .put("isAnimated", isAnimated || format == "gif")
+                .put("visibility", if (isPublic) "public" else "private")
+                .toString()
+            val req = okhttp3.Request.Builder()
+                .url("$RAILWAY_API_URL/v1/emojis/upload")
+                .header("Authorization", "Bearer $token")
+                .header("Content-Type", "application/json")
+                .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val rawResp = resp.body?.string().orEmpty()
+                val j = runCatching { JSONObject(rawResp) }.getOrDefault(JSONObject())
+                if (!resp.isSuccessful || !j.optBoolean("ok", resp.isSuccessful)) {
+                    throw IllegalStateException(j.optString("error").ifBlank { "Could not save emoji right now." })
+                }
+                val emojiObj = j.optJSONObject("emoji") ?: j
+                parseCustomEmojiJson(emojiObj, fallbackSaved = true)
+                    ?: throw IllegalStateException("Could not save emoji right now.")
+            }
         }
     }
 
@@ -4173,7 +4253,12 @@ object KruzSupabaseClient {
     }
 
     suspend fun incrementCustomEmojiUsage(emojiId: String) = withContext(Dispatchers.IO) {
-        runCatching { rpc("increment_custom_emoji_usage", JSONObject().put("p_emoji_id", emojiId)) }
+        runCatching {
+            rpc(
+                "increment_custom_emoji_usage",
+                JSONObject().put("p_emoji_ids", JSONArray().put(emojiId)),
+            )
+        }
     }
 
     suspend fun getCustomEmojisByIds(ids: List<String>): List<com.kruz.app.model.CustomEmojiItem> =
@@ -4187,22 +4272,7 @@ object KruzSupabaseClient {
                 buildList {
                     for (i in 0 until arr.length()) {
                         val r = arr.optJSONObject(i) ?: continue
-                        val id = optClean(r, "id") ?: continue
-                        val sc = optClean(r, "shortcode") ?: continue
-                        val url = optClean(r, "image_url") ?: continue
-                        add(
-                            com.kruz.app.model.CustomEmojiItem(
-                                id = id,
-                                shortcode = sc,
-                                imageUrl = url,
-                                isAnimated = r.optBoolean("is_animated", false),
-                                isPublic = r.optBoolean("is_public", true),
-                                creatorId = optClean(r, "creator_id"),
-                                creatorHandle = optClean(r, "creator_handle"),
-                                usageCount = r.optInt("usage_count", 0),
-                                saved = r.optBoolean("saved", false),
-                            ),
-                        )
+                        parseCustomEmojiJson(r)?.let { add(it) }
                     }
                 }
             }.getOrDefault(emptyList())
@@ -4210,34 +4280,13 @@ object KruzSupabaseClient {
 
     suspend fun uploadCustomEmojiBytes(bytes: ByteArray, mimeType: String, filename: String): String? =
         withContext(Dispatchers.IO) {
-            val direct = runCatching {
+            runCatching {
                 uploadMedia(
-                    folder = "emojis",
+                    folder = "custom-emojis",
                     fileName = filename,
                     bytes = bytes,
                     contentType = mimeType,
                 )
-            }.getOrNull()
-            if (!direct.isNullOrBlank()) return@withContext direct
-            runCatching {
-                val token = accessToken?.takeIf { it.isNotBlank() } ?: return@runCatching null
-                val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-                val body = JSONObject()
-                    .put("dataUrl", "data:$mimeType;base64,$b64")
-                    .put("filename", filename)
-                    .put("mimeType", mimeType)
-                    .toString()
-                val req = okhttp3.Request.Builder()
-                    .url("$RAILWAY_API_URL/v1/emojis/upload")
-                    .header("Authorization", "Bearer $token")
-                    .header("Content-Type", "application/json")
-                    .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@runCatching null
-                    val j = JSONObject(resp.body?.string().orEmpty())
-                    j.optString("url").takeIf { it.isNotBlank() }
-                }
             }.getOrNull()
         }
 
@@ -4260,38 +4309,177 @@ object KruzSupabaseClient {
         }.getOrDefault(emptyList())
     }
 
-    suspend fun fetchGifs(query: String = "", category: String = "trending", limit: Int = 30): List<com.kruz.app.model.KruzGifItem> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val q = query.trim()
-                val url = if (q.isNotBlank()) {
-                    "$RAILWAY_API_URL/v1/gifs/search?q=${java.net.URLEncoder.encode(q, "UTF-8")}&limit=$limit"
-                } else {
-                    "$RAILWAY_API_URL/v1/gifs/trending?category=${java.net.URLEncoder.encode(category, "UTF-8")}&limit=$limit"
+    suspend fun fetchGifAutocomplete(query: String): List<String> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.length < 2) return@withContext emptyList()
+        runCatching {
+            val url = "$RAILWAY_API_URL/v1/gifs/autocomplete?q=${java.net.URLEncoder.encode(q, "UTF-8")}"
+            val req = okhttp3.Request.Builder().url(url).get().build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching emptyList()
+                val j = JSONObject(resp.body?.string().orEmpty())
+                val arr = j.optJSONArray("terms") ?: return@runCatching emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i).trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
                 }
-                val req = okhttp3.Request.Builder().url(url).get().build()
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@runCatching emptyList()
-                    val j = JSONObject(resp.body?.string().orEmpty())
-                    val arr = j.optJSONArray("results") ?: j.optJSONArray("gifs") ?: return@runCatching emptyList()
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val g = arr.optJSONObject(i) ?: continue
-                            val gUrl = g.optString("url").takeIf { it.isNotBlank() } ?: continue
-                            add(
-                                com.kruz.app.model.KruzGifItem(
-                                    id = g.optString("id").ifBlank { gUrl },
-                                    title = g.optString("title").ifBlank { "GIF" },
-                                    url = gUrl,
-                                    previewUrl = g.optString("previewUrl").ifBlank { gUrl },
-                                    width = g.optInt("width", 320),
-                                    height = g.optInt("height", 240),
-                                    provider = g.optString("provider").ifBlank { "kruz" },
-                                ),
-                            )
-                        }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun parseGifPage(rawBody: String): com.kruz.app.model.KruzGifPage {
+        val j = runCatching { JSONObject(rawBody) }.getOrNull() ?: return com.kruz.app.model.KruzGifPage()
+        val arr = j.optJSONArray("items") ?: j.optJSONArray("results") ?: j.optJSONArray("gifs")
+            ?: return com.kruz.app.model.KruzGifPage(
+                provider = j.optString("provider").ifBlank { "kruz" },
+                needsGiphyKey = j.optBoolean("needsGiphyKey", false),
+            )
+        val provider = j.optString("provider").ifBlank { "kruz" }
+        val items = buildList {
+            for (i in 0 until arr.length()) {
+                val g = arr.optJSONObject(i) ?: continue
+                val gUrl = g.optString("url").takeIf { it.isNotBlank() } ?: continue
+                add(
+                    com.kruz.app.model.KruzGifItem(
+                        id = g.optString("id").ifBlank { gUrl },
+                        title = g.optString("title").ifBlank { "GIF" },
+                        url = gUrl,
+                        previewUrl = g.optString("previewUrl").ifBlank { g.optString("preview_url").ifBlank { gUrl } },
+                        width = g.optInt("width", 320),
+                        height = g.optInt("height", 240),
+                        provider = g.optString("provider").ifBlank { provider },
+                    ),
+                )
+            }
+        }
+        return com.kruz.app.model.KruzGifPage(
+            items = items,
+            nextPos = j.optString("nextPos").orEmpty(),
+            provider = provider,
+            needsGiphyKey = j.optBoolean("needsGiphyKey", false),
+        )
+    }
+
+    suspend fun fetchGifsPage(
+        query: String = "",
+        category: String = "trending",
+        limit: Int = 28,
+        pos: String = "",
+    ): com.kruz.app.model.KruzGifPage = withContext(Dispatchers.IO) {
+        runCatching {
+            val q = query.trim()
+            val encPos = if (pos.isNotBlank()) "&pos=${java.net.URLEncoder.encode(pos, "UTF-8")}" else ""
+            val url = if (q.isNotBlank()) {
+                "$RAILWAY_API_URL/v1/gifs/search?q=${java.net.URLEncoder.encode(q, "UTF-8")}&limit=$limit$encPos"
+            } else {
+                "$RAILWAY_API_URL/v1/gifs/trending?category=${java.net.URLEncoder.encode(category, "UTF-8")}&limit=$limit$encPos"
+            }
+            val req = okhttp3.Request.Builder().url(url).get().build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching com.kruz.app.model.KruzGifPage()
+                parseGifPage(resp.body?.string().orEmpty())
+            }
+        }.getOrDefault(com.kruz.app.model.KruzGifPage())
+    }
+
+    suspend fun fetchGiphyEmojis(
+        query: String = "",
+        limit: Int = 28,
+        pos: String = "",
+    ): com.kruz.app.model.KruzGifPage = withContext(Dispatchers.IO) {
+        runCatching {
+            val encQ = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+            val encPos = if (pos.isNotBlank()) "&pos=${java.net.URLEncoder.encode(pos, "UTF-8")}" else ""
+            val url = "$RAILWAY_API_URL/v1/gifs/emoji?q=$encQ&limit=$limit$encPos"
+            val req = okhttp3.Request.Builder().url(url).get().build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching com.kruz.app.model.KruzGifPage()
+                parseGifPage(resp.body?.string().orEmpty())
+            }
+        }.getOrDefault(com.kruz.app.model.KruzGifPage())
+    }
+
+    suspend fun fetchGifs(query: String = "", category: String = "trending", limit: Int = 30): List<com.kruz.app.model.KruzGifItem> =
+        fetchGifsPage(query = query, category = category, limit = limit, pos = "").items
+
+    // ─── v110 Per-User Search History ─────────────────────────────────────────
+    suspend fun fetchSearchHistory(scope: String = "global", limit: Int = 20): List<com.kruz.app.model.UserSearchHistoryItem> =
+        withContext(Dispatchers.IO) {
+            if (!isSignedIn) return@withContext emptyList()
+            runCatching {
+                val raw = rpc(
+                    "get_user_search_history",
+                    JSONObject().put("p_scope", scope).put("p_limit", limit),
+                ).getOrNull().orEmpty().trim()
+                val arr = if (raw.startsWith("[")) JSONArray(raw) else JSONArray()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val r = arr.optJSONObject(i) ?: continue
+                        val id = optClean(r, "id") ?: continue
+                        val q = optClean(r, "query") ?: continue
+                        add(
+                            com.kruz.app.model.UserSearchHistoryItem(
+                                id = id,
+                                scope = optClean(r, "scope") ?: scope,
+                                query = q,
+                                resultType = optClean(r, "result_type") ?: "query",
+                                targetHandle = optClean(r, "target_handle"),
+                                targetLabel = optClean(r, "target_label"),
+                                targetAvatarUrl = optClean(r, "target_avatar_url"),
+                            ),
+                        )
                     }
                 }
             }.getOrDefault(emptyList())
         }
+
+    suspend fun recordSearchHistory(
+        query: String,
+        scope: String = "global",
+        resultType: String = "query",
+        targetHandle: String? = null,
+        targetLabel: String? = null,
+        targetAvatarUrl: String? = null,
+    ): com.kruz.app.model.UserSearchHistoryItem? = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (!isSignedIn || clean.isEmpty()) return@withContext null
+        runCatching {
+            val payload = JSONObject()
+                .put("p_query", clean)
+                .put("p_scope", scope)
+                .put("p_result_type", resultType)
+                .put("p_target_handle", targetHandle?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+                .put("p_target_label", targetLabel?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+                .put("p_target_avatar_url", targetAvatarUrl?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+            val raw = rpc("record_user_search", payload).getOrNull().orEmpty().trim()
+            if (!raw.startsWith("{")) return@runCatching null
+            val r = JSONObject(raw)
+            val id = optClean(r, "id") ?: return@runCatching null
+            com.kruz.app.model.UserSearchHistoryItem(
+                id = id,
+                scope = optClean(r, "scope") ?: scope,
+                query = optClean(r, "query") ?: clean,
+                resultType = optClean(r, "result_type") ?: resultType,
+                targetHandle = optClean(r, "target_handle"),
+                targetLabel = optClean(r, "target_label"),
+                targetAvatarUrl = optClean(r, "target_avatar_url"),
+            )
+        }.getOrNull()
+    }
+
+    suspend fun deleteSearchHistoryItem(id: String): Boolean = withContext(Dispatchers.IO) {
+        if (!isSignedIn || id.isBlank()) return@withContext false
+        runCatching {
+            rpc("delete_user_search_item", JSONObject().put("p_id", id)).isSuccess
+        }.getOrDefault(false)
+    }
+
+    suspend fun clearSearchHistory(scope: String = "global"): Boolean = withContext(Dispatchers.IO) {
+        if (!isSignedIn) return@withContext false
+        runCatching {
+            rpc("clear_user_search_history", JSONObject().put("p_scope", scope)).isSuccess
+        }.getOrDefault(false)
+    }
 }

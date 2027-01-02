@@ -2802,12 +2802,12 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   from { transform: translateY(100%); }
   to { transform: translateY(0); }
 }
-.sheet-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); z-index: 260; display: flex; flex-direction: column; justify-content: flex-end; }
-.sheet-panel { width: 100%; max-height: 88%; background: var(--bg-canvas); border-top: 1px solid var(--border-strong); border-radius: 20px 20px 0 0; display: flex; flex-direction: column; overflow: hidden; padding-bottom: var(--safe-bottom); animation: kruzSheetSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+.sheet-backdrop { position: fixed; inset: 0; height: 100dvh; max-height: 100dvh; background: rgba(0, 0, 0, 0.65); z-index: 260; display: flex; flex-direction: column; justify-content: flex-end; }
+.sheet-panel { width: 100%; max-height: min(90dvh, calc(100% - 20px)); background: var(--bg-canvas); border-top: 1px solid var(--border-strong); border-radius: 20px 20px 0 0; display: flex; flex-direction: column; overflow: hidden; padding-bottom: max(12px, var(--safe-bottom)); animation: kruzSheetSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
 .sheet-handle { width: 34px; height: 4px; border-radius: 99px; background: var(--border-strong); margin: 10px auto 4px; flex-shrink: 0; }
 .sheet-header { display: flex; align-items: center; justify-content: space-between; padding: 8px 18px 12px; border-bottom: 1px solid var(--border-hairline); flex-shrink: 0; }
 .sheet-title { font-family: var(--font-display); font-size: 15.5px; font-weight: 700; }
-.sheet-body { padding: 16px 18px 22px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; }
+.sheet-body { padding: 16px 18px max(26px, calc(18px + var(--safe-bottom))); overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; }
 .chip { flex-shrink: 0; padding: 6px 12px; border-radius: 99px; border: 1px solid var(--border-hairline); background: transparent; color: var(--ink-secondary); font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
 .chip.active { background: var(--btn-solid-bg); border-color: var(--btn-solid-bg); color: var(--btn-solid-ink); }
 .toggle-btn { width: 42px; height: 24px; border-radius: 99px; background: var(--border-strong); position: relative; flex-shrink: 0; transition: background 0.15s ease; }

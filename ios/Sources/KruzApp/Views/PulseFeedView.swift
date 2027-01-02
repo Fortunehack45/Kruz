@@ -270,7 +270,7 @@ struct PulseFeedView: View {
                         }
                     }
                 }
-                .presentationDetents([.medium])
+                .presentationDetents([.medium, .large])
             }
         }
         #if canImport(UIKit)

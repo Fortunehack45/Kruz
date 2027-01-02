@@ -57,6 +57,7 @@ struct SearchView: View {
     @Environment(\.kruzLayoutMode) private var layoutMode
     @State private var query = ""
     @State private var activeTab = 0
+    @State private var historyItems: [(id: String, query: String, resultType: String, targetHandle: String?, targetLabel: String?, targetAvatarUrl: String?)] = []
     @State private var peopleResults: [(id: String, name: String, handle: String, campus: String, avatarUrl: String?, verified: Bool, isOrg: Bool, isGov: Bool, isSquare: Bool, isFeatured: Bool)] = []
     @State private var followedHandles: Set<String> = []
     private let tabs = ["Top", "Posts", "Reels", "Squads", "People"]
@@ -106,6 +107,10 @@ struct SearchView: View {
                             .font(.system(size: 14.5))
                             .foregroundColor(palette.inkPrimary)
                             .onChange(of: query) { val in searchPeople(val) }
+                            .onSubmit {
+                                let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !clean.isEmpty { recordSearch(query: clean, resultType: "query") }
+                            }
                         if !query.isEmpty {
                             Button { query = "" } label: {
                                 Image(systemName: "xmark.circle.fill")
@@ -143,6 +148,76 @@ struct SearchView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         if q.isEmpty && activeTab == 0 {
+                            if !historyItems.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text("Recent")
+                                            .font(.system(size: 14.5, weight: .bold))
+                                            .foregroundColor(palette.inkPrimary)
+                                        Spacer()
+                                        Button("Clear all") {
+                                            historyItems = []
+                                            Task { _ = await KruzBackendClient.shared.clearUserSearchHistory(scope: "global") }
+                                        }
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundColor(palette.brand)
+                                    }
+                                    .padding(.horizontal, 16)
+                                    ForEach(historyItems, id: \.id) { item in
+                                        let isProfile = item.resultType == "profile" && (item.targetHandle?.isEmpty == false)
+                                        let primary = isProfile ? (item.targetLabel ?? item.query) : item.query
+                                        HStack(spacing: 11) {
+                                            Button {
+                                                if isProfile, let h = item.targetHandle {
+                                                    recordSearch(query: primary, resultType: "profile", targetHandle: h, targetLabel: primary, targetAvatarUrl: item.targetAvatarUrl)
+                                                    onOpenProfile(h)
+                                                } else {
+                                                    query = item.query
+                                                    recordSearch(query: item.query, resultType: "query")
+                                                }
+                                            } label: {
+                                                HStack(spacing: 11) {
+                                                    if isProfile {
+                                                        KruzAvatar(initials: String(primary.prefix(2)), colorHex: 0xFF4F04, avatarUrl: item.targetAvatarUrl, size: 38, isSquare: false)
+                                                    } else {
+                                                        Image(systemName: "clock")
+                                                            .font(.system(size: 14, weight: .semibold))
+                                                            .foregroundColor(palette.inkMuted)
+                                                            .frame(width: 38, height: 38)
+                                                            .background(Circle().fill(palette.bgSubtle))
+                                                    }
+                                                    VStack(alignment: .leading, spacing: 2) {
+                                                        Text(primary)
+                                                            .font(.system(size: 14, weight: isProfile ? .bold : .medium))
+                                                            .foregroundColor(palette.inkPrimary)
+                                                            .lineLimit(1)
+                                                        if isProfile, let h = item.targetHandle {
+                                                            Text("@\(h)")
+                                                                .font(.system(size: 12))
+                                                                .foregroundColor(palette.inkMuted)
+                                                                .lineLimit(1)
+                                                        }
+                                                    }
+                                                    Spacer()
+                                                }
+                                            }
+                                            .buttonStyle(.plain)
+                                            Button {
+                                                historyItems.removeAll { $0.id == item.id }
+                                                Task { _ = await KruzBackendClient.shared.deleteUserSearchItem(id: item.id) }
+                                            } label: {
+                                                Image(systemName: "xmark")
+                                                    .font(.system(size: 11, weight: .bold))
+                                                    .foregroundColor(palette.inkMuted)
+                                                    .frame(width: 28, height: 28)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                        .padding(.horizontal, 16)
+                                    }
+                                }
+                                .padding(.top, 4)
+                            }
                             Text("Explore Campus")
                                 .font(.system(size: 15, weight: .heavy))
                                 .foregroundColor(palette.inkPrimary)
@@ -163,7 +238,10 @@ struct SearchView: View {
                                 let key = person.handle.lowercased()
                                 let isFol = followedHandles.contains(key)
                                 HStack(spacing: 12) {
-                                    Button { onOpenProfile(person.handle) } label: {
+                                    Button {
+                                        recordSearch(query: person.name, resultType: "profile", targetHandle: person.handle, targetLabel: person.name, targetAvatarUrl: person.avatarUrl)
+                                        onOpenProfile(person.handle)
+                                    } label: {
                                         HStack(spacing: 12) {
                                             KruzAvatar(initials: String(person.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: person.avatarUrl, size: 42, isSquare: person.isSquare)
                                             VStack(alignment: .leading, spacing: 2) {
@@ -267,7 +345,67 @@ struct SearchView: View {
                 }
             }
             .background(palette.bgCanvas.ignoresSafeArea())
-            .onAppear { searchPeople("") }
+            .onAppear {
+                searchPeople("")
+                loadSearchHistory()
+            }
+        }
+    }
+
+    private func loadSearchHistory() {
+        Task {
+            let rows = await KruzBackendClient.shared.getUserSearchHistory(scope: "global", limit: 20)
+            let parsed = rows.compactMap { r -> (id: String, query: String, resultType: String, targetHandle: String?, targetLabel: String?, targetAvatarUrl: String?)? in
+                guard let id = r["id"] as? String, let q = r["query"] as? String, !q.isEmpty else { return nil }
+                return (
+                    id: id,
+                    query: q,
+                    resultType: (r["result_type"] as? String) ?? "query",
+                    targetHandle: r["target_handle"] as? String,
+                    targetLabel: r["target_label"] as? String,
+                    targetAvatarUrl: r["target_avatar_url"] as? String
+                )
+            }
+            await MainActor.run { historyItems = parsed }
+        }
+    }
+
+    private func recordSearch(
+        query: String,
+        resultType: String = "query",
+        targetHandle: String? = nil,
+        targetLabel: String? = nil,
+        targetAvatarUrl: String? = nil
+    ) {
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let tempId = "tmp-\(UUID().uuidString)"
+        let normQ = clean.lowercased()
+        let normH = (targetHandle ?? "").lowercased()
+        historyItems.removeAll { item in
+            if resultType == "profile" && item.resultType == "profile" {
+                return (item.targetHandle ?? "").lowercased() == normH
+            }
+            return item.resultType == resultType && item.query.lowercased() == normQ
+        }
+        historyItems.insert((tempId, clean, resultType, targetHandle, targetLabel, targetAvatarUrl), at: 0)
+        if historyItems.count > 20 { historyItems = Array(historyItems.prefix(20)) }
+        Task {
+            if let res = await KruzBackendClient.shared.recordUserSearch(
+                scope: "global",
+                query: clean,
+                resultType: resultType,
+                targetHandle: targetHandle,
+                targetLabel: targetLabel,
+                targetAvatarUrl: targetAvatarUrl
+            ), let realId = res["id"] as? String {
+                await MainActor.run {
+                    if let idx = historyItems.firstIndex(where: { $0.id == tempId }) {
+                        let old = historyItems[idx]
+                        historyItems[idx] = (realId, old.query, old.resultType, old.targetHandle, old.targetLabel, old.targetAvatarUrl)
+                    }
+                }
+            }
         }
     }
 

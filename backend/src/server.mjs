@@ -87,6 +87,117 @@ import { GIF_CATEGORIES, searchCuratedGifs } from './gifCatalog.mjs';
 
 const gifSearchCache = new Map();
 const GIF_CACHE_TTL_MS = 5 * 60 * 1000;
+const GIF_CAT_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const GIF_TAG_CACHE_TTL_MS = 10 * 60 * 1000;
+let giphyCategoriesCache = { ts: 0, categories: null };
+
+function mapGiphyObject(it, fallbackTitle, cleanCat) {
+  const imgs = it?.images || {};
+  const orig = imgs.downsized_medium || imgs.fixed_width || imgs.original || imgs.downsized;
+  const prev = imgs.fixed_width_small || imgs.fixed_width || imgs.fixed_height_small || imgs.downsized_small || orig;
+  const url = orig?.url || prev?.url || '';
+  if (!url) return null;
+  return {
+    id: String(it.id || url),
+    title: String(it.title || fallbackTitle || 'GIF').trim() || 'GIF',
+    url,
+    previewUrl: prev?.url || url,
+    width: Number(orig?.width || prev?.width || 480),
+    height: Number(orig?.height || prev?.height || 270),
+    category: cleanCat || 'trending',
+    provider: 'giphy',
+    variationCount: Number(it.variation_count || 0),
+    tags: [],
+  };
+}
+
+async function fetchGiphyCategories() {
+  const giphyKey = String(process.env.GIPHY_API_KEY || '').trim();
+  if (!giphyKey) return { ok: true, provider: 'kruz', needsGiphyKey: true, categories: GIF_CATEGORIES };
+  if (giphyCategoriesCache.categories && Date.now() - giphyCategoriesCache.ts < GIF_CAT_CACHE_TTL_MS) {
+    return { ok: true, provider: 'giphy', categories: giphyCategoriesCache.categories };
+  }
+  try {
+    const r = await fetch(
+      `https://api.giphy.com/v1/gifs/categories?api_key=${encodeURIComponent(giphyKey)}`,
+      { signal: AbortSignal.timeout(5500) },
+    );
+    if (r.ok) {
+      const json = await r.json();
+      const rows = Array.isArray(json?.data) ? json.data : [];
+      const seen = new Set(['trending', 'campus']);
+      const list = [
+        { id: 'trending', label: 'Trending' },
+        { id: 'campus', label: 'Campus' },
+      ];
+      for (const row of rows) {
+        const name = String(row?.name || '').trim();
+        const encoded = String(row?.name_encoded || name).trim().toLowerCase();
+        if (!name || !encoded || seen.has(encoded)) continue;
+        seen.add(encoded);
+        list.push({ id: encoded, label: name });
+      }
+      if (list.length > 2) {
+        giphyCategoriesCache = { ts: Date.now(), categories: list };
+        return { ok: true, provider: 'giphy', categories: list };
+      }
+    }
+  } catch {}
+  return { ok: true, provider: 'kruz', needsGiphyKey: false, categories: GIF_CATEGORIES };
+}
+
+async function fetchGiphyAutocomplete(q = '') {
+  const cleanQ = String(q || '').trim();
+  if (!cleanQ) return { ok: true, provider: 'kruz', terms: [] };
+  const cacheKey = `ac:${cleanQ.toLowerCase()}`;
+  const cached = gifSearchCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < GIF_TAG_CACHE_TTL_MS) return cached.payload;
+
+  const giphyKey = String(process.env.GIPHY_API_KEY || '').trim();
+  if (giphyKey) {
+    try {
+      const r = await fetch(
+        `https://api.giphy.com/v1/gifs/search/tags?api_key=${encodeURIComponent(giphyKey)}&q=${encodeURIComponent(cleanQ)}&limit=8`,
+        { signal: AbortSignal.timeout(4500) },
+      );
+      if (r.ok) {
+        const json = await r.json();
+        const terms = (Array.isArray(json?.data) ? json.data : [])
+          .map((t) => String(t?.name || '').trim())
+          .filter(Boolean)
+          .slice(0, 8);
+        const payload = { ok: true, provider: 'giphy', terms };
+        gifSearchCache.set(cacheKey, { ts: Date.now(), payload });
+        return payload;
+      }
+    } catch {}
+  }
+
+  const lower = cleanQ.toLowerCase();
+  const seen = new Set();
+  const terms = [];
+  for (const cat of GIF_CATEGORIES) {
+    if (cat.id !== 'trending' && cat.label.toLowerCase().includes(lower) && !seen.has(cat.label.toLowerCase())) {
+      seen.add(cat.label.toLowerCase());
+      terms.push(cat.label.toLowerCase());
+    }
+  }
+  const curated = searchCuratedGifs(cleanQ, '', 20);
+  for (const g of curated) {
+    for (const tag of g.tags || []) {
+      const tl = String(tag).toLowerCase();
+      if (tl.includes(lower) && !seen.has(tl)) {
+        seen.add(tl);
+        terms.push(tl);
+        if (terms.length >= 8) break;
+      }
+    }
+    if (terms.length >= 8) break;
+  }
+  const payload = { ok: true, provider: 'kruz', terms: terms.slice(0, 8) };
+  gifSearchCache.set(cacheKey, { ts: Date.now(), payload });
+  return payload;
+}
 
 async function fetchLiveGifs({ mode, q = '', category = '', limit = 24, pos = '' }) {
   const safeLim = Math.min(48, Math.max(1, Number(limit) || 24));
@@ -96,10 +207,46 @@ async function fetchLiveGifs({ mode, q = '', category = '', limit = 24, pos = ''
   const cached = gifSearchCache.get(cacheKey);
   if (cached && Date.now() - cached.ts < GIF_CACHE_TTL_MS) return cached.payload;
 
-  const klipyKey = String(process.env.KLIPY_API_KEY || '').trim();
   const giphyKey = String(process.env.GIPHY_API_KEY || '').trim();
+  const klipyKey = String(process.env.KLIPY_API_KEY || '').trim();
 
-  if (klipyKey) {
+  // Primary engine: GIPHY (GIFs, Stickers, & Official Animated Emoji /v2/emoji)
+  if (giphyKey) {
+    try {
+      const offset = Math.max(0, parseInt(pos, 10) || 0);
+      const queryTerm = cleanQ || (cleanCat && cleanCat !== 'trending' && cleanCat !== 'all' ? cleanCat : '');
+      let endpoint;
+      if (mode === 'emoji') {
+        endpoint = cleanQ
+          ? `https://api.giphy.com/v1/stickers/search?api_key=${encodeURIComponent(giphyKey)}&q=${encodeURIComponent(cleanQ)}&limit=${safeLim}&offset=${offset}&rating=pg-13&bundle=messaging_non_clips`
+          : `https://api.giphy.com/v2/emoji?api_key=${encodeURIComponent(giphyKey)}&limit=${safeLim}&offset=${offset}`;
+      } else if (mode === 'search' || queryTerm) {
+        endpoint = `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(giphyKey)}&q=${encodeURIComponent(queryTerm || 'reaction')}&limit=${safeLim}&offset=${offset}&rating=pg-13&bundle=messaging_non_clips`;
+      } else {
+        endpoint = `https://api.giphy.com/v1/gifs/trending?api_key=${encodeURIComponent(giphyKey)}&limit=${safeLim}&offset=${offset}&rating=pg-13&bundle=messaging_non_clips`;
+      }
+      const r = await fetch(endpoint, { signal: AbortSignal.timeout(5500) });
+      if (r.ok) {
+        const json = await r.json();
+        const rows = Array.isArray(json?.data) ? json.data : [];
+        const items = rows.map((it) => mapGiphyObject(it, cleanQ || (mode === 'emoji' ? 'Emoji' : 'GIF'), cleanCat || 'trending')).filter(Boolean);
+        const totalCount = Number(json?.pagination?.total_count || items.length);
+        const nextOff = offset + items.length;
+        const payload = {
+          ok: true,
+          provider: 'giphy',
+          items,
+          nextPos: items.length > 0 && nextOff < Math.min(totalCount, 4999) ? String(nextOff) : '',
+          totalCount,
+        };
+        gifSearchCache.set(cacheKey, { ts: Date.now(), payload });
+        return payload;
+      }
+    } catch {}
+  }
+
+  // Secondary engine: Klipy (if configured)
+  if (klipyKey && mode !== 'emoji') {
     try {
       const page = Math.max(1, parseInt(pos, 10) || 1);
       const queryTerm = cleanQ || (cleanCat && cleanCat !== 'trending' && cleanCat !== 'all' ? cleanCat : '');
@@ -123,11 +270,12 @@ async function fetchLiveGifs({ mode, q = '', category = '', limit = 24, pos = ''
             width: Number(gifObj?.width || 480),
             height: Number(gifObj?.height || 270),
             category: cleanCat || 'trending',
+            provider: 'klipy',
             tags: Array.isArray(it.tags) ? it.tags.map(String) : [],
           };
         }).filter(Boolean) : [];
         if (items.length > 0) {
-          const payload = { ok: true, provider: 'klipy', items, nextPos: json?.data?.has_next ? String(page + 1) : '' };
+          const payload = { ok: true, provider: 'klipy', items, nextPos: json?.data?.has_next ? String(page + 1) : '', totalCount: items.length };
           gifSearchCache.set(cacheKey, { ts: Date.now(), payload });
           return payload;
         }
@@ -135,46 +283,15 @@ async function fetchLiveGifs({ mode, q = '', category = '', limit = 24, pos = ''
     } catch {}
   }
 
-  if (giphyKey) {
-    try {
-      const offset = Math.max(0, parseInt(pos, 10) || 0);
-      const queryTerm = cleanQ || (cleanCat && cleanCat !== 'trending' && cleanCat !== 'all' ? cleanCat : '');
-      const endpoint = mode === 'search' || queryTerm
-        ? `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(giphyKey)}&q=${encodeURIComponent(queryTerm || 'reaction')}&limit=${safeLim}&offset=${offset}&rating=pg-13`
-        : `https://api.giphy.com/v1/gifs/trending?api_key=${encodeURIComponent(giphyKey)}&limit=${safeLim}&offset=${offset}&rating=pg-13`;
-      const r = await fetch(endpoint, { signal: AbortSignal.timeout(5500) });
-      if (r.ok) {
-        const json = await r.json();
-        const rows = Array.isArray(json?.data) ? json.data : [];
-        const items = rows.map((it) => {
-          const orig = it?.images?.downsized_medium || it?.images?.original;
-          const prev = it?.images?.fixed_width_small || it?.images?.fixed_width || orig;
-          const url = orig?.url || '';
-          if (!url) return null;
-          return {
-            id: String(it.id || url),
-            title: String(it.title || cleanQ || 'GIF'),
-            url,
-            previewUrl: prev?.url || url,
-            width: Number(orig?.width || 480),
-            height: Number(orig?.height || 270),
-            category: cleanCat || 'trending',
-            tags: [],
-          };
-        }).filter(Boolean);
-        if (items.length > 0) {
-          const total = Number(json?.pagination?.total_count || 0);
-          const nextOff = offset + items.length;
-          const payload = { ok: true, provider: 'giphy', items, nextPos: nextOff < total ? String(nextOff) : '' };
-          gifSearchCache.set(cacheKey, { ts: Date.now(), payload });
-          return payload;
-        }
-      }
-    } catch {}
-  }
-
-  const curated = searchCuratedGifs(cleanQ, cleanCat || (mode === 'trending' ? 'trending' : ''), safeLim);
-  const payload = { ok: true, provider: 'kruz', items: curated, nextPos: '' };
+  const curated = searchCuratedGifs(cleanQ, mode === 'emoji' ? 'reactions' : (cleanCat || (mode === 'trending' ? 'trending' : '')), safeLim);
+  const payload = {
+    ok: true,
+    provider: 'kruz',
+    needsGiphyKey: !giphyKey,
+    items: curated,
+    nextPos: '',
+    totalCount: curated.length,
+  };
   gifSearchCache.set(cacheKey, { ts: Date.now(), payload });
   return payload;
 }
@@ -4532,11 +4649,28 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
     }
 
-    // ─── v109 GIFs & Discord-style Custom Static/Animated Emojis ─────────────
+    // ─── v109/v110 GIPHY GIFs, Animated Emojis & Discord-style Custom Emojis ──
     if (req.method === 'GET' && url.pathname === '/v1/gifs/categories') {
-      return sendJson(req, res, 200, { ok: true, categories: GIF_CATEGORIES }, {
-        'Cache-Control': 'public, max-age=3600',
+      const result = await fetchGiphyCategories();
+      return sendJson(req, res, 200, result, {
+        'Cache-Control': 'public, max-age=1800',
       });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/gifs/autocomplete') {
+      const q = String(url.searchParams.get('q') || '').trim();
+      const result = await fetchGiphyAutocomplete(q);
+      return sendJson(req, res, 200, result, {
+        'Cache-Control': 'public, max-age=300',
+      });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/gifs/emoji') {
+      const q = String(url.searchParams.get('q') || '').trim();
+      const limit = Math.min(48, Math.max(1, Number(url.searchParams.get('limit') || 28)));
+      const pos = String(url.searchParams.get('pos') || '').trim();
+      const result = await fetchLiveGifs({ mode: 'emoji', q, limit, pos });
+      return sendJson(req, res, 200, result, { 'Cache-Control': 'public, max-age=120' });
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/gifs/trending') {

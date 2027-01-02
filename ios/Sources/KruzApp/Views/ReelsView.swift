@@ -425,7 +425,7 @@ struct ReelsView: View {
                 }
                 .padding(20)
                 .background(palette.sheetBg.ignoresSafeArea())
-                .presentationDetents([.height(230)])
+                .presentationDetents([.height(260), .medium])
             }
         }
     }

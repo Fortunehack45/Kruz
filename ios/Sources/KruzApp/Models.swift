@@ -1126,6 +1126,8 @@ public struct ChatThreadItem: Identifiable, Hashable {
     public var unread: Int
     public var memberCount: Int = 0
     public var pinned: Bool = false
+    public var lastActivityAtMs: Int64 = 0
+    public var pinnedAtMs: Int64 = 0
     public var muted: Bool = false
     public var pinnedMessageIds: [String] = []
     public var isGlobalSquare: Bool = false

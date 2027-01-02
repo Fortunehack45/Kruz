@@ -382,7 +382,7 @@ public struct KruzRichEmojiText: View {
                     case .text(_, let s):
                         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !t.isEmpty {
-                            Text(t).font(.system(size: 36))
+                            Text(t).font(.system(size: 42))
                         }
                     }
                 }
@@ -483,7 +483,7 @@ public struct KruzEmojiInspectorSheet: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(hex: 0x0E1015).ignoresSafeArea())
-        .presentationDetents([.height(300)])
+        .presentationDetents([.height(320), .medium])
     }
 }
 
@@ -500,6 +500,7 @@ public struct KruzGifAndEmojiPickerSheet: View {
     @State private var searchQuery: String = ""
     @State private var gifs: [KruzGifItem] = []
     @State private var loadingGifs = false
+    @State private var giphyEmojis: [KruzGifItem] = []
     @State private var showStudio = false
     @ObservedObject private var store = KruzCustomEmojiStore.shared
 
@@ -537,22 +538,23 @@ public struct KruzGifAndEmojiPickerSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
 
-                if activeTab == "gif" || activeTab == "custom" {
-                    TextField(activeTab == "gif" ? "Search GIFs..." : "Search custom emojis...", text: $searchQuery)
-                        .textFieldStyle(.plain)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(Color.white.opacity(0.07))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 10)
-                        .onChange(of: searchQuery) { newQ in
-                            if activeTab == "gif" {
-                                Task { await loadGifs(query: newQ) }
-                            }
+                TextField(
+                    activeTab == "gif" ? "Search GIFs..." : (activeTab == "custom" ? "Search custom emojis..." : "Search all emojis..."),
+                    text: $searchQuery
+                )
+                    .textFieldStyle(.plain)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color.white.opacity(0.07))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .onChange(of: searchQuery) { newQ in
+                        if activeTab == "gif" {
+                            Task { await loadGifs(query: newQ) }
                         }
-                }
+                    }
 
                 ScrollView {
                     if activeTab == "gif" {
@@ -597,44 +599,99 @@ public struct KruzGifAndEmojiPickerSheet: View {
                                 if !acc.contains(where: { $0.id == e.id }) { acc.append(e) }
                             }
                             .filter { q.isEmpty || $0.shortcode.lowercased().contains(q) }
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 5), spacing: 12) {
-                            ForEach(all) { em in
-                                Button {
-                                    onSelectEmoji(KruzEmojiTokens.format(em))
-                                    Task { _ = await KruzBackendClient.shared.incrementCustomEmojiUsage(emojiId: em.id) }
-                                    dismiss()
-                                } label: {
-                                    VStack(spacing: 4) {
-                                        #if canImport(UIKit)
-                                        KruzAnimatedGifView(urlString: em.imageUrl, contentMode: .scaleAspectFit)
-                                            .frame(width: 40, height: 40)
-                                        #else
-                                        AsyncImage(url: URL(string: em.imageUrl)) { $0.resizable().scaledToFit() } placeholder: { Color.white.opacity(0.06) }
-                                            .frame(width: 40, height: 40)
-                                        #endif
-                                        Text(":\(em.shortcode):")
-                                            .font(.system(size: 9))
-                                            .foregroundColor(.white.opacity(0.55))
-                                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 14) {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 5), spacing: 12) {
+                                ForEach(all) { em in
+                                    Button {
+                                        onSelectEmoji(KruzEmojiTokens.format(em))
+                                        Task { _ = await KruzBackendClient.shared.incrementCustomEmojiUsage(emojiId: em.id) }
+                                        dismiss()
+                                    } label: {
+                                        VStack(spacing: 4) {
+                                            #if canImport(UIKit)
+                                            KruzAnimatedGifView(urlString: em.imageUrl, contentMode: .scaleAspectFit)
+                                                .frame(width: 40, height: 40)
+                                            #else
+                                            AsyncImage(url: URL(string: em.imageUrl)) { $0.resizable().scaledToFit() } placeholder: { Color.white.opacity(0.06) }
+                                                .frame(width: 40, height: 40)
+                                            #endif
+                                            Text(":\(em.shortcode):")
+                                                .font(.system(size: 9))
+                                                .foregroundColor(.white.opacity(0.55))
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            if !giphyEmojis.isEmpty {
+                                Text("ANIMATED EMOJI · GIPHY")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(.white.opacity(0.55))
+                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 10) {
+                                    ForEach(giphyEmojis) { g in
+                                        Button {
+                                            if allowGif {
+                                                onSelectGif(g)
+                                                dismiss()
+                                            }
+                                        } label: {
+                                            #if canImport(UIKit)
+                                            KruzAnimatedGifView(urlString: g.previewUrl ?? g.url, contentMode: .scaleAspectFit)
+                                                .frame(width: 44, height: 44)
+                                            #else
+                                            AsyncImage(url: URL(string: g.previewUrl ?? g.url)) { $0.resizable().scaledToFit() } placeholder: { Color.white.opacity(0.06) }
+                                                .frame(width: 44, height: 44)
+                                            #endif
+                                        }
+                                        .buttonStyle(.plain)
                                     }
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                         .padding(16)
                     } else {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 14) {
-                            ForEach(standardEmojis, id: \.self) { em in
-                                Button {
-                                    onSelectEmoji(em)
-                                    dismiss()
-                                } label: {
-                                    Text(em).font(.system(size: 28))
-                                }
-                                .buttonStyle(.plain)
-                            }
+                        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        let cats = KruzEmojiCatalogIOS.shared.categories.compactMap { cat -> KruzEmojiCatalogIOS.Category? in
+                            let filtered = q.isEmpty ? cat.items : cat.items.filter { $0.name.contains(q) || $0.emoji == q }
+                            return filtered.isEmpty ? nil : KruzEmojiCatalogIOS.Category(id: cat.id, label: cat.label, items: filtered)
                         }
-                        .padding(16)
+                        if cats.isEmpty {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 14) {
+                                ForEach(standardEmojis, id: \.self) { em in
+                                    Button {
+                                        onSelectEmoji(em)
+                                        dismiss()
+                                    } label: {
+                                        Text(em).font(.system(size: 28))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(16)
+                        } else {
+                            VStack(alignment: .leading, spacing: 14) {
+                                ForEach(cats) { cat in
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text(cat.label.uppercased())
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(.white.opacity(0.55))
+                                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 8), spacing: 10) {
+                                            ForEach(cat.items, id: \.emoji) { entry in
+                                                Button {
+                                                    onSelectEmoji(entry.emoji)
+                                                    dismiss()
+                                                } label: {
+                                                    Text(entry.emoji).font(.system(size: 26))
+                                                }
+                                                .buttonStyle(.plain)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(16)
+                        }
                     }
                 }
             }
@@ -649,10 +706,15 @@ public struct KruzGifAndEmojiPickerSheet: View {
             .task {
                 await store.ensureHydrated()
                 if activeTab == "gif" { await loadGifs(query: "") }
+                if giphyEmojis.isEmpty {
+                    giphyEmojis = await KruzBackendClient.shared.fetchGiphyEmojis()
+                }
             }
             .onChange(of: activeTab) { tab in
                 if tab == "gif" && gifs.isEmpty {
                     Task { await loadGifs(query: searchQuery) }
+                } else if tab == "custom" && giphyEmojis.isEmpty {
+                    Task { giphyEmojis = await KruzBackendClient.shared.fetchGiphyEmojis(query: searchQuery) }
                 }
             }
         }
@@ -680,5 +742,42 @@ public struct KruzGifAndEmojiPickerSheet: View {
         loadingGifs = true
         gifs = await KruzBackendClient.shared.fetchGifs(query: query)
         loadingGifs = false
+    }
+}
+
+private final class KruzEmojiCatalogIOS {
+    struct Entry {
+        let emoji: String
+        let name: String
+    }
+    struct Category: Identifiable {
+        let id: String
+        let label: String
+        let items: [Entry]
+    }
+
+    static let shared = KruzEmojiCatalogIOS()
+    let categories: [Category]
+
+    private init() {
+        var loaded: [Category] = []
+        if let url = Bundle.module.url(forResource: "kruz_emojis", withExtension: "json"),
+           let data = try? Data(contentsOf: url),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let rawCats = root["c"] as? [[String: Any]] {
+            for rc in rawCats {
+                guard let id = rc["id"] as? String,
+                      let label = rc["label"] as? String,
+                      let rows = rc["i"] as? [[Any]] else { continue }
+                let entries = rows.compactMap { arr -> Entry? in
+                    guard arr.count >= 2, let em = arr[0] as? String, let name = arr[1] as? String else { return nil }
+                    return Entry(emoji: em, name: name)
+                }
+                if !entries.isEmpty {
+                    loaded.append(Category(id: id, label: label, items: entries))
+                }
+            }
+        }
+        self.categories = loaded
     }
 }

@@ -695,9 +695,15 @@ fun KruzSwitch(
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current
+    val offTrack = if (p.isDark) Color(0xFF2E3340) else Color(0xFFD2D5DF)
+    val offBorder = if (p.isDark) Color(0x33FFFFFF) else Color(0x1F000000)
     val trackColor by animateColorAsState(
-        targetValue = if (checked) p.brand else Color(0xFF3A3A3C),
+        targetValue = if (checked) p.brand else offTrack,
         label = "kruzSwitchTrack",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (checked) Color.Transparent else offBorder,
+        label = "kruzSwitchBorder",
     )
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 18.dp else 0.dp,
@@ -710,6 +716,7 @@ fun KruzSwitch(
             .height(24.dp)
             .clip(CircleShape)
             .background(trackColor)
+            .border(1.dp, borderColor, CircleShape)
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },

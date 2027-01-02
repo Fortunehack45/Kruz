@@ -226,14 +226,21 @@ struct KruzStoryViewerOverlay: View {
 
                     // Text Overlay
                     if !s.textOverlay.isEmpty {
-                        Text(s.textOverlay)
-                            .font(.system(size: 22, weight: .heavy))
-                            .foregroundColor(s.textStyle == 1 ? .black : .white)
+                        let pill = max(0, s.textStyle) % 3
+                        let fontIdx = (max(0, s.textStyle) / 3) % 5
+                        let displayText = fontIdx == 4 ? s.textOverlay.uppercased() : s.textOverlay
+                        let fontDesign: Font.Design = fontIdx == 1 ? .serif : (fontIdx == 2 ? .monospaced : .default)
+                        let fontWeight: Font.Weight = fontIdx == 4 ? .black : (fontIdx == 0 ? .heavy : .bold)
+                        Text(displayText)
+                            .font(.system(size: 22, weight: fontWeight, design: fontDesign))
+                            .italic(fontIdx == 3)
+                            .tracking(fontIdx == 4 ? 1.2 : 0)
+                            .foregroundColor(pill == 1 ? .black : .white)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 8)
                             .background(
-                                s.textStyle == 1 ? Color.white : (s.textStyle == 2 ? palette.brand : Color.clear)
+                                pill == 1 ? Color.white : (pill == 2 ? palette.brand : Color.clear)
                             )
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                             .padding(.horizontal, 24)
@@ -515,7 +522,7 @@ struct KruzStoryViewerOverlay: View {
                         .navigationTitle("Story Viewers")
                         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showViewers = false } } }
                     }
-                    .presentationDetents([.medium])
+                    .presentationDetents([.medium, .large])
                 }
             } else {
                 Color.clear.onAppear { onClose() }

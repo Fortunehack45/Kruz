@@ -1320,14 +1320,25 @@ public enum KruzSupabaseDataService {
 
     // MARK: - Chats Hydration & Parsing
 
+    private static func parseIsoMillis(_ raw: String?) -> Int64 {
+        guard let raw, !raw.isEmpty else { return 0 }
+        let f1 = ISO8601DateFormatter()
+        f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f1.date(from: raw) { return Int64(d.timeIntervalSince1970 * 1000.0) }
+        let f2 = ISO8601DateFormatter()
+        f2.formatOptions = [.withInternetDateTime]
+        if let d = f2.date(from: raw) { return Int64(d.timeIntervalSince1970 * 1000.0) }
+        return 0
+    }
+
     public static func hydrateChats(uid: String) async -> [ChatThreadItem] {
         let client = KruzBackendClient.shared
         _ = await client.ensureTheSquareMembership()
-        let memberships = await client.fetchTable("conversation_members", query: "select=conversation_id,unread_count,role,pinned,muted,snoozed_until,muted_until,notify_member_joins&user_id=eq.\(uid)")
+        let memberships = await client.fetchTable("conversation_members", query: "select=conversation_id,unread_count,role,pinned,pinned_at,muted,snoozed_until,muted_until,notify_member_joins&user_id=eq.\(uid)")
         let convIds = memberships.compactMap { optStr($0, "conversation_id") }
         guard !convIds.isEmpty else { return [] }
         let inList = convIds.joined(separator: ",")
-        async let convsReq = client.fetchTable("conversations", query: "select=id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,is_global_square,slow_mode_seconds,is_read_only,members_count,created_by&id=in.(\(inList))")
+        async let convsReq = client.fetchTable("conversations", query: "select=id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,is_global_square,slow_mode_seconds,is_read_only,members_count,created_by,last_message_at,updated_at,created_at&id=in.(\(inList))")
         async let membersReq = client.fetchTable("conversation_members", query: "select=conversation_id,user_id,role&conversation_id=in.(\(inList))")
         async let msgsReq = client.fetchTable("messages", query: "select=id,conversation_id,sender_id,body,media_url,media_type,is_voice_note,voice_duration,attachment,story_reply,reply_to_id,edited_at,unsent_at,status,created_at&conversation_id=in.(\(inList))&order=created_at.desc&limit=500")
         async let pinsReq = client.fetchTable("pinned_messages", query: "select=conversation_id,message_id&conversation_id=in.(\(inList))&order=pinned_at.desc")
@@ -1409,6 +1420,8 @@ public enum KruzSupabaseDataService {
                 unread: optInt(mem, "unread_count"),
                 memberCount: optInt(c, "members_count"),
                 pinned: optBool(mem, "pinned"),
+                lastActivityAtMs: parseIsoMillis(optStr(c, "last_message_at") ?? optStr(c, "updated_at") ?? optStr(c, "created_at")),
+                pinnedAtMs: parseIsoMillis(optStr(mem, "pinned_at")),
                 muted: optBool(mem, "muted"),
                 pinnedMessageIds: pinsByConv[cid] ?? [],
                 isGlobalSquare: optBool(c, "is_global_square"),

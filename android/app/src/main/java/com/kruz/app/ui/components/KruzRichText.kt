@@ -4,6 +4,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,9 +14,11 @@ import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.TextLayoutResult
 import com.kruz.app.model.CustomEmojiItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -145,6 +148,9 @@ fun KruzRichText(
 
     val hasCustomEmoji = remember(text) { CUSTOM_EMOJI_TOKEN_REGEX.containsMatchIn(text) }
 
+    val unicodeMatches = remember(text) { findUnicodeEmojis(text) }
+    val hasUnicodeEmoji = unicodeMatches.isNotEmpty()
+
     LaunchedEffect(text, hasCustomEmoji) {
         if (hasCustomEmoji) {
             CUSTOM_EMOJI_TOKEN_REGEX.findAll(text).forEach { m ->
@@ -157,7 +163,7 @@ fun KruzRichText(
         KruzEmojiInspectorDialog(emoji = target, onDismiss = { inspectedEmoji = null })
     }
 
-    // Jumbo mode for 1-3 emoji-only chat messages
+    // Jumbo mode for 1-3 emoji-only chat messages (Telegram/Apple style)
     if (jumboIfEmojiOnly && isEmojiOnlyShortMessage(text)) {
         val parts = remember(text) {
             buildList<Pair<Boolean, String>> {
@@ -194,77 +200,180 @@ fun KruzRichText(
                         Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(p.bgSubtle))
                     }
                 } else {
-                    Text(value, fontSize = 36.sp, lineHeight = 42.sp)
+                    val uMatches = remember(value) { findUnicodeEmojis(value) }
+                    if (uMatches.isNotEmpty()) {
+                        var cursor = 0
+                        uMatches.forEach { um ->
+                            if (um.start > cursor) {
+                                val mid = value.substring(cursor, um.start).trim()
+                                if (mid.isNotEmpty()) Text(mid, fontSize = 36.sp, lineHeight = 42.sp, color = baseColor)
+                            }
+                            KruzAppleEmoji(emoji = um.emoji, size = 44.dp)
+                            cursor = um.end
+                        }
+                        if (cursor < value.length) {
+                            val rem = value.substring(cursor).trim()
+                            if (rem.isNotEmpty()) Text(rem, fontSize = 36.sp, lineHeight = 42.sp, color = baseColor)
+                        }
+                    } else {
+                        Text(value, fontSize = 36.sp, lineHeight = 42.sp, color = baseColor)
+                    }
                 }
             }
         }
         return
     }
 
-    if (hasCustomEmoji) {
-        val inlineContent = remember(emojiMap, text) {
+    if (hasCustomEmoji || hasUnicodeEmoji) {
+        val emojiPlaceholderSize = (fontSize.value * 1.18f).sp
+        val inlineContent = remember(emojiMap, text, emojiPlaceholderSize) {
             val map = LinkedHashMap<String, InlineTextContent>()
-            CUSTOM_EMOJI_TOKEN_REGEX.findAll(text).forEach { m ->
-                val id = m.groupValues[3].lowercase()
-                val sc = m.groupValues[2]
-                val item = emojiMap[id]
-                val key = "ce_$id"
+            if (hasCustomEmoji) {
+                CUSTOM_EMOJI_TOKEN_REGEX.findAll(text).forEach { m ->
+                    val id = m.groupValues[3].lowercase()
+                    val sc = m.groupValues[2]
+                    val item = emojiMap[id]
+                    val key = "ce_$id"
+                    if (!map.containsKey(key)) {
+                        map[key] = InlineTextContent(
+                            Placeholder(width = 22.sp, height = 22.sp, placeholderVerticalAlign = PlaceholderVerticalAlign.Center),
+                        ) {
+                            if (item != null) {
+                                KruzMediaImage(
+                                    resId = null,
+                                    url = item.imageUrl,
+                                    contentDescription = ":$sc:",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize().clickable { inspectedEmoji = item },
+                                )
+                            } else {
+                                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(4.dp)).background(p.bgSubtle))
+                            }
+                        }
+                    }
+                }
+            }
+            unicodeMatches.forEach { um ->
+                val key = "ae_${emojiToAppleCodepoint(um.emoji)}"
                 if (!map.containsKey(key)) {
                     map[key] = InlineTextContent(
-                        Placeholder(width = 22.sp, height = 22.sp, placeholderVerticalAlign = PlaceholderVerticalAlign.Center),
+                        Placeholder(
+                            width = emojiPlaceholderSize,
+                            height = emojiPlaceholderSize,
+                            placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
+                        ),
                     ) {
-                        if (item != null) {
-                            KruzMediaImage(
-                                resId = null,
-                                url = item.imageUrl,
-                                contentDescription = ":$sc:",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize().clickable { inspectedEmoji = item },
-                            )
-                        } else {
-                            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(4.dp)).background(p.bgSubtle))
-                        }
+                        KruzAppleEmoji(emoji = um.emoji, size = androidx.compose.ui.unit.Dp((fontSize.value * 1.18f)))
                     }
                 }
             }
             map
         }
-        val annotatedEmoji = remember(text, p.brand) {
+        val annotatedEmoji = remember(text, p.brand, unicodeMatches) {
             buildAnnotatedString {
-                var idx = 0
-                CUSTOM_EMOJI_TOKEN_REGEX.findAll(text).forEach { m ->
-                    if (m.range.first > idx) {
-                        val chunk = text.substring(idx, m.range.first)
-                        val startOffset = length
-                        append(chunk)
-                        RICH_TOKEN_REGEX.findAll(chunk).forEach { rm ->
-                            val g = rm.groups[2] ?: return@forEach
-                            addStyle(
-                                SpanStyle(color = p.brand, fontWeight = FontWeight.SemiBold),
-                                start = startOffset + g.range.first,
-                                end = startOffset + g.range.last + 1,
-                            )
-                        }
+                data class SpanToken(
+                    val start: Int,
+                    val end: Int,
+                    val isCustom: Boolean,
+                    val key: String,
+                    val altText: String,
+                )
+                val customTokens = if (hasCustomEmoji) {
+                    CUSTOM_EMOJI_TOKEN_REGEX.findAll(text).map { m ->
+                        SpanToken(
+                            start = m.range.first,
+                            end = m.range.last + 1,
+                            isCustom = true,
+                            key = "ce_${m.groupValues[3].lowercase()}",
+                            altText = ":${m.groupValues[2]}:",
+                        )
+                    }.toList()
+                } else emptyList()
+
+                val merged = ArrayList<SpanToken>(customTokens.size + unicodeMatches.size)
+                merged.addAll(customTokens)
+                unicodeMatches.forEach { um ->
+                    val overlapsCustom = customTokens.any { um.start < it.end && um.end > it.start }
+                    if (!overlapsCustom) {
+                        merged.add(
+                            SpanToken(
+                                start = um.start,
+                                end = um.end,
+                                isCustom = false,
+                                key = "ae_${emojiToAppleCodepoint(um.emoji)}",
+                                altText = um.emoji,
+                            ),
+                        )
                     }
-                    val id = m.groupValues[3].lowercase()
-                    appendInlineContent("ce_$id", ":${m.groupValues[2]}:")
-                    idx = m.range.last + 1
                 }
-                if (idx < text.length) {
-                    val chunk = text.substring(idx)
+                merged.sortBy { it.start }
+
+                fun appendStyledChunk(chunk: String) {
                     val startOffset = length
                     append(chunk)
                     RICH_TOKEN_REGEX.findAll(chunk).forEach { rm ->
                         val g = rm.groups[2] ?: return@forEach
+                        val token = g.value
+                        val s = startOffset + g.range.first
+                        val e = startOffset + g.range.last + 1
                         addStyle(
                             SpanStyle(color = p.brand, fontWeight = FontWeight.SemiBold),
-                            start = startOffset + g.range.first,
-                            end = startOffset + g.range.last + 1,
+                            start = s,
+                            end = e,
                         )
+                        if (token.startsWith("http://", ignoreCase = true) || token.startsWith("https://", ignoreCase = true)) {
+                            addStringAnnotation("URL", token, s, e)
+                        } else if (token.startsWith("@")) {
+                            addStringAnnotation("MENTION", token.drop(1), s, e)
+                        } else if (token.startsWith("#")) {
+                            addStringAnnotation("HASHTAG", token.drop(1), s, e)
+                        } else if (token.startsWith("k/", ignoreCase = true)) {
+                            addStringAnnotation("COMMUNITY", token.lowercase(), s, e)
+                        }
                     }
+                }
+
+                var idx = 0
+                for (tok in merged) {
+                    if (tok.start < idx) continue
+                    if (tok.start > idx) {
+                        appendStyledChunk(text.substring(idx, tok.start))
+                    }
+                    appendInlineContent(tok.key, tok.altText)
+                    idx = tok.end
+                }
+                if (idx < text.length) {
+                    appendStyledChunk(text.substring(idx))
                 }
             }
         }
+        val hasInlineLinks = annotatedEmoji.getStringAnnotations("URL", 0, annotatedEmoji.length).isNotEmpty()
+        val needsTapHandler = onMentionClick != null || onHashtagClick != null || onCommunityClick != null || onUrlClick != null || onTextClick != null || hasInlineLinks
+        var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+        val clickMod = if (needsTapHandler) {
+            Modifier.pointerInput(annotatedEmoji, onMentionClick, onHashtagClick, onCommunityClick, onUrlClick, onTextClick) {
+                detectTapGestures { pos ->
+                    val offset = layoutResult?.getOffsetForPosition(pos) ?: return@detectTapGestures
+                    annotatedEmoji.getStringAnnotations("URL", offset, offset).firstOrNull()?.let {
+                        if (onUrlClick != null) onUrlClick(it.item) else openBrowser(it.item)
+                        return@detectTapGestures
+                    }
+                    annotatedEmoji.getStringAnnotations("MENTION", offset, offset).firstOrNull()?.let {
+                        onMentionClick?.invoke(it.item)
+                        return@detectTapGestures
+                    }
+                    annotatedEmoji.getStringAnnotations("COMMUNITY", offset, offset).firstOrNull()?.let {
+                        onCommunityClick?.invoke(it.item)
+                        return@detectTapGestures
+                    }
+                    annotatedEmoji.getStringAnnotations("HASHTAG", offset, offset).firstOrNull()?.let {
+                        onHashtagClick?.invoke(it.item)
+                        return@detectTapGestures
+                    }
+                    onTextClick?.invoke()
+                }
+            }
+        } else Modifier
         Text(
             text = annotatedEmoji,
             inlineContent = inlineContent,
@@ -274,7 +383,8 @@ fun KruzRichText(
             fontWeight = fontWeight,
             maxLines = maxLines,
             overflow = overflow,
-            modifier = modifier.then(if (onTextClick != null) Modifier.clickable(onClick = onTextClick) else Modifier),
+            onTextLayout = { layoutResult = it },
+            modifier = modifier.then(clickMod),
         )
         return
     }

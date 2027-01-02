@@ -48,11 +48,11 @@ const STORY_LOCATIONS = [
   'Kano City',
 ];
 
-const STORY_FONTS: { id: number; label: string; family: string; weight: number }[] = [
+const STORY_FONTS: { id: number; label: string; family: string; weight: number; fontStyle?: 'italic' | 'normal' }[] = [
   { id: 0, label: 'Modern', family: 'inherit', weight: 800 },
   { id: 1, label: 'Classic', family: 'Georgia, serif', weight: 700 },
   { id: 2, label: 'Mono', family: 'ui-monospace, SFMono-Regular, Menlo, monospace', weight: 700 },
-  { id: 3, label: 'Script', family: '"Brush Script MT", "Segoe Script", cursive', weight: 700 },
+  { id: 3, label: 'Script', family: '"Brush Script MT", "Segoe Script", cursive', weight: 700, fontStyle: 'italic' },
   { id: 4, label: 'Strong', family: 'Impact, "Arial Black", sans-serif', weight: 900 },
 ];
 
@@ -441,7 +441,7 @@ export function StoryViewerModal({
             const packed = slide.textStyle || 0;
             const fSpec = STORY_FONTS[Math.floor(packed / 3) % STORY_FONTS.length];
             return (
-              <div style={{ fontSize: 25, lineHeight: 1.32, fontFamily: fSpec.family, fontWeight: fSpec.weight, letterSpacing: fSpec.id === 4 ? '0.03em' : undefined, textTransform: fSpec.id === 4 ? 'uppercase' : undefined }}>
+              <div style={{ fontSize: 25, lineHeight: 1.32, fontFamily: fSpec.family, fontWeight: fSpec.weight, fontStyle: fSpec.fontStyle, letterSpacing: fSpec.id === 4 ? '0.04em' : undefined, textTransform: fSpec.id === 4 ? 'uppercase' : undefined }}>
                 {slide.caption}
               </div>
             );
@@ -503,13 +503,14 @@ export function StoryViewerModal({
               <div
                 style={{
                   position: 'absolute',
-                  left: '50%',
-                  top: '42%',
+                  left: `${50 + (slide.textOffsetX || 0) * 100}%`,
+                  top: `${50 + (slide.textOffsetY || 0) * 100}%`,
                   transform: 'translate(-50%, -50%)',
                   fontSize: 22,
                   fontFamily: fontSpec.family,
                   fontWeight: fontSpec.weight,
-                  letterSpacing: fontSpec.id === 4 ? '0.03em' : undefined,
+                  fontStyle: fontSpec.fontStyle,
+                  letterSpacing: fontSpec.id === 4 ? '0.04em' : undefined,
                   textTransform: fontSpec.id === 4 ? 'uppercase' : undefined,
                   textAlign: 'center',
                   padding: pill ? '7px 14px' : '0 20px',
@@ -1297,24 +1298,62 @@ export function StoryComposerModal({
       </div>
 
       <div style={{ position: 'relative', zIndex: 5, flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '0 26px', gap: 12, marginTop: -44 }}>
-        {mode === 'text' ? (
-          <textarea
-            value={caption}
-            maxLength={160}
-            rows={3}
-            onChange={(e) => setCaption(e.target.value)}
-            placeholder="Share a moment..."
-            style={{ width: '100%', background: 'transparent', border: 'none', outline: 'none', color: '#fff', fontSize: 24, fontWeight: 800, textAlign: 'center', resize: 'none', caretColor: '#FF4F04' }}
-          />
-        ) : editingOverlay ? (
-          <input
-            value={textOverlay}
-            maxLength={80}
-            onChange={(e) => setTextOverlay(e.target.value)}
-            placeholder="Type overlay text..."
-            style={{ borderRadius: 12, background: 'rgba(10,11,14,0.72)', border: 'none', outline: 'none', color: '#fff', fontSize: 20, fontWeight: 800, textAlign: 'center', padding: '8px 14px', caretColor: '#FF4F04' }}
-          />
-        ) : textOverlay ? (() => {
+        {mode === 'text' ? (() => {
+          const fSpec = STORY_FONTS[Math.floor(textStyle / 3) % STORY_FONTS.length];
+          return (
+            <textarea
+              value={caption}
+              maxLength={160}
+              rows={3}
+              onChange={(e) => setCaption(e.target.value)}
+              placeholder={fSpec.id === 4 ? 'SHARE A MOMENT...' : 'Share a moment...'}
+              style={{
+                width: '100%',
+                background: 'transparent',
+                border: 'none',
+                outline: 'none',
+                color: '#fff',
+                fontSize: 25,
+                lineHeight: 1.32,
+                fontFamily: fSpec.family,
+                fontWeight: fSpec.weight,
+                fontStyle: fSpec.fontStyle,
+                letterSpacing: fSpec.id === 4 ? '0.04em' : undefined,
+                textTransform: fSpec.id === 4 ? 'uppercase' : undefined,
+                textAlign: 'center',
+                resize: 'none',
+                caretColor: '#FF4F04',
+              }}
+            />
+          );
+        })() : editingOverlay ? (() => {
+          const fSpec = STORY_FONTS[Math.floor(textStyle / 3) % STORY_FONTS.length];
+          const pill = textStyle % 3;
+          return (
+            <input
+              value={textOverlay}
+              maxLength={80}
+              onChange={(e) => setTextOverlay(e.target.value)}
+              placeholder={fSpec.id === 4 ? 'TYPE OVERLAY TEXT...' : 'Type overlay text...'}
+              style={{
+                borderRadius: 12,
+                background: pill === 1 ? '#FFFFFF' : pill === 2 ? '#FF4F04' : 'rgba(10,11,14,0.72)',
+                border: 'none',
+                outline: 'none',
+                color: pill === 1 ? '#121216' : '#fff',
+                fontSize: 22,
+                fontFamily: fSpec.family,
+                fontWeight: fSpec.weight,
+                fontStyle: fSpec.fontStyle,
+                letterSpacing: fSpec.id === 4 ? '0.04em' : undefined,
+                textTransform: fSpec.id === 4 ? 'uppercase' : undefined,
+                textAlign: 'center',
+                padding: '8px 14px',
+                caretColor: '#FF4F04',
+              }}
+            />
+          );
+        })() : textOverlay ? (() => {
           const pill = textStyle % 3;
           const fSpec = STORY_FONTS[Math.floor(textStyle / 3) % STORY_FONTS.length];
           return (
@@ -1327,7 +1366,8 @@ export function StoryComposerModal({
                 fontSize: 22,
                 fontFamily: fSpec.family,
                 fontWeight: fSpec.weight,
-                letterSpacing: fSpec.id === 4 ? '0.03em' : undefined,
+                fontStyle: fSpec.fontStyle,
+                letterSpacing: fSpec.id === 4 ? '0.04em' : undefined,
                 textTransform: fSpec.id === 4 ? 'uppercase' : undefined,
                 background: pill === 1 ? '#FFFFFF' : pill === 2 ? '#FF4F04' : 'transparent',
                 color: pill === 1 ? '#121216' : '#FFFFFF',

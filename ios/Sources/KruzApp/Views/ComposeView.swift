@@ -438,7 +438,7 @@ struct ComposeView: View {
                     }
                 }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showReminderSheet) {
             NavigationStack {
@@ -463,7 +463,7 @@ struct ComposeView: View {
                     }
                 }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
         }
         .fullScreenCover(isPresented: $showDraftsSheet) {
             NavigationStack {

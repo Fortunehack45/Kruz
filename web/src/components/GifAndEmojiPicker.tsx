@@ -1,8 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
-import { MagnifyingGlass, Plus, Smiley, Sparkle, Trash, X } from '@phosphor-icons/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Buildings,
+  Clock,
+  Flag,
+  Heart,
+  Lightbulb,
+  Lightning,
+  MagnifyingGlass,
+  Plus,
+  Smiley,
+  Sparkle,
+  Trash,
+  UsersThree,
+  X,
+} from '@phosphor-icons/react';
+import emojiCatalogRaw from '../data/kruzEmojis.json';
 import {
   deleteCustomEmoji,
-  fetchGifs,
+  fetchGifAutocomplete,
+  fetchGifCategories,
+  fetchGifsPage,
+  fetchGiphyEmojis,
   formatCustomEmojiToken,
   getRecentGifs,
   getRecentStandardEmojis,
@@ -10,28 +28,54 @@ import {
   saveRecentStandardEmoji,
   useCustomEmojis,
   type CustomEmojiItem,
+  type KruzGifCategory,
   type KruzGifItem,
 } from '../services/customEmojiStore';
+import {
+  deleteUserSearchItem,
+  fetchUserSearchHistory,
+  loadLocalSearchHistory,
+  recordUserSearch,
+  type UserSearchHistoryItem,
+} from '../services/searchHistoryStore';
+import { supabase } from '../services/supabase';
+import { AppleEmoji } from '../utils/appleEmoji';
 import { CustomEmojiStudioModal } from './CustomEmojiStudioModal';
 
-const GIF_CATS = [
-  { id: 'trending', label: 'Trending' },
-  { id: 'reactions', label: 'Reactions' },
-  { id: 'laughing', label: 'Laughing' },
-  { id: 'hype', label: 'Hype' },
-  { id: 'love', label: 'Love' },
-  { id: 'shook', label: 'Shook' },
-  { id: 'dance', label: 'Dance' },
-  { id: 'campus', label: 'Campus' },
-  { id: 'sad', label: 'Sad' },
-  { id: 'applause', label: 'Applause' },
-];
+interface RawEmojiCat {
+  id: string;
+  label: string;
+  i: Array<[string, string, number?]>;
+}
 
-const STD_EMOJI_GROUPS: Array<{ label: string; items: string[] }> = [
-  { label: 'Popular', items: ['😂', '🔥', '❤️', '😭', '💀', '😍', '🙏', '✨', '👀', '💯', '🤝', '😮', '🥹', '🤣', '😩', '🎉'] },
-  { label: 'Faces', items: ['😀', '😃', '😄', '😁', '😆', '😅', '😊', '😇', '🙂', '😉', '😌', '🥰', '😘', '😋', '😜', '🤪', '😎', '🤩', '🥳', '😏', '😒', '😔', '😢', '😡', '🤯', '😱', '😳', '🥺', '😴', '🤔', '🫡', '🫠'] },
-  { label: 'Hands & Vibes', items: ['👍', '👎', '👏', '🙌', '🫶', '💪', '🤞', '✌️', '🤙', '👋', '🤌', '🤦', '🤷', '🚀', '⚡', '💎', '🎵', '🎮', '🏆', '🎓', '☕', '🍕', '🌹', '🦋'] },
-];
+const EMOJI_CATEGORIES: RawEmojiCat[] = ((emojiCatalogRaw as unknown as { c?: RawEmojiCat[] }).c || []);
+const SKIN_TONES = ['', '\u{1F3FB}', '\u{1F3FC}', '\u{1F3FD}', '\u{1F3FE}', '\u{1F3FF}'];
+
+function applySkinTone(base: string, tone: string): string {
+  if (!tone) return base;
+  const clean = base.replace(/\uFE0F/g, '');
+  if (clean.includes('\u200D')) {
+    const idx = clean.indexOf('\u200D');
+    return `${clean.slice(0, idx)}${tone}${clean.slice(idx)}`;
+  }
+  return `${clean}${tone}`;
+}
+
+function CategoryGlyph({ id, size = 17 }: { id: string; size?: number }) {
+  switch (id) {
+    case 'recent': return <Clock size={size} weight="bold" />;
+    case 'smileys': return <Smiley size={size} weight="bold" />;
+    case 'people': return <UsersThree size={size} weight="bold" />;
+    case 'animals': return <Sparkle size={size} weight="bold" />;
+    case 'food': return <Heart size={size} weight="bold" />;
+    case 'travel': return <Buildings size={size} weight="bold" />;
+    case 'activities': return <Lightning size={size} weight="bold" />;
+    case 'objects': return <Lightbulb size={size} weight="bold" />;
+    case 'symbols': return <Heart size={size} weight="fill" />;
+    case 'flags': return <Flag size={size} weight="fill" />;
+    default: return <Smiley size={size} weight="bold" />;
+  }
+}
 
 export function EmojiShortcodeSuggestions({
   query,
@@ -106,33 +150,120 @@ export function GifAndEmojiPicker({
   allowGif = true,
 }: GifAndEmojiPickerProps) {
   const [tab, setTab] = useState<'gif' | 'custom' | 'emoji'>(allowGif ? initialTab : initialTab === 'gif' ? 'custom' : initialTab);
+  const [uid, setUid] = useState<string | null>(null);
   const [gifQuery, setGifQuery] = useState('');
   const [gifCategory, setGifCategory] = useState('trending');
+  const [gifCats, setGifCats] = useState<KruzGifCategory[]>([
+    { id: 'trending', label: 'Trending' },
+    { id: 'reactions', label: 'Reactions' },
+    { id: 'memes', label: 'Memes' },
+    { id: 'campus', label: 'Campus' },
+    { id: 'love', label: 'Love' },
+    { id: 'laugh', label: 'Laugh' },
+    { id: 'anime', label: 'Anime' },
+    { id: 'gaming', label: 'Gaming' },
+    { id: 'sports', label: 'Sports' },
+  ]);
   const [gifs, setGifs] = useState<KruzGifItem[]>([]);
+  const [gifNextPos, setGifNextPos] = useState<string | null>(null);
+  const [gifProvider, setGifProvider] = useState<string | undefined>(undefined);
   const [gifLoading, setGifLoading] = useState(false);
+  const [gifLoadingMore, setGifLoadingMore] = useState(false);
+  const [gifSuggestions, setGifSuggestions] = useState<string[]>([]);
+  const [gifHistory, setGifHistory] = useState<UserSearchHistoryItem[]>([]);
+
   const [emojiQuery, setEmojiQuery] = useState('');
+  const [unicodeQuery, setUnicodeQuery] = useState('');
+  const [activeEmojiCat, setActiveEmojiCat] = useState<string>('smileys');
+  const [recentStd, setRecentStd] = useState<string[]>(() => getRecentStandardEmojis());
+  const [skinTarget, setSkinTarget] = useState<string | null>(null);
+
+  const [giphyEmojis, setGiphyEmojis] = useState<KruzGifItem[]>([]);
+  const [giphyEmojisLoading, setGiphyEmojisLoading] = useState(false);
+
   const [showStudio, setShowStudio] = useState(false);
   const { mine, saved, community, refresh } = useCustomEmojis();
+  const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
+  useEffect(() => {
+    void supabase.auth.getUser().then(({ data }) => {
+      const userId = data.user?.id ?? null;
+      setUid(userId);
+      setGifHistory(loadLocalSearchHistory('gif', userId));
+      void fetchUserSearchHistory('gif', 12, userId).then(setGifHistory);
+    });
+    void fetchGifCategories().then((cats) => {
+      if (cats.length) setGifCats(cats);
+    });
+  }, []);
+
+  // Load GIFs (with debounce on typing + record settled searches)
   useEffect(() => {
     if (tab !== 'gif' || !allowGif) return;
     let active = true;
+    const cleanQ = gifQuery.trim();
     setGifLoading(true);
     const t = window.setTimeout(() => {
-      void fetchGifs(gifQuery, gifCategory, 28).then((rows) => {
+      void fetchGifsPage(cleanQ, gifCategory, 24).then((page) => {
         if (!active) return;
-        setGifs(rows);
+        setGifs(page.items);
+        setGifNextPos(page.nextPos || null);
+        setGifProvider(page.provider);
         setGifLoading(false);
       });
-    }, gifQuery.trim() ? 220 : 0);
+      if (cleanQ) {
+        void fetchGifAutocomplete(cleanQ).then((s) => {
+          if (active) setGifSuggestions(s);
+        });
+      } else {
+        setGifSuggestions([]);
+      }
+    }, cleanQ ? 220 : 0);
+
+    const histTimer = cleanQ.length >= 2
+      ? window.setTimeout(() => {
+          void recordUserSearch({ scope: 'gif', query: cleanQ, resultType: 'gif', userId: uid }).then(setGifHistory);
+        }, 1200)
+      : null;
+
+    return () => {
+      active = false;
+      window.clearTimeout(t);
+      if (histTimer) window.clearTimeout(histTimer);
+    };
+  }, [tab, gifQuery, gifCategory, allowGif, uid]);
+
+  // Load GIPHY Animated Emojis in Custom tab
+  useEffect(() => {
+    if (tab !== 'custom') return;
+    let active = true;
+    setGiphyEmojisLoading(true);
+    const t = window.setTimeout(() => {
+      void fetchGiphyEmojis(emojiQuery.trim(), 24).then((page) => {
+        if (!active) return;
+        setGiphyEmojis(page.items);
+        setGiphyEmojisLoading(false);
+      });
+    }, emojiQuery.trim() ? 220 : 0);
     return () => {
       active = false;
       window.clearTimeout(t);
     };
-  }, [tab, gifQuery, gifCategory, allowGif]);
+  }, [tab, emojiQuery]);
+
+  const loadMoreGifs = async () => {
+    if (!gifNextPos || gifLoadingMore) return;
+    setGifLoadingMore(true);
+    const page = await fetchGifsPage(gifQuery.trim(), gifCategory, 24, gifNextPos);
+    setGifs((prev) => {
+      const seen = new Set(prev.map((x) => x.id));
+      return [...prev, ...page.items.filter((x) => !seen.has(x.id))];
+    });
+    setGifNextPos(page.nextPos || null);
+    setGifLoadingMore(false);
+  };
 
   const recentGifs = useMemo(() => (tab === 'gif' ? getRecentGifs() : []), [tab]);
-  const recentStd = useMemo(() => (tab === 'emoji' ? getRecentStandardEmojis() : []), [tab]);
 
   const filterEmojis = (list: CustomEmojiItem[]) => {
     const q = emojiQuery.trim().toLowerCase();
@@ -149,12 +280,27 @@ export function GifAndEmojiPicker({
     else onSelectEmoji?.(formatCustomEmojiToken(em));
   };
 
+  const pickUnicode = (em: string) => {
+    saveRecentStandardEmoji(em);
+    setRecentStd(getRecentStandardEmojis());
+    onSelectEmoji?.(em);
+  };
+
+  const filteredUnicodeCats = useMemo(() => {
+    const q = unicodeQuery.trim().toLowerCase();
+    if (!q) return EMOJI_CATEGORIES;
+    return EMOJI_CATEGORIES.map((cat) => ({
+      ...cat,
+      i: cat.i.filter(([em, name]) => name.includes(q) || em === q),
+    })).filter((cat) => cat.i.length > 0);
+  }, [unicodeQuery]);
+
   return (
     <>
       <div className="sheet-backdrop" style={{ zIndex: 270 }} onClick={onClose}>
         <div
           className="sheet-panel"
-          style={{ maxWidth: 560, margin: '0 auto', height: '72vh', maxHeight: '86%' }}
+          style={{ maxWidth: 560, margin: '0 auto', height: '76dvh', maxHeight: 'min(90dvh, calc(100% - 20px))' }}
           onClick={(e) => e.stopPropagation()}
         >
           <div className="sheet-handle" />
@@ -191,10 +337,10 @@ export function GifAndEmojiPicker({
             </button>
           </div>
 
-          <div className="sheet-body" style={{ paddingTop: 10 }}>
+          <div className="sheet-body" style={{ paddingTop: 10, gap: 10 }}>
             {tab === 'gif' && allowGif && (
               <>
-                <div className="search-pill" style={{ background: 'var(--bg-subtle)', height: 38 }}>
+                <div className="search-pill" style={{ background: 'var(--bg-subtle)', height: 38, flexShrink: 0 }}>
                   <MagnifyingGlass size={15} weight="bold" />
                   <input
                     value={gifQuery}
@@ -209,23 +355,84 @@ export function GifAndEmojiPicker({
                   )}
                 </div>
 
-                {!gifQuery.trim() && (
+                {gifQuery.trim() && gifSuggestions.length > 0 && (
                   <div className="h-scroll" style={{ gap: 6, flexShrink: 0 }}>
-                    {GIF_CATS.map((cat) => (
+                    {gifSuggestions.map((sug) => (
                       <button
-                        key={cat.id}
+                        key={sug}
                         type="button"
-                        className={`chip ${gifCategory === cat.id ? 'active' : ''}`}
-                        onClick={() => setGifCategory(cat.id)}
+                        className="chip"
+                        onClick={() => setGifQuery(sug)}
                       >
-                        {cat.label}
+                        {sug}
                       </button>
                     ))}
                   </div>
                 )}
 
+                {!gifQuery.trim() && (
+                  <div className="h-scroll" style={{ gap: 6, flexShrink: 0 }}>
+                    {gifCats.map((cat) => {
+                      const active = gifCategory === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setGifCategory(cat.id)}
+                          style={{
+                            flexShrink: 0,
+                            padding: '6px 12px',
+                            borderRadius: 99,
+                            fontSize: 12.5,
+                            fontWeight: 600,
+                            border: `1px solid ${active ? 'var(--brand)' : 'var(--border-hairline)'}`,
+                            background: active ? 'var(--brand)' : 'var(--bg-card)',
+                            color: active ? '#FFFFFF' : 'var(--ink-primary)',
+                          }}
+                        >
+                          {cat.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {!gifQuery.trim() && gifHistory.length > 0 && (
+                  <div className="h-scroll" style={{ gap: 6, flexShrink: 0 }}>
+                    {gifHistory.slice(0, 10).map((item) => (
+                      <span
+                        key={item.id}
+                        style={{
+                          flexShrink: 0,
+                          height: 28,
+                          borderRadius: 99,
+                          background: 'var(--bg-subtle)',
+                          border: '1px solid var(--border-hairline)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '0 8px 0 10px',
+                          fontSize: 12,
+                        }}
+                      >
+                        <button type="button" onClick={() => setGifQuery(item.query)} style={{ color: 'var(--ink-primary)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <Clock size={11} color="var(--ink-muted)" /> {item.query}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Remove search"
+                          onClick={() => void deleteUserSearchItem('gif', item, uid).then(setGifHistory)}
+                          style={{ color: 'var(--ink-muted)', display: 'flex' }}
+                        >
+                          <X size={10} weight="bold" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 {!gifQuery.trim() && gifCategory === 'trending' && recentGifs.length > 0 && (
-                  <div>
+                  <div style={{ flexShrink: 0 }}>
                     <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                       Recent
                     </div>
@@ -252,62 +459,87 @@ export function GifAndEmojiPicker({
                   </div>
                 ) : gifs.length === 0 ? (
                   <div style={{ textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13.5, padding: 28 }}>
-                    No GIFs found for &ldquo;{gifQuery}&rdquo;.
+                    No GIFs found{gifQuery.trim() ? ` for “${gifQuery.trim()}”` : ''}.
                   </div>
                 ) : (
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                    {gifs.map((g) => (
-                      <button
-                        key={g.id}
-                        type="button"
-                        onClick={() => { saveRecentGif(g); onSelectGif?.(g); onClose(); }}
-                        style={{
-                          position: 'relative',
-                          height: 118,
-                          borderRadius: 12,
-                          overflow: 'hidden',
-                          padding: 0,
-                          background: 'var(--bg-subtle)',
-                        }}
-                      >
-                        <img
-                          src={g.previewUrl || g.url}
-                          alt={g.title}
-                          loading="lazy"
-                          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                        />
-                        <span
+                  <>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      {gifs.map((g) => (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => { saveRecentGif(g); onSelectGif?.(g); onClose(); }}
                           style={{
-                            position: 'absolute',
-                            left: 6,
-                            bottom: 6,
-                            background: 'rgba(10,11,14,0.72)',
-                            color: '#FFFFFF',
-                            fontSize: 9.5,
-                            fontWeight: 800,
-                            padding: '2px 5px',
-                            borderRadius: 5,
-                            letterSpacing: '0.04em',
+                            position: 'relative',
+                            height: 118,
+                            borderRadius: 12,
+                            overflow: 'hidden',
+                            padding: 0,
+                            background: 'var(--bg-subtle)',
                           }}
                         >
-                          GIF
-                        </span>
+                          <img
+                            src={g.previewUrl || g.url}
+                            alt={g.title}
+                            loading="lazy"
+                            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                          />
+                          <span
+                            style={{
+                              position: 'absolute',
+                              left: 6,
+                              bottom: 6,
+                              background: 'rgba(10,11,14,0.72)',
+                              color: '#FFFFFF',
+                              fontSize: 9.5,
+                              fontWeight: 800,
+                              padding: '2px 5px',
+                              borderRadius: 5,
+                              letterSpacing: '0.04em',
+                            }}
+                          >
+                            GIF
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                    {gifNextPos && (
+                      <button
+                        type="button"
+                        onClick={() => void loadMoreGifs()}
+                        disabled={gifLoadingMore}
+                        style={{
+                          width: '100%',
+                          height: 38,
+                          borderRadius: 99,
+                          background: 'var(--bg-card)',
+                          border: '1px solid var(--border-hairline)',
+                          color: 'var(--ink-primary)',
+                          fontSize: 13,
+                          fontWeight: 700,
+                          flexShrink: 0,
+                        }}
+                      >
+                        {gifLoadingMore ? 'Loading...' : 'Load more GIFs'}
                       </button>
-                    ))}
-                  </div>
+                    )}
+                    <div style={{ textAlign: 'center', fontSize: 10.5, fontWeight: 700, letterSpacing: '0.06em', color: 'var(--ink-muted)', paddingTop: 2 }}>
+                      {gifProvider === 'giphy' ? 'POWERED BY GIPHY' : 'POWERED BY KRUZ · GIPHY READY'}
+                    </div>
+                  </>
                 )}
               </>
             )}
 
             {tab === 'custom' && (
               <>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
                   <div className="search-pill" style={{ background: 'var(--bg-subtle)', height: 38, flex: 1 }}>
                     <MagnifyingGlass size={15} weight="bold" />
                     <input
                       value={emojiQuery}
                       onChange={(e) => setEmojiQuery(e.target.value)}
-                      placeholder="Search :shortcode:"
+                      placeholder="Search :shortcode: or animated emoji"
                       style={{ fontSize: 13.5 }}
                     />
                   </div>
@@ -341,44 +573,98 @@ export function GifAndEmojiPicker({
                   emptyHint="No custom emojis yet. Tap Create to upload an image or animated GIF."
                   onPick={pickCustom}
                 />
+
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    Animated Emoji · GIPHY
+                  </div>
+                  {giphyEmojisLoading ? (
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '6px 0' }}>Loading animated emojis...</div>
+                  ) : giphyEmojis.length === 0 ? (
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '6px 0' }}>Connect GIPHY API key on backend for live animated emojis.</div>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 6 }}>
+                      {giphyEmojis.map((g) => (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => {
+                            if (allowGif && onSelectGif) {
+                              saveRecentGif(g);
+                              onSelectGif(g);
+                              onClose();
+                            }
+                          }}
+                          style={{ height: 48, borderRadius: 10, background: 'var(--bg-subtle)', padding: 4, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                          title={g.title}
+                        >
+                          <img src={g.previewUrl || g.url} alt={g.title} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </>
             )}
 
             {tab === 'emoji' && (
               <>
-                {recentStd.length > 0 && (
-                  <div>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                <div className="search-pill" style={{ background: 'var(--bg-subtle)', height: 36, flexShrink: 0 }}>
+                  <MagnifyingGlass size={14} weight="bold" />
+                  <input
+                    value={unicodeQuery}
+                    onChange={(e) => setUnicodeQuery(e.target.value)}
+                    placeholder="Search all emojis..."
+                    style={{ fontSize: 13 }}
+                  />
+                  {unicodeQuery && (
+                    <button type="button" onClick={() => setUnicodeQuery('')} style={{ color: 'var(--ink-muted)' }}>
+                      <X size={12} weight="bold" />
+                    </button>
+                  )}
+                </div>
+
+                {!unicodeQuery.trim() && recentStd.length > 0 && (
+                  <div ref={(el) => { sectionRefs.current.recent = el; }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                       Recent
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 4 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 2 }}>
                       {recentStd.map((em) => (
                         <button
                           key={`re-${em}`}
                           type="button"
-                          onClick={() => { saveRecentStandardEmoji(em); onSelectEmoji?.(em); }}
-                          style={{ height: 40, borderRadius: 10, fontSize: 22 }}
+                          onClick={() => pickUnicode(em)}
+                          style={{ height: 40, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                         >
-                          {em}
+                          <AppleEmoji emoji={em} size={26} />
                         </button>
                       ))}
                     </div>
                   </div>
                 )}
-                {STD_EMOJI_GROUPS.map((grp) => (
-                  <div key={grp.label}>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                      {grp.label}
+
+                {filteredUnicodeCats.map((cat) => (
+                  <div key={cat.id} ref={(el) => { sectionRefs.current[cat.id] = el; }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                      {cat.label}
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 4 }}>
-                      {grp.items.map((em) => (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 2 }}>
+                      {cat.i.map(([em, name, skinFlag]) => (
                         <button
-                          key={em}
+                          key={`${cat.id}-${em}`}
                           type="button"
-                          onClick={() => { saveRecentStandardEmoji(em); onSelectEmoji?.(em); }}
-                          style={{ height: 40, borderRadius: 10, fontSize: 22 }}
+                          title={skinFlag ? `${name} (Right-click for skin tones)` : name}
+                          onClick={() => pickUnicode(em)}
+                          onContextMenu={(e) => {
+                            if (skinFlag) {
+                              e.preventDefault();
+                              setSkinTarget(em);
+                            }
+                          }}
+                          style={{ height: 40, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                         >
-                          {em}
+                          <AppleEmoji emoji={em} size={26} />
                         </button>
                       ))}
                     </div>
@@ -387,8 +673,85 @@ export function GifAndEmojiPicker({
               </>
             )}
           </div>
+
+          {tab === 'emoji' && !unicodeQuery.trim() && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                borderTop: '0.5px solid var(--border-hairline)',
+                background: 'var(--bg-canvas)',
+                height: 44,
+                padding: '0 6px',
+                flexShrink: 0,
+              }}
+            >
+              {[...(recentStd.length > 0 ? ['recent'] : []), ...EMOJI_CATEGORIES.map((c) => c.id)].map((cid) => {
+                const selected = activeEmojiCat === cid;
+                return (
+                  <button
+                    key={cid}
+                    type="button"
+                    aria-label={cid}
+                    onClick={() => {
+                      setActiveEmojiCat(cid);
+                      sectionRefs.current[cid]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    style={{
+                      flex: 1,
+                      height: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: selected ? 'var(--brand)' : 'var(--ink-muted)',
+                      borderBottom: selected ? '2.5px solid var(--brand)' : '2.5px solid transparent',
+                    }}
+                  >
+                    <CategoryGlyph id={cid} size={17} />
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
+
+      {skinTarget && (
+        <div
+          className="sheet-backdrop"
+          style={{ zIndex: 280, alignItems: 'center', justifyContent: 'center' }}
+          onClick={() => setSkinTarget(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              display: 'flex',
+              gap: 6,
+              padding: '10px 12px',
+              borderRadius: 18,
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border-strong)',
+            }}
+          >
+            {SKIN_TONES.map((tone, idx) => {
+              const v = applySkinTone(skinTarget, tone);
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => {
+                    pickUnicode(v);
+                    setSkinTarget(null);
+                  }}
+                  style={{ width: 42, height: 42, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <AppleEmoji emoji={v} size={30} />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {showStudio && (
         <CustomEmojiStudioModal
@@ -419,54 +782,52 @@ function CustomEmojiSection({
 }) {
   return (
     <div>
-      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
         {title}
       </div>
       {items.length === 0 ? (
-        emptyHint ? (
-          <div style={{ fontSize: 13, color: 'var(--ink-muted)', padding: '14px 8px', textAlign: 'center' }}>{emptyHint}</div>
-        ) : null
+        emptyHint ? <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '6px 0' }}>{emptyHint}</div> : null
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
           {items.map((em) => (
             <div key={em.id} style={{ position: 'relative' }}>
               <button
                 type="button"
                 onClick={() => onPick(em)}
-                title={`:${em.shortcode}:`}
                 style={{
                   width: '100%',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
                   gap: 4,
-                  padding: '8px 4px',
+                  padding: '10px 6px',
                   borderRadius: 12,
                   background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border-hairline)',
                 }}
               >
                 <img src={em.imageUrl} alt={em.shortcode} style={{ width: 34, height: 34, objectFit: 'contain' }} />
-                <span style={{ fontSize: 10, color: 'var(--ink-muted)', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-secondary)', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   :{em.shortcode}:
                 </span>
               </button>
-              {em.isAnimated && (
-                <span style={{ position: 'absolute', top: 4, left: 4, width: 6, height: 6, borderRadius: '50%', background: 'var(--brand)' }} title="Animated" />
-              )}
-              {onDelete && em.isMine && (
+              {onDelete && (
                 <button
                   type="button"
-                  onClick={(e) => { e.stopPropagation(); onDelete(em.id); }}
                   aria-label="Delete emoji"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDelete(em.id);
+                  }}
                   style={{
                     position: 'absolute',
-                    top: 2,
-                    right: 2,
+                    top: 4,
+                    right: 4,
                     width: 18,
                     height: 18,
                     borderRadius: '50%',
                     background: 'rgba(10,11,14,0.72)',
-                    color: '#FFFFFF',
+                    color: '#fff',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
