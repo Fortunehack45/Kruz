@@ -479,38 +479,56 @@ class KruzVoicePlayer(private val appContext: Context? = null) {
         isBuffering = true
         isPlaying = true
         emitState(activeId = msgId, isPlaying = true, isBuffering = true, positionMs = 0L, durationMs = hintDurationMs, progress = 0f)
-        runCatching {
-            val mpFallback = MediaPlayer().apply {
-                setDataSource(url)
-                setOnPreparedListener { mp ->
-                    if (token != playToken || activeId != msgId) return@setOnPreparedListener
-                    val pending = pendingSeekFraction
-                    if (pending != null && mp.duration > 0) {
-                        pendingSeekFraction = null
-                        mp.seekTo((mp.duration * pending).toInt())
+        loadJob = scope.launch {
+            val mpFallback = withContext(Dispatchers.IO) {
+                runCatching {
+                    MediaPlayer().apply {
+                        setDataSource(url)
                     }
-                    mp.start()
-                    this@KruzVoicePlayer.isBuffering = false
-                    this@KruzVoicePlayer.isPlaying = true
-                    emitState(isPlaying = true, isBuffering = false)
-                    startTicker()
-                }
-                setOnCompletionListener {
-                    if (token != playToken || activeId != msgId) return@setOnCompletionListener
-                    finishCleanly(msgId, onFinished)
-                }
-                setOnErrorListener { _, _, _ ->
-                    if (token != playToken || activeId != msgId) return@setOnErrorListener true
-                    finishCleanly(msgId, onFinished)
-                    onError?.invoke("Could not play voice note")
-                    true
-                }
-                prepareAsync()
+                }.getOrNull()
             }
-            legacyMp = mpFallback
-        }.onFailure {
-            finishCleanly(msgId, onFinished)
-            onError?.invoke("Could not play voice note")
+            if (token != playToken || activeId != msgId) {
+                runCatching { mpFallback?.release() }
+                return@launch
+            }
+            if (mpFallback == null) {
+                finishCleanly(msgId, onFinished)
+                onError?.invoke("Could not play voice note")
+                return@launch
+            }
+            runCatching {
+                mpFallback.apply {
+                    setOnPreparedListener { mp ->
+                        if (token != playToken || activeId != msgId) return@setOnPreparedListener
+                        val pending = pendingSeekFraction
+                        if (pending != null && mp.duration > 0) {
+                            pendingSeekFraction = null
+                            mp.seekTo((mp.duration * pending).toInt())
+                        }
+                        mp.start()
+                        this@KruzVoicePlayer.isBuffering = false
+                        this@KruzVoicePlayer.isPlaying = true
+                        emitState(isPlaying = true, isBuffering = false)
+                        startTicker()
+                    }
+                    setOnCompletionListener {
+                        if (token != playToken || activeId != msgId) return@setOnCompletionListener
+                        finishCleanly(msgId, onFinished)
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        if (token != playToken || activeId != msgId) return@setOnErrorListener true
+                        finishCleanly(msgId, onFinished)
+                        onError?.invoke("Could not play voice note")
+                        true
+                    }
+                    prepareAsync()
+                }
+                legacyMp = mpFallback
+            }.onFailure {
+                runCatching { mpFallback.release() }
+                finishCleanly(msgId, onFinished)
+                onError?.invoke("Could not play voice note")
+            }
         }
     }
 

@@ -818,6 +818,7 @@ public struct KruzGifAndEmojiPickerSheet: View {
     public var dmPeerUserId: String? = nil
     public var dmPeerLabel: String? = nil
     public let onSelectGif: (KruzGifItem) -> Void
+    public var onSelectSticker: ((KruzStickerItem) -> Void)? = nil
     public let onSelectEmoji: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -842,6 +843,7 @@ public struct KruzGifAndEmojiPickerSheet: View {
         dmPeerUserId: String? = nil,
         dmPeerLabel: String? = nil,
         onSelectGif: @escaping (KruzGifItem) -> Void,
+        onSelectSticker: ((KruzStickerItem) -> Void)? = nil,
         onSelectEmoji: @escaping (String) -> Void
     ) {
         self.initialTab = initialTab
@@ -849,6 +851,7 @@ public struct KruzGifAndEmojiPickerSheet: View {
         self.dmPeerUserId = dmPeerUserId
         self.dmPeerLabel = dmPeerLabel
         self.onSelectGif = onSelectGif
+        self.onSelectSticker = onSelectSticker
         self.onSelectEmoji = onSelectEmoji
         _activeTab = State(initialValue: (!allowGif && initialTab == "gif") ? "custom" : initialTab)
     }
@@ -858,6 +861,7 @@ public struct KruzGifAndEmojiPickerSheet: View {
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
                     if allowGif { tabButton("gif", "GIFs") }
+                    if onSelectSticker != nil { tabButton("sticker", "Stickers") }
                     tabButton("custom", "Custom")
                     tabButton("emoji", "Emoji")
                 }
@@ -868,7 +872,7 @@ public struct KruzGifAndEmojiPickerSheet: View {
                 .padding(.top, 12)
 
                 TextField(
-                    activeTab == "gif" ? "Search GIFs..." : (activeTab == "custom" ? "Search custom emojis..." : "Search all emojis..."),
+                    activeTab == "gif" ? "Search GIFs..." : (activeTab == "sticker" ? "Search stickers..." : (activeTab == "custom" ? "Search custom emojis..." : "Search all emojis...")),
                     text: $searchQuery
                 )
                     .textFieldStyle(.plain)
@@ -925,7 +929,16 @@ public struct KruzGifAndEmojiPickerSheet: View {
                 }
 
                 ScrollView {
-                    if activeTab == "gif" {
+                    if activeTab == "sticker", let onSelectSticker {
+                        KruzStickerTabContent(
+                            searchQuery: searchQuery,
+                            palette: KruzPalette.forMode(.dark),
+                            onSelectSticker: { st in
+                                onSelectSticker(st)
+                                dismiss()
+                            }
+                        )
+                    } else if activeTab == "gif" {
                         if loadingGifs {
                             ProgressView().padding(32)
                         } else {

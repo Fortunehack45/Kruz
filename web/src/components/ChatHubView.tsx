@@ -78,6 +78,7 @@ import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { ChatRowSkeleton, PersonRowSkeleton } from './KruzSkeleton';
 import { groupShareUrl, nativeShareUrl } from '../services/shareLinks';
+import { StickerInfoModal } from './StickerCreatorModal';
 
 const VOICE_BARS = [32, 60, 88, 52, 74, 96, 44, 68, 82, 38, 64, 48];
 const ROLE_COLORS: Record<string, string> = {};
@@ -255,7 +256,7 @@ interface ChatHubViewProps {
     opts: {
       text: string;
       mediaUrl?: string;
-      mediaType?: 'image' | 'video' | 'audio' | 'gif';
+      mediaType?: 'image' | 'video' | 'audio' | 'gif' | 'sticker';
       isVoiceNote?: boolean;
       voiceDuration?: string;
       attachment?: ChatAttachment;
@@ -428,7 +429,8 @@ export function ChatHubView({
   const [voiceProgress, setVoiceProgress] = useState(0);
   const [voiceElapsedSec, setVoiceElapsedSec] = useState(0);
   const [voiceSpeed, setVoiceSpeed] = useState<1 | 1.5 | 2>(1);
-  const [gifEmojiTab, setGifEmojiTab] = useState<'gif' | 'custom' | 'emoji' | null>(null);
+  const [gifEmojiTab, setGifEmojiTab] = useState<'gif' | 'sticker' | 'custom' | 'emoji' | null>(null);
+  const [inspectedStickerMsg, setInspectedStickerMsg] = useState<ChatMessage | null>(null);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recSecs, setRecSecs] = useState(0);
   const [uploadingMedia, setUploadingMedia] = useState(false);
@@ -889,9 +891,9 @@ export function ChatHubView({
       } catch { /* ignore */ }
     }
     // Snapchat-style push-only typing notification: STRICTLY 1:1 DMs only (never groups/global square)
-    if (wasIdle && openThread.type !== 'group' && !openThread.isGlobalSquare) {
+    if (openThread.type !== 'group' && !openThread.isGlobalSquare) {
       const lastPush = lastDmPushAtRef.current[openThread.id] || 0;
-      if (now - lastPush >= 30_000) {
+      if (now - lastPush >= 20_000) {
         lastDmPushAtRef.current[openThread.id] = now;
         void triggerDmTypingPush(openThread.id);
       }
@@ -1962,9 +1964,18 @@ export function ChatHubView({
                                 <button
                                   type="button"
                                   className={`kchat-bubble ${isMine ? 'mine' : 'theirs'}`}
+                                  style={
+                                    (m.mediaType === 'sticker' || m.attachment?.kind === 'sticker') && m.mediaUrl
+                                      ? { background: 'transparent', border: 'none', boxShadow: 'none', padding: 2 }
+                                      : undefined
+                                  }
                                   onClick={() => {
                                     if (longPressFiredRef.current) {
                                       longPressFiredRef.current = false;
+                                      return;
+                                    }
+                                    if ((m.mediaType === 'sticker' || m.attachment?.kind === 'sticker') && m.mediaUrl) {
+                                      setInspectedStickerMsg(m);
                                       return;
                                     }
                                     setEditingMsg(null);
@@ -2162,6 +2173,16 @@ export function ChatHubView({
                                         </button>
                                       )}
                                     </div>
+                                  ) : (m.mediaType === 'sticker' || m.attachment?.kind === 'sticker') && m.mediaUrl ? (
+                                    <img
+                                      src={m.mediaUrl}
+                                      alt={m.attachment?.label || 'Sticker'}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setInspectedStickerMsg(m);
+                                      }}
+                                      style={{ width: 156, height: 156, objectFit: 'contain', display: 'block', cursor: 'pointer' }}
+                                    />
                                   ) : (m.mediaType === 'gif' || (m.mediaType === 'image' && Boolean(m.mediaUrl && /\.gif(\?|$)/i.test(m.mediaUrl)))) && m.mediaUrl ? (
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                                       <div style={{ position: 'relative', borderRadius: 12, overflow: 'hidden', maxWidth: 230, background: 'rgba(0,0,0,0.2)' }}>
@@ -3039,11 +3060,38 @@ export function ChatHubView({
                   setDraft('');
                   setGifEmojiTab(null);
                 }}
+                onSelectSticker={(st) => {
+                  onSendRichMessage?.(openThread.id, {
+                    text: '',
+                    mediaUrl: st.imageUrl,
+                    mediaType: 'sticker',
+                    attachment: {
+                      kind: 'sticker',
+                      label: st.title,
+                      body: st.packName,
+                      postId: st.id,
+                      authorHandle: st.creatorHandle,
+                      mediaUrl: st.imageUrl,
+                    },
+                  });
+                  setGifEmojiTab(null);
+                }}
                 onSelectEmoji={(emText) => {
                   setDraft((d) => d + emText);
                   setGifEmojiTab(null);
                 }}
                 onClose={() => setGifEmojiTab(null)}
+                onToast={onToast}
+              />
+            )}
+            {inspectedStickerMsg?.mediaUrl && (
+              <StickerInfoModal
+                stickerId={inspectedStickerMsg.attachment?.postId}
+                imageUrl={inspectedStickerMsg.mediaUrl}
+                title={inspectedStickerMsg.attachment?.label || ''}
+                packName={inspectedStickerMsg.attachment?.body || 'Kruz Stickers'}
+                creatorHandle={inspectedStickerMsg.attachment?.authorHandle}
+                onClose={() => setInspectedStickerMsg(null)}
                 onToast={onToast}
               />
             )}

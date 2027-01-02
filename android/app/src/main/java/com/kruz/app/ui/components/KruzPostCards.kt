@@ -185,16 +185,26 @@ fun EmbeddedQuoteCard(
         KruzInlinePostTombstone(reason = PostTombstoneReason.AUTHOR_SUSPENDED)
         return
     }
+    val qMedia = if (quote.mediaItems.isNotEmpty()) quote.mediaItems else quote.imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(p.bgCanvas)
             .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
-            .clickable { onClick(quote) }
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .clickable { onClick(quote) },
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 11.dp,
+                    bottom = if (qMedia.isNotEmpty()) 10.dp else 12.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             KruzAvatar(
                 initials = quote.initials,
@@ -232,11 +242,12 @@ fun EmbeddedQuoteCard(
         if (quote.body.isNotBlank()) {
             Text(quote.body, color = p.inkSecondary, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
-        val qMedia = if (quote.mediaItems.isNotEmpty()) quote.mediaItems else quote.imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
+        }
         if (qMedia.isNotEmpty()) {
             KruzMediaGrid(
                 media = qMedia,
-                maxHeightDp = 152.dp,
+                maxHeightDp = 240.dp,
+                flush = true,
                 postId = quote.id,
                 authorName = quote.authorName,
                 authorHandle = quote.handle,
@@ -336,7 +347,7 @@ fun KruzPulsePostCard(
         if (media.isNotEmpty()) {
             KruzMediaGrid(
                 media = media,
-                maxHeightDp = 236.dp,
+                maxHeightDp = 420.dp,
                 authorName = part.authorName,
                 postId = part.id,
                 authorHandle = part.handle,
@@ -814,7 +825,7 @@ fun KruzSquadPostCard(
         if (sqMedia.isNotEmpty()) {
             KruzMediaGrid(
                 media = sqMedia,
-                maxHeightDp = 224.dp,
+                maxHeightDp = 420.dp,
                 postId = item.id,
                 authorName = if (cardIsAnon) "Anonymous" else item.author,
                 authorHandle = if (cardIsAnon) "" else item.author,

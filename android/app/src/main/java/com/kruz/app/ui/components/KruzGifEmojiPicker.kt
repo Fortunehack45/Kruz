@@ -365,7 +365,9 @@ fun KruzGifEmojiSheet(
     dmPeerLabel: String? = null,
     isPremiumOverride: Boolean? = null,
     onSelectGif: (KruzGifItem) -> Unit,
+    onSelectSticker: ((com.kruz.app.model.KruzStickerItem) -> Unit)? = null,
     onSelectEmoji: (String) -> Unit,
+    onToast: (String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -546,6 +548,7 @@ fun KruzGifEmojiSheet(
 
     val searchPlaceholder = when (activeTab) {
         "gif" -> "Search GIPHY GIFs..."
+        "sticker" -> "Search your stickers..."
         "custom" -> "Search custom & GIPHY emojis..."
         else -> "Search all emojis..."
     }
@@ -562,6 +565,7 @@ fun KruzGifEmojiSheet(
                 ) {
                     val tabs = buildList {
                         if (allowGif) add("gif" to "GIFs")
+                        if (onSelectSticker != null) add("sticker" to "Stickers")
                         add("custom" to "Custom")
                         add("emoji" to "Emoji")
                     }
@@ -642,6 +646,15 @@ fun KruzGifEmojiSheet(
         },
     ) {
         when (activeTab) {
+            "sticker" -> {
+                if (onSelectSticker != null) {
+                    KruzStickerTabContent(
+                        searchQuery = searchQuery,
+                        onSelectSticker = onSelectSticker,
+                        onToast = onToast,
+                    )
+                }
+            }
             "gif" -> {
                 if (searchQuery.isBlank()) {
                     // Per-user recent GIF searches

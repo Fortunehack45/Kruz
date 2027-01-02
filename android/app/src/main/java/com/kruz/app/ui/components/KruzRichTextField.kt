@@ -231,13 +231,14 @@ private fun buildRichSpannable(
             PlaceholderEmojiDrawable(sizePx, placeholderBg)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && drawable is AnimatedImageDrawable) {
+            val weakEt = java.lang.ref.WeakReference(editText)
             drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
             drawable.callback = object : Drawable.Callback {
-                override fun invalidateDrawable(who: Drawable) { editText.postInvalidate() }
+                override fun invalidateDrawable(who: Drawable) { weakEt.get()?.postInvalidate() }
                 override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {
-                    editText.postDelayed(what, (`when` - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
+                    weakEt.get()?.postDelayed(what, (`when` - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
                 }
-                override fun unscheduleDrawable(who: Drawable, what: Runnable) { editText.removeCallbacks(what) }
+                override fun unscheduleDrawable(who: Drawable, what: Runnable) { weakEt.get()?.removeCallbacks(what) }
             }
             drawable.start()
         }
@@ -265,10 +266,31 @@ private fun buildRichSpannable(
     return ssb
 }
 
+private fun stopAnimatedEmojiSpans(ed: CharSequence?) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && ed is Spanned) {
+        ed.getSpans(0, ed.length, KruzInlineEmojiSpan::class.java).forEach { sp ->
+            val d = sp.drawable
+            if (d is AnimatedImageDrawable) {
+                runCatching {
+                    d.stop()
+                    d.callback = null
+                }
+            }
+        }
+    }
+}
+
 private fun applyHighlightSpansInPlace(editable: Editable, brandColor: Int) {
-    editable.getSpans(0, editable.length, ForegroundColorSpan::class.java).forEach { editable.removeSpan(it) }
-    editable.getSpans(0, editable.length, StyleSpan::class.java).forEach { editable.removeSpan(it) }
+    // Skip span mutation if IME is actively composing to prevent Gboard/IME TextWatcher ANR loops
+    if (android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editable) >= 0) return
     val plain = editable.toString()
+    val hasTokens = plain.contains('@') || plain.contains('#') || plain.contains("k/") || plain.contains("http")
+    val existingFg = editable.getSpans(0, editable.length, ForegroundColorSpan::class.java)
+    val existingStyle = editable.getSpans(0, editable.length, StyleSpan::class.java)
+    if (!hasTokens && existingFg.isEmpty() && existingStyle.isEmpty()) return
+    existingFg.forEach { editable.removeSpan(it) }
+    existingStyle.forEach { editable.removeSpan(it) }
+    if (!hasTokens) return
     RICH_INPUT_HIGHLIGHT_REGEX.findAll(plain).forEach { rm ->
         val g = rm.groups[2] ?: return@forEach
         editable.setSpan(ForegroundColorSpan(brandColor), g.range.first, g.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -281,8 +303,10 @@ private class RichTextFieldTag(
     var lastRaw: String = "",
     var lastEmojiVersion: Int = -1,
     var lastTextColor: Int = 0,
+    var lastPlaceholderColor: Int = 0,
     var lastBrandColor: Int = 0,
     var lastHint: String = "",
+    var lastFontSizeSp: Float = 0f,
 )
 
 /**
@@ -322,6 +346,7 @@ fun KruzRichTextField(
 
     // Request any missing emoji metadata and pre-decode image bytes into RAM so EditText swaps them live
     LaunchedEffect(value.text, emojiMap) {
+        if (!value.text.contains('<')) return@LaunchedEffect
         val ids = CUSTOM_EMOJI_TOKEN_REGEX.findAll(value.text).map { it.groupValues[3].lowercase() }.distinct().toList()
         var newlyDecoded = false
         for (id in ids) {
@@ -377,8 +402,10 @@ fun KruzRichTextField(
                 lastRaw = value.text,
                 lastEmojiVersion = emojiDecodeVersion,
                 lastTextColor = latestTextColor,
+                lastPlaceholderColor = latestPlaceholderColor,
                 lastBrandColor = latestBrandColor,
                 lastHint = placeholder,
+                lastFontSizeSp = fontSizeSp,
             )
             et.tag = tag
 
@@ -417,7 +444,10 @@ fun KruzRichTextField(
                 t.lastTextColor = latestTextColor
                 et.setTextColor(latestTextColor)
             }
-            et.setHintTextColor(latestPlaceholderColor)
+            if (t.lastPlaceholderColor != latestPlaceholderColor) {
+                t.lastPlaceholderColor = latestPlaceholderColor
+                et.setHintTextColor(latestPlaceholderColor)
+            }
             if (t.lastHint != placeholder) {
                 t.lastHint = placeholder
                 et.hint = placeholder
@@ -428,7 +458,10 @@ fun KruzRichTextField(
                     et.textCursorDrawable?.setTint(latestBrandColor)
                 }
             }
-            et.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp)
+            if (t.lastFontSizeSp != fontSizeSp) {
+                t.lastFontSizeSp = fontSizeSp
+                et.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp)
+            }
             if (et.maxLines != (if (singleLine) 1 else maxLines)) {
                 et.maxLines = if (singleLine) 1 else maxLines
             }
@@ -437,6 +470,7 @@ fun KruzRichTextField(
             val emojiUpdated = emojiDecodeVersion != t.lastEmojiVersion
             if (rawChanged || emojiUpdated) {
                 t.isSyncing = true
+                stopAnimatedEmojiSpans(et.text)
                 val prevDispStart = et.selectionStart.coerceAtLeast(0)
                 val prevDispEnd = et.selectionEnd.coerceAtLeast(0)
                 val ssb = buildRichSpannable(
@@ -460,13 +494,7 @@ fun KruzRichTextField(
             }
         },
         onRelease = { et ->
-            val ed = et.text
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && ed is Spanned) {
-                ed.getSpans(0, ed.length, KruzInlineEmojiSpan::class.java).forEach { sp ->
-                    val d = sp.drawable
-                    if (d is AnimatedImageDrawable) runCatching { d.stop() }
-                }
-            }
+            stopAnimatedEmojiSpans(et.text)
         },
     )
 }

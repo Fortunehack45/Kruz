@@ -570,25 +570,41 @@ fun PostMarketSheet(
 
                 Spacer(Modifier.height(10.dp))
 
-                // Borderless Kruz Editorial Post Preview Card (true avatar frame + verified + affiliate badges)
+                // X-style Kruz Editorial Post Preview Card (with full 1-4+ media grid)
+                val previewMedia = remember(asset) {
+                    when {
+                        asset.mediaItems.isNotEmpty() -> asset.mediaItems
+                        asset.mediaRes != null || !asset.mediaUrl.isNullOrBlank() || !asset.thumbnailUrl.isNullOrBlank() -> listOf(
+                            com.kruz.app.model.PostMediaItem(
+                                resId = asset.mediaRes,
+                                url = asset.mediaUrl ?: asset.thumbnailUrl,
+                                thumbnailUrl = asset.thumbnailUrl,
+                                isVideo = asset.isVideo,
+                                durationLabel = asset.videoDurationLabel,
+                            ),
+                        )
+                        else -> emptyList()
+                    }
+                }
                 Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-                    .padding(bottom = 12.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(p.bgCard.copy(alpha = 0.58f))
-                    .padding(13.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                        .padding(bottom = 12.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(p.bgCard.copy(alpha = 0.58f))
+                        .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp)),
                 ) {
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 13.dp,
+                                end = 13.dp,
+                                top = 13.dp,
+                                bottom = if (previewMedia.isNotEmpty()) 10.dp else 13.dp,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -646,113 +662,32 @@ fun PostMarketSheet(
                             Text(
                                 asset.postSnippet,
                                 color = p.inkPrimary,
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                                maxLines = 2,
+                                fontSize = 13.5.sp,
+                                lineHeight = 19.sp,
+                                maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-
-                    if ((asset.mediaRes != null || !asset.mediaUrl.isNullOrBlank() || !asset.thumbnailUrl.isNullOrBlank()) && !expandPreviewMedia) {
-                        val thumbSrc = asset.thumbnailUrl?.takeIf { it.isNotBlank() } ?: asset.mediaUrl
-                        Box(
-                            modifier = Modifier
-                                .size(62.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF14161C))
-                                .clickable { expandPreviewMedia = true },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            KruzMediaImage(
-                                resId = asset.mediaRes,
-                                url = thumbSrc,
-                                contentDescription = "Post media preview",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                            if (asset.isVideo) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xB80A0B0E)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(KruzIcons.PlayFill, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(12.dp))
-                                }
-                            } else if (asset.mediaCount > 1) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(4.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xCC0A0B0E))
-                                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                                ) {
-                                    Text("+${asset.mediaCount - 1}", color = Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
+                    if (previewMedia.isNotEmpty()) {
+                        KruzMediaGrid(
+                            media = previewMedia,
+                            maxHeightDp = 240.dp,
+                            flush = true,
+                            postId = asset.id.removePrefix("pm-"),
+                            authorName = asset.authorName,
+                            authorHandle = asset.authorHandle,
+                            authorAvatarUrl = asset.authorAvatarUrl,
+                            authorIsSquare = asset.authorTier.isOrg && asset.authorIsSquare,
+                            authorVerified = asset.authorTier != SubscriptionTier.FREE,
+                            authorIsOrg = asset.authorTier.isOrg,
+                            authorIsGov = asset.authorTier.isGov,
+                            authorAffiliatedOrg = asset.affiliatedOrg,
+                            authorAffiliatedOrgAvatarUrl = asset.affiliatedOrgAvatarUrl,
+                            caption = asset.postSnippet,
+                        )
                     }
                 }
-            }
-        if ((asset.mediaRes != null || !asset.mediaUrl.isNullOrBlank() || !asset.thumbnailUrl.isNullOrBlank()) && expandPreviewMedia) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 6.dp)
-                    .height(190.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF0A0B0E)),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (asset.isVideo && !asset.mediaUrl.isNullOrBlank()) {
-                    KruzVideoPlayer(
-                        videoUrl = asset.mediaUrl,
-                        fallbackResId = asset.mediaRes,
-                        isPlaying = true,
-                        isMuted = true,
-                        looping = true,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    KruzMediaImage(
-                        resId = asset.mediaRes,
-                        url = asset.mediaUrl ?: asset.thumbnailUrl,
-                        contentDescription = "Expanded post media",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize().clickable { expandPreviewMedia = false },
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xCC0A0B0E))
-                        .clickable { expandPreviewMedia = false },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(KruzIcons.XBold, contentDescription = "Collapse", tint = Color.White, modifier = Modifier.size(12.dp))
-                }
-                if (asset.isVideo && asset.videoDurationLabel.isNotBlank()) {
-                    Text(
-                        asset.videoDurationLabel,
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(8.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xCC0A0B0E))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-            }
-        }
         // Minimal borderless segmented tab strip: Overview | Activity | Chat
         Row(
             modifier = Modifier

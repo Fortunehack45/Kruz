@@ -780,7 +780,8 @@ fun MediaFrame(
 fun KruzMediaGrid(
     media: List<PostMediaItem>,
     modifier: Modifier = Modifier,
-    maxHeightDp: Dp = 280.dp,
+    maxHeightDp: Dp = 420.dp,
+    flush: Boolean = false,
     postId: String = "",
     authorName: String = "",
     authorHandle: String = "",
@@ -804,8 +805,8 @@ fun KruzMediaGrid(
     if (media.isEmpty()) return
     val p = LocalKruzPalette.current
     val isWide = LocalKruzLayoutInfo.current.isTabletOrWide
-    val effectiveMaxHeight = if (isWide) (maxHeightDp * 1.45f).coerceAtMost(420.dp) else maxHeightDp
-    val outerShape = RoundedCornerShape(14.dp)
+    val effectiveMaxHeight = if (isWide) (maxHeightDp * 1.25f).coerceAtMost(500.dp) else maxHeightDp
+    val outerShape = if (flush) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(14.dp)
     val openMedia = LocalOpenMediaViewer.current
     val handleTileTap: (Int) -> Unit = { idx ->
         if (onItemClick != null) onItemClick(idx)
@@ -849,7 +850,7 @@ fun KruzMediaGrid(
                 .clip(outerShape)
                 .clipToBounds()
                 .background(Color.Black)
-                .border(1.dp, p.borderHairline, outerShape)
+                .then(if (flush) Modifier else Modifier.border(1.dp, p.borderHairline, outerShape))
                 .clickable {
                     if (onRemoveAt == null) {
                         playing = false
@@ -986,7 +987,7 @@ fun KruzMediaGrid(
     }
 
     @Composable
-    fun MediaTile(item: PostMediaItem, index: Int, tileModifier: Modifier) {
+    fun MediaTile(item: PostMediaItem, index: Int, tileModifier: Modifier, extraCount: Int = 0) {
         Box(
             modifier = tileModifier
                 .background(p.bgSubtle)
@@ -1014,6 +1015,14 @@ fun KruzMediaGrid(
                     Text(item.durationLabel.ifBlank { "Video" }, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
+            if (extraCount > 0) {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(Color(0x88000000)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("+$extraCount", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
             if (onRemoveAt != null) {
                 RemoveMediaChip(
                     modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
@@ -1024,61 +1033,65 @@ fun KruzMediaGrid(
     }
 
     val gutter = 2.dp
-    val singleHeight = minOf(effectiveMaxHeight, if (isWide) 280.dp else 196.dp)
-    when (media.size) {
-        1 -> Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .height(singleHeight)
-                .clip(outerShape)
-                .clipToBounds()
-                .border(1.dp, p.borderHairline, outerShape),
-        ) {
-            MediaTile(media[0], 0, Modifier.fillMaxSize())
+    val frameMod = if (flush) {
+        modifier.fillMaxWidth().clipToBounds()
+    } else {
+        modifier.fillMaxWidth().clip(outerShape).clipToBounds().border(1.dp, p.borderHairline, outerShape)
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (flush) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
         }
-        2 -> Row(
-            modifier = modifier
-                .fillMaxWidth()
-                .height(minOf(effectiveMaxHeight, if (isWide) 280.dp else 192.dp))
-                .clip(outerShape)
-                .clipToBounds()
-                .border(1.dp, p.borderHairline, outerShape),
-            horizontalArrangement = Arrangement.spacedBy(gutter),
-        ) {
-            MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
-            MediaTile(media[1], 1, Modifier.weight(1f).fillMaxHeight())
-        }
-        3 -> Row(
-            modifier = modifier
-                .fillMaxWidth()
-                .height(minOf(effectiveMaxHeight, if (isWide) 300.dp else 212.dp))
-                .clip(outerShape)
-                .clipToBounds()
-                .border(1.dp, p.borderHairline, outerShape),
-            horizontalArrangement = Arrangement.spacedBy(gutter),
-        ) {
-            MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
-            Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gutter)) {
-                MediaTile(media[1], 1, Modifier.fillMaxWidth().weight(1f))
-                MediaTile(media[2], 2, Modifier.fillMaxWidth().weight(1f))
+        when (media.size) {
+            1 -> Box(
+                modifier = frameMod
+                    .heightIn(min = 160.dp, max = minOf(effectiveMaxHeight, 440.dp))
+                    .background(p.bgSubtle)
+                    .clickable(enabled = onRemoveAt == null || onItemClick != null) { handleTileTap(0) },
+            ) {
+                KruzMediaImage(
+                    resId = media[0].resId,
+                    url = media[0].url,
+                    contentDescription = media[0].altText.ifBlank { "Photo" },
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (onRemoveAt != null) {
+                    RemoveMediaChip(
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                        onClick = { onRemoveAt(0) },
+                    )
+                }
             }
-        }
-        else -> Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .height(minOf(effectiveMaxHeight, if (isWide) 330.dp else 224.dp))
-                .clip(outerShape)
-                .clipToBounds()
-                .border(1.dp, p.borderHairline, outerShape),
-            verticalArrangement = Arrangement.spacedBy(gutter),
-        ) {
-            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gutter)) {
+            2 -> Row(
+                modifier = frameMod.height(minOf(effectiveMaxHeight, if (isWide) 320.dp else 250.dp)),
+                horizontalArrangement = Arrangement.spacedBy(gutter),
+            ) {
                 MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
                 MediaTile(media[1], 1, Modifier.weight(1f).fillMaxHeight())
             }
-            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gutter)) {
-                MediaTile(media[2], 2, Modifier.weight(1f).fillMaxHeight())
-                MediaTile(media[3], 3, Modifier.weight(1f).fillMaxHeight())
+            3 -> Row(
+                modifier = frameMod.height(minOf(effectiveMaxHeight, if (isWide) 340.dp else 280.dp)),
+                horizontalArrangement = Arrangement.spacedBy(gutter),
+            ) {
+                MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
+                Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gutter)) {
+                    MediaTile(media[1], 1, Modifier.fillMaxWidth().weight(1f))
+                    MediaTile(media[2], 2, Modifier.fillMaxWidth().weight(1f))
+                }
+            }
+            else -> Column(
+                modifier = frameMod.height(minOf(effectiveMaxHeight, if (isWide) 340.dp else 286.dp)),
+                verticalArrangement = Arrangement.spacedBy(gutter),
+            ) {
+                Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gutter)) {
+                    MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
+                    MediaTile(media[1], 1, Modifier.weight(1f).fillMaxHeight())
+                }
+                Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gutter)) {
+                    MediaTile(media[2], 2, Modifier.weight(1f).fillMaxHeight())
+                    MediaTile(media[3], 3, Modifier.weight(1f).fillMaxHeight(), extraCount = (media.size - 4).coerceAtLeast(0))
+                }
             }
         }
     }

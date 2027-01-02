@@ -1902,7 +1902,7 @@ public struct KruzRootView: View {
                             activeCallMuted = false
                             activeCall = call
                         } else {
-                            showToast("Call scheduled · Code \(call.inviteCode)")
+                            showToast("Call scheduled")
                         }
                     }
                 case .failure(let err):

@@ -41,6 +41,8 @@ import {
 import { supabase } from '../services/supabase';
 import { AppleEmoji } from '../utils/appleEmoji';
 import { CustomEmojiStudioModal } from './CustomEmojiStudioModal';
+import { StickerCreatorModal } from './StickerCreatorModal';
+import { saveStickerToCollection, useStickers, type KruzStickerItem } from '../services/stickerStore';
 
 interface RawEmojiCat {
   id: string;
@@ -147,8 +149,9 @@ const EMOJI_CAT_SHORT_LABEL: Record<string, string> = {
 };
 
 interface GifAndEmojiPickerProps {
-  initialTab?: 'gif' | 'custom' | 'emoji';
+  initialTab?: 'gif' | 'sticker' | 'custom' | 'emoji';
   onSelectGif?: (gif: KruzGifItem) => void;
+  onSelectSticker?: (sticker: KruzStickerItem) => void;
   onSelectEmoji?: (emojiText: string) => void;
   onSelectCustomEmoji?: (emoji: CustomEmojiItem) => void;
   onClose: () => void;
@@ -161,6 +164,7 @@ interface GifAndEmojiPickerProps {
 export function GifAndEmojiPicker({
   initialTab = 'gif',
   onSelectGif,
+  onSelectSticker,
   onSelectEmoji,
   onSelectCustomEmoji,
   onClose,
@@ -169,7 +173,7 @@ export function GifAndEmojiPicker({
   dmPeerUserId,
   dmPeerLabel,
 }: GifAndEmojiPickerProps) {
-  const [tab, setTab] = useState<'gif' | 'custom' | 'emoji'>(allowGif ? initialTab : initialTab === 'gif' ? 'custom' : initialTab);
+  const [tab, setTab] = useState<'gif' | 'sticker' | 'custom' | 'emoji'>(allowGif ? initialTab : initialTab === 'gif' ? 'custom' : initialTab);
   const [uid, setUid] = useState<string | null>(null);
   const [gifQuery, setGifQuery] = useState('');
   const [gifCategory, setGifCategory] = useState('trending');
@@ -202,6 +206,9 @@ export function GifAndEmojiPicker({
   const [giphyEmojisLoading, setGiphyEmojisLoading] = useState(false);
 
   const [showStudio, setShowStudio] = useState(false);
+  const [showStickerCreator, setShowStickerCreator] = useState(false);
+  const [stickerQuery, setStickerQuery] = useState('');
+  const { myStickers, discoverStickers, loading: stickersLoading } = useStickers();
   const { isPremium, mine, saved, dmPeer, refresh } = useCustomEmojis(dmPeerUserId);
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -330,7 +337,12 @@ export function GifAndEmojiPicker({
           <div className="sheet-handle" />
           <div className="sheet-header" style={{ gap: 10 }}>
             <div style={{ display: 'flex', gap: 4, flex: 1, background: 'var(--bg-subtle)', padding: 3, borderRadius: 11 }}>
-              {(allowGif ? (['gif', 'custom', 'emoji'] as const) : (['custom', 'emoji'] as const)).map((id) => {
+              {([
+                ...(allowGif ? (['gif'] as const) : []),
+                ...(onSelectSticker ? (['sticker'] as const) : []),
+                'custom',
+                'emoji',
+              ] as const).map((id) => {
                 const active = tab === id;
                 return (
                   <button
@@ -351,7 +363,7 @@ export function GifAndEmojiPicker({
                       gap: 5,
                     }}
                   >
-                    {id === 'gif' ? 'GIFs' : id === 'custom' ? <><Sparkle size={13} weight="fill" /> Custom</> : <><Smiley size={13} weight="bold" /> Emoji</>}
+                    {id === 'gif' ? 'GIFs' : id === 'sticker' ? 'Stickers' : id === 'custom' ? <><Sparkle size={13} weight="fill" /> Custom</> : <><Smiley size={13} weight="bold" /> Emoji</>}
                   </button>
                 );
               })}
@@ -362,6 +374,132 @@ export function GifAndEmojiPicker({
           </div>
 
           <div className="sheet-body" style={{ paddingTop: 10, gap: 10 }}>
+            {tab === 'sticker' && onSelectSticker && (() => {
+              const q = stickerQuery.trim().toLowerCase();
+              const myIds = new Set(myStickers.map((s) => s.id));
+              const fMineS = q
+                ? myStickers.filter((s) => s.title.toLowerCase().includes(q) || s.packName.toLowerCase().includes(q))
+                : myStickers;
+              const fDiscS = discoverStickers
+                .filter((s) => !myIds.has(s.id))
+                .filter((s) => !q || s.title.toLowerCase().includes(q) || s.packName.toLowerCase().includes(q));
+              return (
+                <>
+                  <div className="search-pill" style={{ background: 'var(--bg-subtle)', height: 38, flexShrink: 0 }}>
+                    <MagnifyingGlass size={15} weight="bold" />
+                    <input
+                      value={stickerQuery}
+                      onChange={(e) => setStickerQuery(e.target.value)}
+                      placeholder="Search stickers..."
+                      style={{ fontSize: 13.5 }}
+                    />
+                    {stickerQuery && (
+                      <button type="button" onClick={() => setStickerQuery('')} style={{ color: 'var(--ink-muted)' }}>
+                        <X size={13} weight="bold" />
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowStickerCreator(true)}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: '10px 12px',
+                      borderRadius: 14,
+                      background: 'rgba(255,79,4,0.12)',
+                      border: '1px solid rgba(255,79,4,0.35)',
+                      textAlign: 'left',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <span style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--brand)', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <Plus size={17} weight="bold" />
+                    </span>
+                    <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                      <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>Create sticker</strong>
+                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Turn any photo into a sticker — free for everyone</span>
+                    </span>
+                  </button>
+
+                  <div style={{ overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 12, paddingBottom: 16 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-secondary)' }}>
+                      My Stickers ({fMineS.length})
+                    </div>
+                    {stickersLoading ? (
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '12px 0' }}>Loading stickers...</div>
+                    ) : fMineS.length === 0 ? (
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                        No stickers yet. Tap Create sticker above or tap any sticker in chat to save it here.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10 }}>
+                        {fMineS.map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => onSelectSticker(st)}
+                            style={{
+                              aspectRatio: '1',
+                              borderRadius: 12,
+                              background: 'var(--bg-card)',
+                              padding: 6,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <img src={st.imageUrl} alt={st.title || 'Sticker'} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {fDiscS.length > 0 && (
+                      <>
+                        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-secondary)', marginTop: 4 }}>
+                          Community Stickers
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10 }}>
+                          {fDiscS.map((st) => (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() => {
+                                onSelectSticker(st);
+                                void saveStickerToCollection({ stickerId: st.id });
+                              }}
+                              style={{
+                                aspectRatio: '1',
+                                borderRadius: 12,
+                                background: 'var(--bg-card)',
+                                padding: 6,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <img src={st.imageUrl} alt={st.title || 'Sticker'} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {showStickerCreator && (
+                    <StickerCreatorModal
+                      onCreated={() => setShowStickerCreator(false)}
+                      onClose={() => setShowStickerCreator(false)}
+                      onToast={onToast}
+                    />
+                  )}
+                </>
+              );
+            })()}
             {tab === 'gif' && allowGif && (
               <>
                 <div className="search-pill" style={{ background: 'var(--bg-subtle)', height: 38, flexShrink: 0 }}>

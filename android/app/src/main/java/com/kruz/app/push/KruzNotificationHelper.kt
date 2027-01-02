@@ -701,8 +701,8 @@ object KruzNotificationHelper {
         when (kind) {
             "dm_typing" -> {
                 builder.setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                builder.setTimeoutAfter(12_000L)
-                builder.setOnlyAlertOnce(true)
+                builder.setTimeoutAfter(15_000L)
+                builder.setOnlyAlertOnce(false)
                 builder.setAutoCancel(true)
                 builder.setContentTitle(rawTitle.ifBlank { "Kruz" })
                 builder.setContentText("is typing...")

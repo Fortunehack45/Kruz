@@ -4098,10 +4098,10 @@ object KruzSupabaseClient {
             }.getOrDefault(emptyList())
         }
 
-    suspend fun triggerDmTypingPush(conversationId: String) = withContext(Dispatchers.IO) {
+    suspend fun triggerDmTypingPush(conversationId: String): Boolean = withContext(Dispatchers.IO) {
         runCatching {
-            val token = accessToken?.takeIf { it.isNotBlank() } ?: return@runCatching
-            if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@runCatching
+            val token = accessToken?.takeIf { it.isNotBlank() } ?: return@runCatching false
+            if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@runCatching false
             val payload = JSONObject().put("conversationId", conversationId).toString()
             val req = okhttp3.Request.Builder()
                 .url("$RAILWAY_API_URL/v1/chat/typing-push")
@@ -4109,8 +4109,8 @@ object KruzSupabaseClient {
                 .header("Content-Type", "application/json")
                 .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
-            httpClient.newCall(req).execute().use { /* fire-and-forget ephemeral push */ }
-        }
+            httpClient.newCall(req).execute().use { resp -> resp.isSuccessful }
+        }.getOrDefault(false)
     }
 
     suspend fun fetchPostMarketsHub(limit: Int = 40): List<JSONObject> = withContext(Dispatchers.IO) {
@@ -4129,6 +4129,88 @@ object KruzSupabaseClient {
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun parseStickerJson(o: JSONObject): com.kruz.app.model.KruzStickerItem? {
+        val id = optClean(o, "id") ?: optClean(o, "sticker_id") ?: return null
+        val url = optClean(o, "image_url") ?: return null
+        return com.kruz.app.model.KruzStickerItem(
+            id = id,
+            title = optClean(o, "title").orEmpty(),
+            packName = optClean(o, "pack_name") ?: "My Stickers",
+            imageUrl = url,
+            isAnimated = o.optBoolean("is_animated", url.lowercase().contains(".gif")),
+            creatorId = optClean(o, "creator_id"),
+            creatorHandle = optClean(o, "creator_handle"),
+            creatorName = optClean(o, "creator_name"),
+            usageCount = o.optInt("usage_count", 0),
+            isSaved = o.optBoolean("is_saved", false),
+            isMine = o.optBoolean("is_mine", false),
+        )
+    }
+
+    suspend fun listMyStickers(limit: Int = 120): Pair<List<com.kruz.app.model.KruzStickerItem>, List<com.kruz.app.model.KruzStickerItem>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = rpc("list_my_stickers", JSONObject().put("p_limit", limit)).getOrNull().orEmpty().trim()
+                if (raw.isBlank()) return@runCatching emptyList<com.kruz.app.model.KruzStickerItem>() to emptyList()
+                val obj = JSONObject(raw)
+                val myArr = obj.optJSONArray("my_stickers") ?: JSONArray()
+                val discArr = obj.optJSONArray("discover_stickers") ?: JSONArray()
+                val mine = buildList {
+                    for (i in 0 until myArr.length()) {
+                        myArr.optJSONObject(i)?.let { parseStickerJson(it)?.let(::add) }
+                    }
+                }
+                val discover = buildList {
+                    for (i in 0 until discArr.length()) {
+                        discArr.optJSONObject(i)?.let { parseStickerJson(it)?.let(::add) }
+                    }
+                }
+                mine to discover
+            }.getOrDefault(emptyList<com.kruz.app.model.KruzStickerItem>() to emptyList())
+        }
+
+    suspend fun createSticker(
+        imageUrl: String,
+        title: String = "",
+        packName: String = "My Stickers",
+        isAnimated: Boolean = false,
+    ): Result<com.kruz.app.model.KruzStickerItem> = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("p_image_url", imageUrl)
+            .put("p_title", title.trim().take(40))
+            .put("p_pack_name", packName.trim().ifBlank { "My Stickers" }.take(40))
+            .put("p_is_animated", isAnimated)
+        rpc("create_sticker", body).mapCatching { raw ->
+            parseStickerJson(JSONObject(raw)) ?: error("Invalid sticker response")
+        }
+    }
+
+    suspend fun saveStickerToCollection(
+        stickerId: String? = null,
+        imageUrl: String? = null,
+        title: String = "",
+        packName: String = "Saved Stickers",
+    ): Result<com.kruz.app.model.KruzStickerItem> = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("p_sticker_id", stickerId?.takeIf { Regex("^[0-9a-fA-F-]{36}$").matches(it) } ?: JSONObject.NULL)
+            .put("p_image_url", imageUrl?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+            .put("p_title", title.trim().take(40))
+            .put("p_pack_name", packName.trim().ifBlank { "Saved Stickers" }.take(40))
+        rpc("save_sticker_to_collection", body).mapCatching { raw ->
+            parseStickerJson(JSONObject(raw)) ?: error("Could not save sticker")
+        }
+    }
+
+    suspend fun removeStickerFromCollection(
+        stickerId: String,
+        deleteIfOwner: Boolean = false,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("p_sticker_id", stickerId)
+            .put("p_delete_if_owner", deleteIfOwner)
+        rpc("remove_sticker_from_collection", body).map { Unit }
     }
 
     private fun parseCustomEmojiJson(r: JSONObject, fallbackSaved: Boolean = false): com.kruz.app.model.CustomEmojiItem? {

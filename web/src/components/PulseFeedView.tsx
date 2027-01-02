@@ -1397,10 +1397,10 @@ export function PulseFeedView({
                         <VerifiedSeal size={14.5} variant={focalAuthor.avatarShape === 'square' ? 'org' : 'premium'} />
                       </span>
                     )}
-                    {!focalReply && activePost.author.affiliatedOrg && (
+                    {focalAuthor.affiliatedOrg && (
                       <AffiliateBadge
-                        orgName={activePost.author.affiliatedOrg}
-                        avatarUrl={activePost.author.affiliatedOrgAvatarUrl}
+                        orgName={focalAuthor.affiliatedOrg}
+                        avatarUrl={focalAuthor.affiliatedOrgAvatarUrl}
                         size={15}
                         onClick={() => setShowVerifiedSheet(true)}
                       />

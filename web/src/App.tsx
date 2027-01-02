@@ -2681,6 +2681,7 @@ export function App() {
       views: post.views,
       category: 'campus',
       mediaUrl: firstMedia?.url || post.imageUrl,
+      mediaItems: post.mediaItems?.length ? post.mediaItems : post.imageUrl ? [{ url: post.imageUrl, type: 'image' }] : [],
       thumbnailUrl: firstMedia?.thumbnailUrl,
       mediaCount: post.mediaItems?.length || (post.imageUrl ? 1 : 0),
       isVideo: firstMedia?.type === 'video',
@@ -2728,6 +2729,7 @@ export function App() {
       views: 0,
       category: 'campus',
       mediaUrl: firstMedia?.url || sq.imageUrl,
+      mediaItems: sq.mediaItems?.length ? sq.mediaItems : sq.imageUrl ? [{ url: sq.imageUrl, type: 'image' }] : [],
       thumbnailUrl: firstMedia?.thumbnailUrl,
       mediaCount: sq.mediaItems?.length || (sq.imageUrl ? 1 : 0),
       isVideo: firstMedia?.type === 'video',
@@ -2769,6 +2771,9 @@ export function App() {
       views: 0,
       category: 'trending',
       mediaUrl: reel.videoUrl || reel.videoPosterUrl || reel.thumbnailUrl,
+      mediaItems: (reel.videoUrl || reel.videoPosterUrl || reel.thumbnailUrl)
+        ? [{ url: (reel.videoUrl || reel.videoPosterUrl || reel.thumbnailUrl)!, type: reel.videoUrl ? 'video' : 'image', thumbnailUrl: reel.thumbnailUrl || reel.videoPosterUrl }]
+        : [],
       thumbnailUrl: reel.thumbnailUrl || reel.videoPosterUrl,
       mediaCount: 1,
       isVideo: true,

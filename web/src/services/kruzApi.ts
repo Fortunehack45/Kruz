@@ -910,6 +910,18 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       views: Number(m.views_count || 0),
       category: 'campus',
       mediaUrl: mUrl,
+      mediaItems: Array.isArray(m.media_json)
+        ? m.media_json
+            .map((it: any) => ({
+              url: String(it?.url || ''),
+              type: (it?.type === 'video' ? 'video' : 'image') as 'image' | 'video',
+              thumbnailUrl: it?.thumbnail_url || it?.poster_url || undefined,
+              durationLabel: it?.duration_label || undefined,
+            }))
+            .filter((it: any) => Boolean(it.url))
+        : mUrl
+          ? [{ url: mUrl, type: isVid ? 'video' : 'image', thumbnailUrl: mThumb }]
+          : [],
       thumbnailUrl: mThumb,
       mediaCount: Array.isArray(m.media_json) ? m.media_json.length : 0,
       isVideo: isVid,
@@ -1129,7 +1141,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           isVoiceNote: Boolean(m.is_voice_note) || rawMt === 'audio' || rawMt === 'voice',
           voiceDuration: m.voice_duration || undefined,
           mediaUrl: m.media_url || undefined,
-          mediaType: isSysEvent ? undefined : ((m.media_type || undefined) as 'image' | 'video' | 'audio' | undefined),
+          mediaType: isSysEvent ? undefined : ((m.media_type || undefined) as 'image' | 'video' | 'audio' | 'gif' | 'sticker' | undefined),
           linkPreview: isSysEvent || m.unsent_at ? null : normalizeLinkPreview(m.link_preview_json),
           attachment,
           replyTo,
@@ -2072,7 +2084,7 @@ export async function sendMessageDetailed(
   opts?: {
     replyToId?: string | null;
     mediaUrl?: string;
-    mediaType?: 'image' | 'video' | 'audio' | 'gif' | 'post';
+    mediaType?: 'image' | 'video' | 'audio' | 'gif' | 'sticker' | 'post';
     isVoiceNote?: boolean;
     voiceDuration?: string;
     attachment?: Record<string, any> | null;
@@ -2111,7 +2123,7 @@ export async function sendMessage(
   opts?: {
     replyToId?: string | null;
     mediaUrl?: string;
-    mediaType?: 'image' | 'video' | 'audio' | 'gif' | 'post';
+    mediaType?: 'image' | 'video' | 'audio' | 'gif' | 'sticker' | 'post';
     isVoiceNote?: boolean;
     voiceDuration?: string;
     attachment?: Record<string, any> | null;
@@ -3102,6 +3114,18 @@ export async function fetchPostMarketsHub(limit = 40): Promise<{ kzBalance: numb
       views: Number(m.views_count || 0),
       category: 'campus',
       mediaUrl: mUrl,
+      mediaItems: Array.isArray(m.media_json)
+        ? m.media_json
+            .map((it: any) => ({
+              url: String(it?.url || ''),
+              type: (it?.type === 'video' ? 'video' : 'image') as 'image' | 'video',
+              thumbnailUrl: it?.thumbnail_url || it?.poster_url || undefined,
+              durationLabel: it?.duration_label || undefined,
+            }))
+            .filter((it: any) => Boolean(it.url))
+        : mUrl
+          ? [{ url: mUrl, type: isVid ? 'video' : 'image', thumbnailUrl: mThumb }]
+          : [],
       thumbnailUrl: mThumb,
       mediaCount: Array.isArray(m.media_json) ? m.media_json.length : 0,
       isVideo: isVid,

@@ -739,6 +739,7 @@ data class PostMarketAssetItem(
     val category: String, // "trending" | "early" | "campus"
     @DrawableRes val mediaRes: Int? = null,
     val mediaUrl: String? = null,
+    val mediaItems: List<PostMediaItem> = emptyList(),
     val thumbnailUrl: String? = null,
     val mediaCount: Int = 0,
     val isVideo: Boolean = false,
@@ -1752,6 +1753,21 @@ data class KruzOrgAffiliateItem(
     val isSquare: Boolean = false,
     val verified: Boolean = false,
     val isGov: Boolean = false,
+)
+
+@Immutable
+data class KruzStickerItem(
+    val id: String,
+    val title: String = "",
+    val packName: String = "My Stickers",
+    val imageUrl: String,
+    val isAnimated: Boolean = false,
+    val creatorId: String? = null,
+    val creatorHandle: String? = null,
+    val creatorName: String? = null,
+    val usageCount: Int = 0,
+    val isSaved: Boolean = false,
+    val isMine: Boolean = false,
 )
 
 @Immutable

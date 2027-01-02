@@ -270,7 +270,7 @@ public struct CallsHubView: View {
                         .font(.system(size: 14.5, weight: .bold))
                         .foregroundColor(missed ? palette.crimson : palette.inkPrimary)
                         .lineLimit(1)
-                    Text("\(call.callType.capitalized)\(kind == .group ? " · Group" : kind == .multi ? " · Multi" : "") · \(call.status == "scheduled" ? "Code \(call.inviteCode)" : call.status.capitalized)")
+                    Text("\(call.callType.capitalized)\(kind == .group ? " · Group" : kind == .multi ? " · Multi" : "") · \(call.status.capitalized)")
                         .font(.system(size: 12))
                         .foregroundColor(missed ? palette.crimson : palette.inkMuted)
                 }
@@ -300,11 +300,6 @@ public struct CallsHubView: View {
             Text("\(call.callType.capitalized) Call · Status: \(call.status.capitalized)")
                 .font(.system(size: 14))
                 .foregroundColor(palette.inkSecondary)
-            if !call.inviteCode.isEmpty {
-                Text("Invite Code: \(call.inviteCode)")
-                    .font(.system(size: 13.5, weight: .bold))
-                    .foregroundColor(palette.brand)
-            }
             Text("Participants (\(call.participants.count))")
                 .font(.system(size: 14, weight: .bold))
                 .foregroundColor(palette.inkPrimary)

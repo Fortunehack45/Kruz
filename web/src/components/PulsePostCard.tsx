@@ -45,6 +45,12 @@ export function EmbeddedQuoteCard({
   if ((quoted as any).authorSuspended || (quoted as any).isBanned) {
     return <InlinePostTombstone reason="author_suspended" />;
   }
+  const qMedia: PostMediaItem[] = quoted.mediaItems?.length
+    ? quoted.mediaItems
+    : quoted.imageUrl
+      ? [{ url: quoted.imageUrl, type: 'image' }]
+      : [];
+
   return (
     <button
       type="button"
@@ -56,74 +62,68 @@ export function EmbeddedQuoteCard({
         width: '100%',
         textAlign: 'left',
         marginTop: 8,
-        padding: 12,
+        padding: 0,
         borderRadius: 14,
         border: '1px solid var(--border-hairline)',
         background: 'var(--bg-canvas)',
+        overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',
-        gap: 6,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-        <Avatar
-          initials={quoted.initials}
-          color={quoted.accentColor}
-          src={quoted.avatarUrl}
-          shape={quoted.avatarShape === 'square' ? 'square' : 'circle'}
-          size={18}
-        />
-        <strong style={{ fontSize: 13, color: 'var(--ink-primary)' }}>{quoted.authorName}</strong>
-        {quoted.verified && (
-          <VerifiedSeal
-            size={12}
-            variant={quoted.isGov ? 'gov' : quoted.avatarShape === 'square' ? 'org' : 'premium'}
+      <div style={{ padding: qMedia.length ? '11px 12px 10px' : '12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+          <Avatar
+            initials={quoted.initials}
+            color={quoted.accentColor}
+            src={quoted.avatarUrl}
+            shape={quoted.avatarShape === 'square' ? 'square' : 'circle'}
+            size={18}
           />
-        )}
-        {quoted.affiliatedOrg && (
-          <AffiliateBadge orgName={quoted.affiliatedOrg} avatarUrl={quoted.affiliatedOrgAvatarUrl} size={12.5} />
-        )}
-        {quoted.isComment && (
+          <strong style={{ fontSize: 13, color: 'var(--ink-primary)' }}>{quoted.authorName}</strong>
+          {quoted.verified && (
+            <VerifiedSeal
+              size={12}
+              variant={quoted.isGov ? 'gov' : quoted.avatarShape === 'square' ? 'org' : 'premium'}
+            />
+          )}
+          {quoted.affiliatedOrg && (
+            <AffiliateBadge orgName={quoted.affiliatedOrg} avatarUrl={quoted.affiliatedOrgAvatarUrl} size={12.5} />
+          )}
+          {quoted.isComment && (
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                color: 'var(--brand)',
+                background: 'rgba(255,90,54,0.14)',
+                borderRadius: 99,
+                padding: '1px 6px',
+              }}
+            >
+              Comment
+            </span>
+          )}
           <span
             style={{
-              fontSize: 10,
-              fontWeight: 700,
-              color: 'var(--brand)',
-              background: 'rgba(255,90,54,0.14)',
-              borderRadius: 99,
-              padding: '1px 6px',
+              fontSize: 12,
+              color: 'var(--ink-muted)',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
             }}
           >
-            Comment
+            @{quoted.handle}
+            {quoted.timeAgo ? ` · ${quoted.timeAgo}` : ''}
           </span>
+        </div>
+        {quoted.body && (
+          <div style={{ fontSize: 13.5, lineHeight: 1.4, color: 'var(--ink-secondary)' }}>
+            {quoted.body}
+          </div>
         )}
-        <span
-          style={{
-            fontSize: 12,
-            color: 'var(--ink-muted)',
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          @{quoted.handle}
-          {quoted.timeAgo ? ` · ${quoted.timeAgo}` : ''}
-        </span>
       </div>
-      <div style={{ fontSize: 13.5, lineHeight: 1.4, color: 'var(--ink-secondary)' }}>
-        {quoted.body}
-      </div>
-      {quoted.mediaItems?.length ? (
-        <MediaGrid media={quoted.mediaItems} maxHeight={170} />
-      ) : quoted.imageUrl ? (
-        <img
-          src={quoted.imageUrl}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          style={{ width: '100%', maxHeight: 170, objectFit: 'cover', borderRadius: 10 }}
-        />
-      ) : null}
+      {qMedia.length > 0 && <MediaGrid media={qMedia} maxHeight={260} flush />}
     </button>
   );
 }

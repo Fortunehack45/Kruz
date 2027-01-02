@@ -1850,6 +1850,85 @@ public final class KruzBackendClient {
         return nil
     }
 
+    private func parseStickerDict(_ o: [String: Any]) -> KruzStickerItem? {
+        guard let id = (o["id"] as? String ?? o["sticker_id"] as? String), !id.isEmpty,
+              let url = o["image_url"] as? String, !url.isEmpty else { return nil }
+        return KruzStickerItem(
+            id: id,
+            title: (o["title"] as? String) ?? "",
+            packName: (o["pack_name"] as? String) ?? "My Stickers",
+            imageUrl: url,
+            isAnimated: (o["is_animated"] as? Bool) ?? url.lowercased().contains(".gif"),
+            creatorId: o["creator_id"] as? String,
+            creatorHandle: o["creator_handle"] as? String,
+            creatorName: o["creator_name"] as? String,
+            usageCount: (o["usage_count"] as? Int) ?? 0,
+            isSaved: (o["is_saved"] as? Bool) ?? false,
+            isMine: (o["is_mine"] as? Bool) ?? false
+        )
+    }
+
+    public func listMyStickers(limit: Int = 120) async -> (mine: [KruzStickerItem], discover: [KruzStickerItem]) {
+        guard case .success(let obj) = await callRPCResult("list_my_stickers", body: ["p_limit": limit]) else {
+            return ([], [])
+        }
+        let mine = ((obj["my_stickers"] as? [[String: Any]]) ?? []).compactMap(parseStickerDict)
+        let discover = ((obj["discover_stickers"] as? [[String: Any]]) ?? []).compactMap(parseStickerDict)
+        return (mine, discover)
+    }
+
+    public func createSticker(imageUrl: String, title: String = "", packName: String = "My Stickers", isAnimated: Bool = false) async -> KruzStickerItem? {
+        let res = await callRPCResult("create_sticker", body: [
+            "p_image_url": imageUrl,
+            "p_title": String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40)),
+            "p_pack_name": packName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "My Stickers" : String(packName.prefix(40)),
+            "p_is_animated": isAnimated,
+        ])
+        if case .success(let obj) = res { return parseStickerDict(obj) }
+        return nil
+    }
+
+    public func saveStickerToCollection(stickerId: String? = nil, imageUrl: String? = nil, title: String = "", packName: String = "Saved Stickers") async -> KruzStickerItem? {
+        let res = await callRPCResult("save_sticker_to_collection", body: [
+            "p_sticker_id": (stickerId?.isEmpty == false ? stickerId! : NSNull()),
+            "p_image_url": (imageUrl?.isEmpty == false ? imageUrl! : NSNull()),
+            "p_title": String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40)),
+            "p_pack_name": packName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Saved Stickers" : String(packName.prefix(40)),
+        ])
+        if case .success(let obj) = res {
+            var item = parseStickerDict(obj)
+            item?.isSaved = true
+            return item
+        }
+        return nil
+    }
+
+    public func removeStickerFromCollection(stickerId: String, deleteIfOwner: Bool = false) async -> Bool {
+        let res = await callRPCResult("remove_sticker_from_collection", body: [
+            "p_sticker_id": stickerId,
+            "p_delete_if_owner": deleteIfOwner,
+        ])
+        if case .success = res { return true }
+        return false
+    }
+
+    public func triggerDmTypingPush(conversationId: String) async -> Bool {
+        guard let token = accessToken, !token.isEmpty else { return false }
+        guard let url = URL(string: "\(railwayBaseURL)/v1/chat/typing-push") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["conversationId": conversationId])
+        req.timeoutInterval = 8
+        do {
+            let (_, resp) = try await session.data(for: req)
+            return (resp as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            return false
+        }
+    }
+
     public func editMessage(messageId: String, newBody: String) async -> Bool {
         let res = await editChatMessageResult(messageId: messageId, newBody: newBody)
         return res.ok

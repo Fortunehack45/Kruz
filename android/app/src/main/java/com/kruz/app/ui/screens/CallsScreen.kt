@@ -378,7 +378,7 @@ fun KruzCallsHubScreen(
                                         if (isGroupCall) append(" · Group (${call.participants.size})")
                                         else if (isMultiCall) append(" · Multi (${call.participants.size})")
                                         if (isMissed) append(" · Missed")
-                                        else if (call.status == "scheduled") append(" · Scheduled · Code ${call.inviteCode}")
+                                        else if (call.status == "scheduled") append(" · Scheduled")
                                         else if (call.status == "active") append(" · Live · Tap to join")
                                     },
                                     color = if (isMissed) p.crimson else p.inkMuted,
@@ -476,8 +476,7 @@ fun KruzCallsHubScreen(
                             ) {
                                 Text(detailTitle, color = p.inkPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                                 Text(
-                                    "${if (isVideo) "Video" else "Voice"} · ${detail.status.replaceFirstChar { it.uppercase() }}" +
-                                        if (detail.inviteCode.isNotBlank()) " · Code ${detail.inviteCode}" else "",
+                                    "${if (isVideo) "Video" else "Voice"} · ${detail.status.replaceFirstChar { it.uppercase() }}",
                                     color = p.inkMuted,
                                     fontSize = 13.sp,
                                 )
@@ -1000,19 +999,6 @@ fun KruzActiveCallOverlay(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (call.inviteCode.isNotBlank()) {
-                Text(
-                    call.inviteCode,
-                    color = Color(0xFFD1D5DB),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF222228))
-                        .border(1.dp, Color(0xFF2F2F37), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
         }
     }
 
@@ -1245,7 +1231,6 @@ fun KruzActiveCallOverlay(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text("Add friends to call", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Call code: ${call.inviteCode}", color = Color(0xFFFF4F04), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     if (invitableFriends.isEmpty()) {
                         Text(
                             if (friends.isEmpty()) "Only mutual followers (friends) can be invited directly."
@@ -1262,14 +1247,24 @@ fun KruzActiveCallOverlay(
                                     .background(Color(0xFF1F1F26))
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text("${fr.displayName} (@${fr.handle})", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "${fr.displayName} (@${fr.handle})",
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
                                 Text(
                                     "Invite",
                                     color = Color.White,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(Color(0xFFFF4F04))
@@ -1277,7 +1272,7 @@ fun KruzActiveCallOverlay(
                                             onInviteFriend(fr.id)
                                             showInviteSheet = false
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                        .padding(horizontal = 14.dp, vertical = 6.dp),
                                 )
                             }
                         }
@@ -1454,20 +1449,6 @@ fun KruzIncomingCallOverlay(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (call.inviteCode.isNotBlank()) {
-                    Text(
-                        "Code ${call.inviteCode}",
-                        color = Color(0xFFD1D5DB),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF202026))
-                            .border(1.dp, Color(0xFF2D2D35), CircleShape)
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                    )
-                }
             }
 
             // Bottom Solid Action Dock

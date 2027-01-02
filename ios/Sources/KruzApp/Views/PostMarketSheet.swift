@@ -75,6 +75,17 @@ struct PostMarketSheet: View {
                         .foregroundColor(palette.inkSecondary)
                         .lineLimit(3)
 
+                    let previewMedia: [PostMediaItem] = !asset.mediaItems.isEmpty
+                        ? asset.mediaItems
+                        : (asset.mediaUrl != nil || asset.thumbnailUrl != nil)
+                            ? [PostMediaItem(url: asset.mediaUrl ?? asset.thumbnailUrl, thumbnailUrl: asset.thumbnailUrl, type: asset.isVideo ? "video" : "image", durationLabel: asset.videoDurationLabel)]
+                            : []
+                    if !previewMedia.isEmpty {
+                        KruzQuoteMediaGridIOS(items: previewMedia)
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.borderHairline, lineWidth: 1))
+                    }
+
                     // Bonding curve chart
                     let pts = pricePoints.count >= 2 ? pricePoints : asset.sparkline
                     GeometryReader { geo in

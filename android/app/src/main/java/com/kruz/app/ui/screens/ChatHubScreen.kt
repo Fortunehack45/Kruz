@@ -416,6 +416,7 @@ fun ChatHubScreen(
     var isRecordingVoice by remember { mutableStateOf(false) }
     var recElapsedSec by remember { mutableIntStateOf(0) }
     var gifEmojiSheetTab by remember { mutableStateOf<String?>(null) }
+    var inspectedStickerMsg by remember { mutableStateOf<ChatMessageItem?>(null) }
     var lastTypingSentMs by remember { mutableStateOf(0L) }
     var isLocalTyping by remember { mutableStateOf(false) }
     val lastDmTypingPushMap = remember { mutableMapOf<String, Long>() }
@@ -1525,7 +1526,8 @@ fun ChatHubScreen(
                                             } else {
                                                 RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 6.dp, bottomEnd = 18.dp)
                                             }
-                                            val bubbleBg = if (isMine) p.brand else p.bgSubtle
+                                            val isStickerMsg = (m.mediaType == "sticker" || m.attachment?.kind == "sticker") && !m.mediaUrl.isNullOrBlank()
+                                            val bubbleBg = if (isStickerMsg) Color.Transparent else if (isMine) p.brand else p.bgSubtle
                                             val textInk = if (isMine) Color.White else p.inkPrimary
                                             val subtleInk = if (isMine) Color.White.copy(alpha = 0.78f) else p.inkMuted
 
@@ -1535,7 +1537,9 @@ fun ChatHubScreen(
                                                     .background(bubbleBg)
                                                     .combinedClickable(
                                                         onClick = {
-                                                            if (m.isVoiceNote) {
+                                                            if (isStickerMsg) {
+                                                                inspectedStickerMsg = m
+                                                            } else if (m.isVoiceNote) {
                                                                 if (!m.mediaUrl.isNullOrBlank()) {
                                                                     voicePlayer.toggle(
                                                                         msgId = m.id,
@@ -1565,7 +1569,10 @@ fun ChatHubScreen(
                                                             actionMenuMsgId = m.id
                                                         },
                                                     )
-                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                    .padding(
+                                                        horizontal = if (isStickerMsg) 2.dp else 14.dp,
+                                                        vertical = if (isStickerMsg) 2.dp else 10.dp,
+                                                    ),
                                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {
                                                 if (m.replyTo != null) {
@@ -1743,6 +1750,18 @@ fun ChatHubScreen(
                                                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                                                         )
                                                     }
+                                                }
+                                            } else if (isStickerMsg && !m.mediaUrl.isNullOrBlank()) {
+                                                Box(
+                                                    modifier = Modifier.size(156.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    com.kruz.app.ui.components.KruzAnimatedImage(
+                                                        url = m.mediaUrl,
+                                                        contentDescription = m.attachment?.label?.ifBlank { "Sticker" } ?: "Sticker",
+                                                        contentScale = ContentScale.Fit,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
                                                 }
                                             } else if (m.mediaType == "gif" && !m.mediaUrl.isNullOrBlank()) {
                                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2685,11 +2704,15 @@ fun ChatHubScreen(
                                             onTypingSignal(openThread.id, true)
                                         }
                                         // Snapchat-style push-only typing notification: STRICTLY 1:1 DMs only
-                                        if (wasIdle && openThread.type != "group" && !openThread.isGlobalSquare) {
+                                        if (openThread.type != "group" && !openThread.isGlobalSquare) {
                                             val lastPush = lastDmTypingPushMap[openThread.id] ?: 0L
-                                            if (now - lastPush >= 30_000L) {
+                                            if (now - lastPush >= 20_000L) {
                                                 lastDmTypingPushMap[openThread.id] = now
-                                                roomScope.launch { KruzSupabaseClient.triggerDmTypingPush(openThread.id) }
+                                                val targetConvId = openThread.id
+                                                roomScope.launch {
+                                                    val ok = KruzSupabaseClient.triggerDmTypingPush(targetConvId)
+                                                    if (!ok) lastDmTypingPushMap.remove(targetConvId)
+                                                }
                                             }
                                         }
                                     }
@@ -2886,6 +2909,33 @@ fun ChatHubScreen(
                             draftField = androidx.compose.ui.text.input.TextFieldValue("")
                             gifEmojiSheetTab = null
                         },
+                        onSelectSticker = { sticker ->
+                            onSendAttachment(
+                                openThread.id,
+                                "",
+                                sticker.imageUrl,
+                                "sticker",
+                                false,
+                                null,
+                                ChatAttachment(
+                                    kind = "sticker",
+                                    label = sticker.title,
+                                    body = sticker.packName,
+                                    postId = sticker.id,
+                                    authorHandle = sticker.creatorHandle,
+                                    mediaUrl = sticker.imageUrl,
+                                ),
+                                false,
+                                null,
+                                null,
+                            )
+                            if (isLocalTyping) {
+                                isLocalTyping = false
+                                lastTypingSentMs = 0L
+                                onTypingSignal(openThread.id, false)
+                            }
+                            gifEmojiSheetTab = null
+                        },
                         onSelectEmoji = { token ->
                             val nextText = draftField.text + token
                             draftField = androidx.compose.ui.text.input.TextFieldValue(
@@ -2894,7 +2944,23 @@ fun ChatHubScreen(
                             )
                             gifEmojiSheetTab = null
                         },
+                        onToast = onToast,
                         onDismiss = { gifEmojiSheetTab = null },
+                    )
+                }
+            }
+
+            inspectedStickerMsg?.let { sm ->
+                val sUrl = sm.mediaUrl
+                if (!sUrl.isNullOrBlank()) {
+                    com.kruz.app.ui.components.KruzStickerInfoSheet(
+                        stickerId = sm.attachment?.postId,
+                        imageUrl = sUrl,
+                        title = sm.attachment?.label.orEmpty(),
+                        packName = sm.attachment?.body?.ifBlank { "Kruz Stickers" } ?: "Kruz Stickers",
+                        creatorHandle = sm.attachment?.authorHandle,
+                        onDismiss = { inspectedStickerMsg = null },
+                        onToast = onToast,
                     )
                 }
             }

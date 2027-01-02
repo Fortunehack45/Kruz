@@ -174,35 +174,46 @@ struct KruzPulsePostCard: View, Equatable {
                                 KruzInlinePostTombstone(palette: palette, reason: .authorSuspended)
                             } else {
                             Button { onOpenQuotedPost(quoted) } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack(spacing: 6) {
-                                        KruzAvatar(
-                                            initials: quoted.initials,
-                                            colorHex: quoted.accentHex,
-                                            avatarUrl: quoted.avatarUrl,
-                                            size: 20,
-                                            isSquare: quoted.isSquareAvatar
-                                        )
-                                        Text(quoted.authorName)
-                                            .font(.system(size: 13, weight: .bold))
-                                            .foregroundColor(palette.inkPrimary)
-                                        if quoted.verified {
-                                            KruzVerifiedBadge(size: 11, isOrg: quoted.isOrg, isGov: quoted.isGov, palette: palette)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack(spacing: 6) {
+                                            KruzAvatar(
+                                                initials: quoted.initials,
+                                                colorHex: quoted.accentHex,
+                                                avatarUrl: quoted.avatarUrl,
+                                                size: 20,
+                                                isSquare: quoted.isSquareAvatar
+                                            )
+                                            Text(quoted.authorName)
+                                                .font(.system(size: 13, weight: .bold))
+                                                .foregroundColor(palette.inkPrimary)
+                                            if quoted.verified {
+                                                KruzVerifiedBadge(size: 11, isOrg: quoted.isOrg, isGov: quoted.isGov, palette: palette)
+                                            }
+                                            Text("@\(quoted.handle) · \(quoted.timeAgo)")
+                                                .font(.system(size: 12))
+                                                .foregroundColor(palette.inkMuted)
+                                                .lineLimit(1)
                                         }
-                                        Text("@\(quoted.handle) · \(quoted.timeAgo)")
-                                            .font(.system(size: 12))
-                                            .foregroundColor(palette.inkMuted)
-                                            .lineLimit(1)
+                                        if !quoted.body.isEmpty {
+                                            Text(quoted.body)
+                                                .font(.system(size: 13.5))
+                                                .foregroundColor(palette.inkPrimary)
+                                                .lineLimit(4)
+                                                .multilineTextAlignment(.leading)
+                                        }
                                     }
-                                    Text(quoted.body)
-                                        .font(.system(size: 13.5))
-                                        .foregroundColor(palette.inkPrimary)
-                                        .lineLimit(4)
-                                        .multilineTextAlignment(.leading)
+                                    .padding(12)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                                    if !quoted.mediaItems.isEmpty {
+                                        Divider().background(palette.borderHairline)
+                                        KruzQuoteMediaGridIOS(items: quoted.mediaItems)
+                                    }
                                 }
-                                .padding(12)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                                .background(palette.bgSubtle)
+                                .clipShape(RoundedRectangle(cornerRadius: 14))
                                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.borderHairline, lineWidth: 1))
                             }
                             .buttonStyle(.plain)
@@ -711,5 +722,96 @@ public struct KruzViewsBarsIcon: View {
         }
         .frame(height: size, alignment: .bottom)
         .accessibilityHidden(true)
+    }
+}
+
+/// X (Twitter)-style 1 / 2 / 3 / 4+ adaptive media grid for Quote cards and Post Market previews.
+public struct KruzQuoteMediaGridIOS: View {
+    public let items: [PostMediaItem]
+
+    public init(items: [PostMediaItem]) {
+        self.items = items
+    }
+
+    @ViewBuilder
+    private func tile(_ item: PostMediaItem, extraCount: Int = 0) -> some View {
+        let src = item.thumbnailUrl ?? item.url ?? ""
+        ZStack {
+            AsyncImage(url: URL(string: src)) { phase in
+                if let img = phase.image {
+                    img.resizable().scaledToFill()
+                } else {
+                    Color.black.opacity(0.18)
+                }
+            }
+            if item.isVideo {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(10)
+                    .background(Circle().fill(Color.black.opacity(0.65)))
+            }
+            if extraCount > 0 {
+                Color.black.opacity(0.52)
+                Text("+\(extraCount)")
+                    .font(.system(size: 20, weight: .heavy))
+                    .foregroundColor(.white)
+            }
+        }
+        .clipped()
+    }
+
+    public var body: some View {
+        if items.count == 1 {
+            let first = items[0]
+            let src = first.thumbnailUrl ?? first.url ?? ""
+            ZStack {
+                AsyncImage(url: URL(string: src)) { phase in
+                    if let img = phase.image {
+                        img.resizable().scaledToFill()
+                    } else {
+                        Color.black.opacity(0.18)
+                    }
+                }
+                if first.isVideo {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(12)
+                        .background(Circle().fill(Color.black.opacity(0.65)))
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 150, maxHeight: 260)
+            .clipped()
+        } else if items.count == 2 {
+            HStack(spacing: 2) {
+                tile(items[0]).frame(maxWidth: .infinity, maxHeight: .infinity)
+                tile(items[1]).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(height: 210)
+        } else if items.count == 3 {
+            HStack(spacing: 2) {
+                tile(items[0]).frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 2) {
+                    tile(items[1]).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    tile(items[2]).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(height: 230)
+        } else if items.count >= 4 {
+            VStack(spacing: 2) {
+                HStack(spacing: 2) {
+                    tile(items[0]).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    tile(items[1]).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                HStack(spacing: 2) {
+                    tile(items[2]).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    tile(items[3], extraCount: max(0, items.count - 4)).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(height: 240)
+        }
     }
 }

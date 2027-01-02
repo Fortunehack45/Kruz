@@ -276,7 +276,7 @@ export function CallsHubPage({
                     <div style={{ fontSize: 12, color: missed ? 'var(--crimson)' : 'var(--ink-muted)' }}>
                       {call.call_type === 'video' ? 'Video' : 'Voice'}
                       {visualKind === 'group' ? ` · Group (${participants.length})` : visualKind === 'multi' ? ` · Multi (${participants.length})` : ''}
-                      {missed ? ' · Missed' : isScheduled ? ` · Scheduled · Code ${call.invite_code}` : call.status === 'active' ? ' · Live' : ''}
+                      {missed ? ' · Missed' : isScheduled ? ' · Scheduled' : call.status === 'active' ? ' · Live' : ''}
                     </div>
                   </div>
                   {isScheduled && (
@@ -361,7 +361,7 @@ export function CallsHubPage({
             <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-muted)' }}>Invite friends (mutual followers only)</div>
             <div style={{ maxHeight: 180, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
               {friends.length === 0 ? (
-                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Follow each other to become friends and invite them, or create a call code to share.</div>
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Follow each other to become friends and invite them to a call.</div>
               ) : (
                 friends.map((fr) => {
                   const picked = selectedFriends.includes(fr.id);
@@ -543,7 +543,7 @@ export function ActiveCallOverlay({
         <div style={{ textAlign: 'left' }}>
           <div style={{ fontSize: 19, fontWeight: 800, color: '#fff' }}>{headerTitle}</div>
           <div style={{ fontSize: 13, color: rtcState.error ? '#F59E0B' : rtcState.connected ? '#22C55E' : '#9CA3AF', marginTop: 2 }}>
-            {call.call_type === 'video' ? 'Video' : 'Voice'} · {timer} · {rtcState.error || rtcState.statusText} · Code {call.invite_code}
+            {call.call_type === 'video' ? 'Video' : 'Voice'} · {timer} · {rtcState.error || rtcState.statusText}
           </div>
         </div>
       </div>
@@ -653,9 +653,8 @@ export function ActiveCallOverlay({
         <div className="sheet-backdrop" style={{ zIndex: 265, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowInvite(false)}>
           <div style={{ width: '100%', maxWidth: 380, borderRadius: 22, background: '#151519', padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }} onClick={(e) => e.stopPropagation()}>
             <strong style={{ color: '#fff', fontSize: 17 }}>Add friends to call</strong>
-            <div style={{ fontSize: 12.5, color: '#FF5A36', fontWeight: 700 }}>Call code: {call.invite_code}</div>
             {invitableFriends.length === 0 ? (
-              <div style={{ fontSize: 13, color: '#9CA3AF' }}>All mutual friends are already in this call, or share the call code above.</div>
+              <div style={{ fontSize: 13, color: '#9CA3AF' }}>All mutual friends are already in this call.</div>
             ) : (
               invitableFriends.map((fr) => (
                 <div key={fr.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 12px', borderRadius: 12, background: '#1F1F26', gap: 10 }}>
@@ -663,7 +662,7 @@ export function ActiveCallOverlay({
                     <Avatar initials={fr.display_name.slice(0, 2).toUpperCase()} color="#2E323B" src={fr.avatar_url || undefined} shape={resolveAvatarShape(fr.account_tier, fr.avatar_shape)} size={32} />
                     <span style={{ color: '#fff', fontSize: 13.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fr.display_name} (@{fr.handle})</span>
                   </div>
-                  <button type="button" onClick={() => { onInviteFriend(fr.id); setShowInvite(false); }} style={{ padding: '5px 12px', borderRadius: 99, background: '#FF5A36', color: '#fff', fontSize: 12, fontWeight: 700, flexShrink: 0 }}>
+                  <button type="button" onClick={() => { onInviteFriend(fr.id); setShowInvite(false); }} style={{ padding: '5px 12px', borderRadius: 99, background: '#FF5A36', color: '#fff', fontSize: 12, fontWeight: 700, flexShrink: 0, whiteSpace: 'nowrap' }}>
                     Invite
                   </button>
                 </div>

@@ -1296,6 +1296,7 @@ public struct PostMarketAssetItem: Identifiable, Hashable {
     public var views: Int
     public var category: String // "trending" | "early" | "campus"
     public var mediaUrl: String? = nil
+    public var mediaItems: [PostMediaItem] = []
     public var thumbnailUrl: String? = nil
     public var mediaCount: Int = 0
     public var isVideo: Bool = false

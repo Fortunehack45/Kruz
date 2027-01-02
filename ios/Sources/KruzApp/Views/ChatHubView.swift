@@ -49,8 +49,10 @@ struct ChatHubView: View {
     @State private var voiceSeconds = 0
     @State private var voiceTimer: Timer? = nil
     @State private var showGifEmojiPicker = false
+    @State private var inspectedStickerMsg: ChatMessageItem? = nil
     @State private var gifEmojiStartTab = "gif"
     @State private var lastTypingEmitAt: TimeInterval = 0
+    @State private var lastTypingPushAt: [String: TimeInterval] = [:]
     @State private var typingIdleTask: Task<Void, Never>? = nil
 
     private let quickReactions = ["❤️", "😂", "🔥", "😮", "😢", "👍"]
@@ -1070,15 +1072,27 @@ struct ChatHubView: View {
                                         }
                                         HStack {
                                             if isMine { Spacer(minLength: 48) }
-                                            ChatRichBubbleContent(
-                                                palette: palette,
-                                                message: m,
-                                                isMine: isMine,
-                                                onOpenPost: { kind, pid in onOpenPost?(kind, pid) }
-                                            )
-                                            .padding(.horizontal, 14)
-                                            .padding(.vertical, 10)
-                                            .background(RoundedRectangle(cornerRadius: 18).fill(isMine ? palette.brand : palette.bgSubtle))
+                                            let isSticker = (m.mediaType == "sticker" || m.attachment?.kind == "sticker") && !(m.mediaUrl ?? "").isEmpty
+                                            Group {
+                                                if isSticker, let sUrl = m.mediaUrl {
+                                                    AsyncImage(url: URL(string: sUrl)) { phase in
+                                                        if let img = phase.image { img.resizable().scaledToFit() }
+                                                        else { ProgressView() }
+                                                    }
+                                                    .frame(width: 156, height: 156)
+                                                    .onTapGesture { inspectedStickerMsg = m }
+                                                } else {
+                                                    ChatRichBubbleContent(
+                                                        palette: palette,
+                                                        message: m,
+                                                        isMine: isMine,
+                                                        onOpenPost: { kind, pid in onOpenPost?(kind, pid) }
+                                                    )
+                                                    .padding(.horizontal, 14)
+                                                    .padding(.vertical, 10)
+                                                    .background(RoundedRectangle(cornerRadius: 18).fill(isMine ? palette.brand : palette.bgSubtle))
+                                                }
+                                            }
                                             .contextMenu {
                                                 ForEach(quickReactions, id: \.self) { em in
                                                     Button(em) {
@@ -1388,6 +1402,19 @@ struct ChatHubView: View {
                                 lastTypingEmitAt = now
                                 onTypingSignal?(t.id, true)
                             }
+                            if t.type != "group" && !t.isGlobalSquare {
+                                let lastPush = lastTypingPushAt[t.id] ?? 0
+                                if now - lastPush >= 20 {
+                                    lastTypingPushAt[t.id] = now
+                                    let targetId = t.id
+                                    Task {
+                                        let ok = await KruzBackendClient.shared.triggerDmTypingPush(conversationId: targetId)
+                                        if !ok {
+                                            await MainActor.run { lastTypingPushAt.removeValue(forKey: targetId) }
+                                        }
+                                    }
+                                }
+                            }
                             typingIdleTask = Task {
                                 try? await Task.sleep(nanoseconds: 3_500_000_000)
                                 guard !Task.isCancelled else { return }
@@ -1491,10 +1518,64 @@ struct ChatHubView: View {
                         )
                     }
                 },
+                onSelectSticker: { st in
+                    let localId = UUID().uuidString
+                    let att = ChatAttachment(
+                        kind: "sticker",
+                        label: st.title,
+                        postId: st.id,
+                        authorHandle: st.creatorHandle,
+                        body: st.packName,
+                        mediaUrl: st.imageUrl
+                    )
+                    thread.wrappedValue.messages.append(
+                        ChatMessageItem(
+                            id: localId,
+                            sender: "me",
+                            text: "",
+                            time: "now",
+                            isMe: true,
+                            mediaUrl: st.imageUrl,
+                            mediaType: "sticker",
+                            attachment: att,
+                            status: "sent"
+                        )
+                    )
+                    thread.wrappedValue.subtitle = "Sticker"
+                    Task {
+                        _ = await KruzBackendClient.shared.sendMessageDetailed(
+                            conversationId: t.id,
+                            body: "",
+                            mediaUrl: st.imageUrl,
+                            mediaType: "sticker",
+                            attachment: [
+                                "kind": "sticker",
+                                "label": st.title,
+                                "body": st.packName,
+                                "postId": st.id,
+                                "authorHandle": st.creatorHandle ?? "",
+                                "mediaUrl": st.imageUrl,
+                            ]
+                        )
+                    }
+                },
                 onSelectEmoji: { token in
                     draft += token
                 }
             )
+        }
+        .sheet(item: $inspectedStickerMsg) { sm in
+            if let sUrl = sm.mediaUrl {
+                KruzStickerInfoSheet(
+                    stickerId: sm.attachment?.postId,
+                    imageUrl: sUrl,
+                    title: sm.attachment?.label ?? "",
+                    packName: sm.attachment?.body ?? "Kruz Stickers",
+                    creatorHandle: sm.attachment?.authorHandle,
+                    palette: palette,
+                    onToast: onToast
+                )
+            }
         }
     }
 

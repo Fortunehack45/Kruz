@@ -736,7 +736,7 @@ export function startExpiredStoriesCleanupWorker() {
   };
 }
 
-const TYPING_PUSH_COOLDOWN_MS = 45_000;
+const TYPING_PUSH_COOLDOWN_MS = 20_000;
 const typingPushCooldown = new Map();
 
 function pruneTypingCooldowns(now) {
@@ -869,7 +869,7 @@ export async function sendDmTypingPush({ senderId, conversationId }) {
           body: 'is typing...',
           channel: 'kruz_messages_v2',
           platform: t.platform || 'android',
-          ttlSeconds: 15,
+          ttlSeconds: 25,
           collapseKey: `kruz_typing_${cleanConv}`,
           data: {
             kind: 'dm_typing',

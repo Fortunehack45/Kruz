@@ -5,14 +5,16 @@ import type { PostMediaItem } from '../types';
 interface MediaGridProps {
   media: PostMediaItem[];
   maxHeight?: number;
+  flush?: boolean;
   onRemoveAt?: (idx: number) => void;
   onOpenMedia?: (items: PostMediaItem[], initialIndex: number) => void;
 }
 
-/** Adaptive X-style 1-video (any aspect ratio, object-fit: contain) / 1-4 photo grid. */
+/** Adaptive X (Twitter)-style 1-video / 1-4+ photo grid. */
 export function MediaGrid({
   media,
-  maxHeight = 320,
+  maxHeight = 460,
+  flush = false,
   onRemoveAt,
   onOpenMedia,
 }: MediaGridProps) {
@@ -51,10 +53,11 @@ export function MediaGrid({
           width: '100%',
           maxHeight,
           minHeight: 180,
-          borderRadius: 14,
+          borderRadius: flush ? 0 : 14,
           overflow: 'hidden',
           background: '#000',
-          border: '1px solid var(--border-hairline)',
+          border: flush ? 'none' : '1px solid var(--border-hairline)',
+          borderTop: flush ? '1px solid var(--border-hairline)' : undefined,
           cursor: 'pointer',
           display: 'flex',
           alignItems: 'center',
@@ -188,7 +191,7 @@ export function MediaGrid({
     );
   }
 
-  const renderTile = (item: PostMediaItem, idx: number, style?: React.CSSProperties) => (
+  const renderTile = (item: PostMediaItem, idx: number, style?: React.CSSProperties, extraCount = 0) => (
     <div
       key={`${item.url}-${idx}`}
       onClick={
@@ -208,7 +211,7 @@ export function MediaGrid({
       }}
     >
       {item.type === 'video' ? (
-        <video src={item.url} muted playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000', display: 'block' }} />
+        <video src={item.url} poster={item.thumbnailUrl} muted playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover', background: '#000', display: 'block' }} />
       ) : (
         <img src={item.url} alt={item.alt || `Photo ${idx + 1}`} loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
       )}
@@ -216,6 +219,23 @@ export function MediaGrid({
         <span style={{ position: 'absolute', left: 6, bottom: 6, borderRadius: 5, background: 'rgba(0,0,0,0.8)', color: '#fff', padding: '2px 6px', fontSize: 10, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
           <Pause size={9} weight="fill" /> {item.durationLabel || 'Video'}
         </span>
+      )}
+      {extraCount > 0 && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: 'rgba(0,0,0,0.52)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: '#FFFFFF',
+            fontSize: 22,
+            fontWeight: 800,
+          }}
+        >
+          +{extraCount}
+        </div>
       )}
       {onRemoveAt && (
         <button
@@ -234,24 +254,71 @@ export function MediaGrid({
   );
 
   const shell: React.CSSProperties = {
-    borderRadius: 14,
+    borderRadius: flush ? 0 : 14,
     overflow: 'hidden',
-    border: '1px solid var(--border-hairline)',
+    border: flush ? 'none' : '1px solid var(--border-hairline)',
+    borderTop: flush ? '1px solid var(--border-hairline)' : undefined,
     gap: 2,
     display: 'grid',
     width: '100%',
   };
 
   if (media.length === 1) {
+    const single = media[0];
     return (
-      <div style={{ ...shell, maxHeight, aspectRatio: '16 / 10' }}>
-        {renderTile(media[0], 0, { width: '100%', height: '100%' })}
+      <div
+        onClick={
+          onOpenMedia && !onRemoveAt
+            ? (e) => {
+                e.stopPropagation();
+                onOpenMedia(media, 0);
+              }
+            : undefined
+        }
+        style={{
+          position: 'relative',
+          width: '100%',
+          borderRadius: flush ? 0 : 14,
+          overflow: 'hidden',
+          border: flush ? 'none' : '1px solid var(--border-hairline)',
+          borderTop: flush ? '1px solid var(--border-hairline)' : undefined,
+          background: 'var(--bg-subtle)',
+          cursor: onOpenMedia && !onRemoveAt ? 'pointer' : undefined,
+        }}
+      >
+        <img
+          src={single.url}
+          alt={single.alt || 'Photo'}
+          loading="lazy"
+          decoding="async"
+          style={{
+            width: '100%',
+            height: 'auto',
+            maxHeight: Math.min(maxHeight, 512),
+            minHeight: 140,
+            objectFit: 'cover',
+            display: 'block',
+          }}
+        />
+        {onRemoveAt && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemoveAt(0);
+            }}
+            style={removeBtnStyle}
+            aria-label="Remove media"
+          >
+            <X size={12} weight="bold" />
+          </button>
+        )}
       </div>
     );
   }
   if (media.length === 2) {
     return (
-      <div style={{ ...shell, gridTemplateColumns: '1fr 1fr', height: Math.min(maxHeight, 192) }}>
+      <div style={{ ...shell, gridTemplateColumns: '1fr 1fr', aspectRatio: '16 / 9', maxHeight: Math.min(maxHeight, 320) }}>
         {renderTile(media[0], 0)}
         {renderTile(media[1], 1)}
       </div>
@@ -259,9 +326,9 @@ export function MediaGrid({
   }
   if (media.length === 3) {
     return (
-      <div style={{ ...shell, gridTemplateColumns: '1fr 1fr', height: Math.min(maxHeight, 212) }}>
-        {renderTile(media[0], 0, { gridRow: 'span 2' })}
-        <div style={{ display: 'grid', gridTemplateRows: '1fr 1fr', gap: 2 }}>
+      <div style={{ ...shell, gridTemplateColumns: '1fr 1fr', aspectRatio: '16 / 10', maxHeight: Math.min(maxHeight, 340) }}>
+        {renderTile(media[0], 0, { gridRow: 'span 2', height: '100%' })}
+        <div style={{ display: 'grid', gridTemplateRows: '1fr 1fr', gap: 2, height: '100%' }}>
           {renderTile(media[1], 1)}
           {renderTile(media[2], 2)}
         </div>
@@ -269,8 +336,8 @@ export function MediaGrid({
     );
   }
   return (
-    <div style={{ ...shell, gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr 1fr', height: Math.min(maxHeight, 224) }}>
-      {media.slice(0, 4).map((m, i) => renderTile(m, i))}
+    <div style={{ ...shell, gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr 1fr', aspectRatio: '16 / 10', maxHeight: Math.min(maxHeight, 340) }}>
+      {media.slice(0, 4).map((m, i) => renderTile(m, i, undefined, i === 3 && media.length > 4 ? media.length - 4 : 0))}
     </div>
   );
 }

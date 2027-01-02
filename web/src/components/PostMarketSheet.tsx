@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, BookmarkSimple, Flame, PaperPlaneRight, Play, X } from '@phosphor-icons/react';
 import { formatKz } from '../engine/rustCore';
+import { MediaGrid } from './MediaGrid';
+import type { PostMediaItem } from '../types';
 
 // Exact linear bonding-curve math matching Postgres `execute_kz_trade_v2`:
 // spot(S) = 1.00 + 0.04 * S, cost(S, d) = d * (1 + 0.04 * S) + 0.02 * d^2, fee = 3% (1% creator, 2% protocol).
@@ -463,170 +465,76 @@ export function PostMarketSheet({
           <div style={{ height: 10 }} />
 
           {/* Borderless Kruz Editorial Post Preview Card */}
+          {(() => {
+            const previewMedia: PostMediaItem[] = asset.mediaItems?.length
+              ? asset.mediaItems
+              : asset.mediaUrl
+                ? [{ url: asset.mediaUrl, type: asset.isVideo || VIDEO_URL_RE.test(asset.mediaUrl) ? 'video' : 'image', thumbnailUrl: asset.thumbnailUrl, durationLabel: asset.videoDurationLabel }]
+                : asset.thumbnailUrl
+                  ? [{ url: asset.thumbnailUrl, type: 'image' }]
+                  : [];
+            return (
           <div
             style={{
               margin: '0 18px 12px',
-              padding: 13,
+              padding: 0,
               borderRadius: 18,
               background: 'var(--bg-card)',
+              border: '1px solid var(--border-hairline)',
+              overflow: 'hidden',
               display: 'flex',
               flexDirection: 'column',
-              gap: 10,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <Avatar
-                    initials={asset.authorInitials}
-                    color={asset.authorColor}
-                    src={asset.authorAvatarUrl}
-                    size={34}
-                    shape={asset.authorTier.startsWith('org_') && asset.authorIsSquare ? 'square' : 'circle'}
-                  />
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
-                      <strong style={{ fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {asset.authorName}
-                      </strong>
-                      {asset.authorTier !== 'free' && (
-                        <VerifiedSeal size={13} variant={asset.authorTier.startsWith('org_') ? 'org' : asset.authorTier === 'gov_school' ? 'gov' : 'premium'} />
-                      )}
-                      {asset.affiliatedOrg && asset.affiliatedOrg.toLowerCase() !== 'null' && (
-                        <AffiliateBadge orgName={asset.affiliatedOrg} avatarUrl={asset.affiliatedOrgAvatarUrl} size={13} />
-                      )}
-                    </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      @{asset.authorHandle}
-                      {asset.views > 0 ? ` · ${formatViewsShort(asset.views)} ${asset.views === 1 ? 'view' : 'views'}` : ''}
-                    </div>
+            <div style={{ padding: previewMedia.length ? '13px 13px 10px' : '13px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <Avatar
+                  initials={asset.authorInitials}
+                  color={asset.authorColor}
+                  src={asset.authorAvatarUrl}
+                  size={34}
+                  shape={asset.authorTier.startsWith('org_') && asset.authorIsSquare ? 'square' : 'circle'}
+                />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                    <strong style={{ fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {asset.authorName}
+                    </strong>
+                    {asset.authorTier !== 'free' && (
+                      <VerifiedSeal size={13} variant={asset.authorTier.startsWith('org_') ? 'org' : asset.authorTier === 'gov_school' ? 'gov' : 'premium'} />
+                    )}
+                    {asset.affiliatedOrg && asset.affiliatedOrg.toLowerCase() !== 'null' && (
+                      <AffiliateBadge orgName={asset.affiliatedOrg} avatarUrl={asset.affiliatedOrgAvatarUrl} size={13} />
+                    )}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    @{asset.authorHandle}
+                    {asset.views > 0 ? ` · ${formatViewsShort(asset.views)} ${asset.views === 1 ? 'view' : 'views'}` : ''}
                   </div>
                 </div>
-                {asset.postSnippet && (
-                  <div
-                    style={{
-                      fontSize: 13,
-                      lineHeight: 1.4,
-                      color: 'var(--ink-primary)',
-                      display: '-webkit-box',
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: 'vertical',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    {asset.postSnippet}
-                  </div>
-                )}
               </div>
-
-              {(asset.mediaUrl || asset.thumbnailUrl) && !expandPreviewMedia && (
-                <button
-                  type="button"
-                  onClick={() => setExpandPreviewMedia(true)}
-                  aria-label="Expand post media"
+              {asset.postSnippet && (
+                <div
                   style={{
-                    position: 'relative',
-                    width: 62,
-                    height: 62,
-                    borderRadius: 12,
+                    fontSize: 13.5,
+                    lineHeight: 1.45,
+                    color: 'var(--ink-primary)',
+                    display: '-webkit-box',
+                    WebkitLineClamp: 3,
+                    WebkitBoxOrient: 'vertical',
                     overflow: 'hidden',
-                    flexShrink: 0,
-                    padding: 0,
-                    background: '#14161C',
                   }}
                 >
-                  <MarketMediaThumb mediaUrl={asset.mediaUrl} thumbnailUrl={asset.thumbnailUrl} isVideo={asset.isVideo} />
-                  {asset.isVideo ? (
-                    <span
-                      style={{
-                        position: 'absolute',
-                        left: '50%',
-                        top: '50%',
-                        transform: 'translate(-50%, -50%)',
-                        width: 24,
-                        height: 24,
-                        borderRadius: '50%',
-                        background: 'rgba(10,11,14,0.72)',
-                        color: '#FFFFFF',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <Play size={11} weight="fill" />
-                    </span>
-                  ) : (asset.mediaCount ?? 0) > 1 ? (
-                    <span
-                      style={{
-                        position: 'absolute',
-                        right: 4,
-                        bottom: 4,
-                        borderRadius: 99,
-                        background: 'rgba(10,11,14,0.82)',
-                        color: '#FFFFFF',
-                        fontSize: 9,
-                        fontWeight: 700,
-                        padding: '2px 5px',
-                      }}
-                    >
-                      +{(asset.mediaCount ?? 1) - 1}
-                    </span>
-                  ) : null}
-                </button>
+                  {asset.postSnippet}
+                </div>
               )}
             </div>
-
-            {(asset.mediaUrl || asset.thumbnailUrl) && expandPreviewMedia && (
-              <div
-                style={{
-                  position: 'relative',
-                  width: '100%',
-                  borderRadius: 14,
-                  overflow: 'hidden',
-                  background: '#0A0B0E',
-                }}
-              >
-                {(asset.isVideo || Boolean(asset.mediaUrl && VIDEO_URL_RE.test(asset.mediaUrl))) && asset.mediaUrl ? (
-                  <video
-                    src={asset.mediaUrl}
-                    poster={asset.thumbnailUrl}
-                    controls
-                    autoPlay
-                    muted
-                    playsInline
-                    style={{ width: '100%', maxHeight: 230, objectFit: 'contain', display: 'block', background: '#0A0B0E' }}
-                  />
-                ) : (
-                  <img
-                    src={asset.mediaUrl || asset.thumbnailUrl}
-                    alt=""
-                    onClick={() => setExpandPreviewMedia(false)}
-                    style={{ width: '100%', maxHeight: 230, objectFit: 'contain', display: 'block', background: '#0A0B0E', cursor: 'pointer' }}
-                  />
-                )}
-                <button
-                  type="button"
-                  onClick={() => setExpandPreviewMedia(false)}
-                  aria-label="Collapse post media"
-                  style={{
-                    position: 'absolute',
-                    right: 8,
-                    top: 8,
-                    width: 28,
-                    height: 28,
-                    borderRadius: '50%',
-                    background: 'rgba(10,11,14,0.78)',
-                    color: '#FFFFFF',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <X size={12} weight="bold" />
-                </button>
-              </div>
+            {previewMedia.length > 0 && (
+              <MediaGrid media={previewMedia} maxHeight={240} flush />
             )}
           </div>
+            );
+          })()}
         </div>
 
         {/* Minimal borderless segmented tabs */}

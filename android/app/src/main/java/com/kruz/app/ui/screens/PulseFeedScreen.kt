@@ -395,13 +395,13 @@ fun PulseFeedScreen(
         val focalHandle = focalReply?.handle ?: activePost.handle
         val focalInitials = focalReply?.initials ?: activePost.initials
         val focalAccent = focalReply?.accentHex ?: activePost.accentHex
-        val focalAvatar = focalReply?.avatarRes ?: activePost.avatarRes
-        val focalAvatarUrl = focalReply?.avatarUrl ?: activePost.avatarUrl
+        val focalAvatar = if (focalReply != null) focalReply.avatarRes else activePost.avatarRes
+        val focalAvatarUrl = if (focalReply != null) focalReply.avatarUrl else activePost.avatarUrl
         val focalSquare = focalReply?.isSquareAvatar ?: activePost.isSquareAvatar
         val focalVerified = focalReply?.verified ?: activePost.verified
-        val focalIsGov = if (focalReply == null) activePost.isGov else false
+        val focalIsGov = if (focalReply != null) focalReply.isGov else activePost.isGov
         val focalBody = focalReply?.body ?: activePost.body
-        val focalImage = focalReply?.imageRes ?: activePost.imageRes
+        val focalImage = if (focalReply != null) focalReply.imageRes else activePost.imageRes
         val focalTime = focalReply?.timeAgo ?: activePost.timestampFull
         val focalLikes = focalReply?.likes ?: activePost.likes
         val focalLiked = focalReply?.liked ?: activePost.liked
@@ -708,8 +708,8 @@ fun PulseFeedScreen(
                                                 VerifiedBadge(size = 14.5.dp, isOrg = focalSquare, isGov = focalIsGov)
                                             }
                                         }
-                                        val focalOrg = focalReply?.affiliatedOrg ?: activePost.affiliatedOrg
-                                        val focalOrgAvatar = focalReply?.affiliatedOrgAvatarUrl ?: activePost.affiliatedOrgAvatarUrl
+                                        val focalOrg = if (focalReply != null) focalReply.affiliatedOrg else activePost.affiliatedOrg
+                                        val focalOrgAvatar = if (focalReply != null) focalReply.affiliatedOrgAvatarUrl else activePost.affiliatedOrgAvatarUrl
                                         if (!focalOrg.isNullOrBlank()) {
                                             KruzAffiliateBadge(
                                                 orgName = focalOrg,
@@ -785,13 +785,13 @@ fun PulseFeedScreen(
                                 postId = activePost.id,
                                 authorName = focalName,
                                 authorHandle = focalHandle,
-                                authorAvatarUrl = focalReply?.avatarUrl ?: activePost.avatarUrl,
+                                authorAvatarUrl = if (focalReply != null) focalReply.avatarUrl else activePost.avatarUrl,
                                 authorIsSquare = focalReply?.isSquareAvatar ?: activePost.isSquareAvatar,
                                 authorVerified = focalReply?.verified ?: activePost.verified,
                                 authorIsOrg = focalReply?.isSquareAvatar ?: activePost.isSquareAvatar,
-                                authorIsGov = focalReply?.isGov ?: activePost.isGov,
-                                authorAffiliatedOrg = focalReply?.affiliatedOrg ?: activePost.affiliatedOrg,
-                                authorAffiliatedOrgAvatarUrl = focalReply?.affiliatedOrgAvatarUrl ?: activePost.affiliatedOrgAvatarUrl,
+                                authorIsGov = if (focalReply != null) focalReply.isGov else activePost.isGov,
+                                authorAffiliatedOrg = if (focalReply != null) focalReply.affiliatedOrg else activePost.affiliatedOrg,
+                                authorAffiliatedOrgAvatarUrl = if (focalReply != null) focalReply.affiliatedOrgAvatarUrl else activePost.affiliatedOrgAvatarUrl,
                                 caption = focalBody,
                                 likes = focalLikes,
                                 reposts = focalReposts,

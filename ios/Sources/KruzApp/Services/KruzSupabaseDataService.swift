@@ -1926,6 +1926,7 @@ public enum KruzSupabaseDataService {
                 views: max(1, optInt(row, "views_count", fallback: 1)),
                 category: optInt(row, "views_count") > 500 ? "trending" : "early",
                 mediaUrl: media.first?.url,
+                mediaItems: media,
                 thumbnailUrl: media.first?.thumbnailUrl,
                 mediaCount: media.count,
                 isVideo: media.first?.isVideo ?? false,

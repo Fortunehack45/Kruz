@@ -126,6 +126,7 @@ export interface StorySharedPost {
   title?: string;
   body: string;
   mediaUrl?: string;
+  mediaItems?: PostMediaItem[];
   thumbnailUrl?: string;
   isVideo?: boolean;
   offsetX?: number;
@@ -137,6 +138,7 @@ export interface StorySlide {
   id: string;
   type: 'photo' | 'video' | 'text' | 'post';
   mediaUrl?: string;
+  mediaItems?: PostMediaItem[];
   mediaFit?: 'fit' | 'fill';
   sharedPost?: StorySharedPost;
   caption: string;
@@ -314,6 +316,7 @@ export interface SquadComment {
   editCount?: number;
   linkPreview?: LinkPreviewData | null;
   mediaUrl?: string;
+  mediaItems?: PostMediaItem[];
   children?: SquadComment[];
 }
 
@@ -417,6 +420,7 @@ export interface ReelComment {
   editedAt?: string;
   editCount?: number;
   mediaUrl?: string;
+  mediaItems?: PostMediaItem[];
   anonymousMask?: boolean;
   replies?: Omit<ReelComment, 'replies'>[];
 }
@@ -443,6 +447,7 @@ export interface RepostedCommentItem {
   affiliatedOrgAvatarUrl?: string;
   body: string;
   mediaUrl?: string;
+  mediaItems?: PostMediaItem[];
   timeAgo: string;
   likes: number;
   reposts: number;
@@ -537,6 +542,7 @@ export interface StoryReplyAttachment {
   authorHandle: string;
   slideType: 'photo' | 'video' | 'text' | 'post';
   mediaUrl?: string;
+  mediaItems?: PostMediaItem[];
   caption?: string;
   textOverlay?: string;
   bgHexStart?: string;
@@ -544,7 +550,7 @@ export interface StoryReplyAttachment {
 }
 
 export interface ChatAttachment {
-  kind: 'video' | 'location' | 'post' | 'wallet_transfer';
+  kind: 'video' | 'location' | 'post' | 'wallet_transfer' | 'sticker';
   thumbnailUrl?: string;
   durationLabel?: string;
   label?: string;
@@ -563,6 +569,7 @@ export interface ChatAttachment {
   authorAffiliatedOrgAvatarUrl?: string;
   body?: string;
   mediaUrl?: string;
+  mediaItems?: PostMediaItem[];
   isVideo?: boolean;
   amountKobo?: number;
   reference?: string;
@@ -610,7 +617,8 @@ export interface ChatMessage {
   isVoiceNote?: boolean;
   voiceDuration?: string;
   mediaUrl?: string;
-  mediaType?: 'image' | 'video' | 'audio' | 'gif';
+  mediaItems?: PostMediaItem[];
+  mediaType?: 'image' | 'video' | 'audio' | 'gif' | 'sticker';
   linkPreview?: LinkPreviewData | null;
   attachment?: ChatAttachment;
   reactions?: string[];
@@ -900,6 +908,7 @@ export interface PostMarketAsset {
   views: number;
   category: 'trending' | 'early' | 'campus';
   mediaUrl?: string;
+  mediaItems?: PostMediaItem[];
   thumbnailUrl?: string;
   mediaCount?: number;
   isVideo?: boolean;
