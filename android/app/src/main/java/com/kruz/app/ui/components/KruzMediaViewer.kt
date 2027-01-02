@@ -141,10 +141,15 @@ fun KruzMediaLightbox(
         seekBadgeNonce += 1
     }
 
-    LaunchedEffect(activeIsVideo, videoPaused, videoW, videoH, positionMs, durationMs, playbackSpeed, pagerState.currentPage) {
+    var lastSyncedPosMs by remember(pagerState.currentPage) { mutableLongStateOf(-1L) }
+    var lastSyncedDurMs by remember(pagerState.currentPage) { mutableLongStateOf(-1L) }
+    var lastSyncClockMs by remember(pagerState.currentPage) { mutableLongStateOf(0L) }
+
+    LaunchedEffect(activeIsVideo, videoPaused, videoW, videoH, playbackSpeed, pagerState.currentPage) {
         if (activeIsVideo) {
             val title = payload.caption.ifBlank { "Kruz Video" }
             val sub = payload.authorName.ifBlank { if (payload.authorHandle.isNotBlank()) "@${payload.authorHandle}" else "Kruz" }
+            val mediaId = "video:${payload.postId}:${pagerState.currentPage}"
             pipHost.activeVideo = com.kruz.app.media.ActivePipVideo(
                 id = "${payload.postId}-${pagerState.currentPage}",
                 title = title,
@@ -157,7 +162,7 @@ fun KruzMediaLightbox(
             com.kruz.app.media.KruzMediaSessionBridge.update(
                 context = ctx,
                 state = com.kruz.app.media.KruzNowPlayingState(
-                    mediaId = "video:${payload.postId}:${pagerState.currentPage}",
+                    mediaId = mediaId,
                     kind = "video",
                     title = title,
                     subtitle = sub,
@@ -173,6 +178,15 @@ fun KruzMediaLightbox(
                     positionMs = target
                     seekTargetMs = target
                     seekNonce += 1
+                    lastSyncedPosMs = target
+                    lastSyncClockMs = android.os.SystemClock.elapsedRealtime()
+                    com.kruz.app.media.KruzMediaSessionBridge.syncPosition(
+                        mediaId = mediaId,
+                        positionMs = target,
+                        durationMs = durationMs,
+                        isPlaying = !videoPaused,
+                        speed = playbackSpeed,
+                    )
                 },
                 onSkipBy = { delta -> seekRelative(delta) },
                 onStop = { onDismiss() },
@@ -279,6 +293,7 @@ fun KruzMediaLightbox(
                         isPlaying = !videoPaused && isCurrent,
                         isMuted = videoMuted,
                         looping = true,
+                        manageAudioFocus = false,
                         playbackSpeed = playbackSpeed,
                         seekToMs = if (isCurrent) seekTargetMs else null,
                         seekNonce = if (isCurrent) seekNonce else 0,
@@ -286,6 +301,21 @@ fun KruzMediaLightbox(
                             if (!isScrubbing) {
                                 positionMs = pos
                                 durationMs = dur
+                            }
+                            val nowClock = android.os.SystemClock.elapsedRealtime()
+                            val durAppeared = lastSyncedDurMs <= 0L && dur > 0L
+                            val wrapped = lastSyncedPosMs > 0L && pos + 1200L < lastSyncedPosMs
+                            if (durAppeared || wrapped || nowClock - lastSyncClockMs >= 1200L) {
+                                lastSyncedPosMs = pos
+                                lastSyncedDurMs = dur
+                                lastSyncClockMs = nowClock
+                                com.kruz.app.media.KruzMediaSessionBridge.syncPosition(
+                                    mediaId = "video:${payload.postId}:$page",
+                                    positionMs = pos,
+                                    durationMs = dur,
+                                    isPlaying = !videoPaused,
+                                    speed = playbackSpeed,
+                                )
                             }
                         } else null,
                         onBufferingChange = if (isCurrent) { b -> buffering = b } else null,

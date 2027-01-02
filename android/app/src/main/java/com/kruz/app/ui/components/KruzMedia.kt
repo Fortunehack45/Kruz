@@ -137,17 +137,28 @@ private fun kruzImgCacheFile(ctx: android.content.Context, url: String): java.io
     return java.io.File(dir, "$hex.img")
 }
 
+private val lastImgCachePruneMs = java.util.concurrent.atomic.AtomicLong(0L)
+private val imgCachePruning = java.util.concurrent.atomic.AtomicBoolean(false)
+
 private fun pruneImgDiskCacheIfNeeded(dir: java.io.File) {
-    runCatching {
-        val limit = com.kruz.app.util.KruzMemoryBudget.current.maxImageDiskCacheBytes
-        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".img") } ?: return
-        var total = files.sumOf { it.length() }
-        if (total <= limit) return
-        files.sortedBy { it.lastModified() }.forEach { f ->
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (now - lastImgCachePruneMs.get() < 30_000L) return
+    if (!imgCachePruning.compareAndSet(false, true)) return
+    try {
+        lastImgCachePruneMs.set(now)
+        runCatching {
+            val limit = com.kruz.app.util.KruzMemoryBudget.current.maxImageDiskCacheBytes
+            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".img") } ?: return
+            var total = files.sumOf { it.length() }
             if (total <= limit) return
-            val len = f.length()
-            if (f.delete()) total -= len
+            files.sortedBy { it.lastModified() }.forEach { f ->
+                if (total <= limit) return
+                val len = f.length()
+                if (f.delete()) total -= len
+            }
         }
+    } finally {
+        imgCachePruning.set(false)
     }
 }
 
@@ -322,12 +333,15 @@ private fun isAnimatedImageBytes(bytes: ByteArray): Boolean {
     return false
 }
 
+private val animatedDecodeSemaphore = java.util.concurrent.Semaphore(4, true)
+
 private fun decodeAnimatedImageFromBytes(
     bytes: ByteArray,
     maxDim: Int = 384,
 ): android.graphics.drawable.Drawable? {
     if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) return null
     if (bytes.isEmpty() || bytes.size > 8 * 1024 * 1024) return null
+    animatedDecodeSemaphore.acquire()
     return try {
         // Always decode from a private direct ByteBuffer instead of diskFile so disk-cache
         // pruning/rewrites can NEVER unmap or corrupt a live native AnimatedImageDrawable.
@@ -350,6 +364,8 @@ private fun decodeAnimatedImageFromBytes(
         }
     } catch (_: Throwable) {
         null
+    } finally {
+        animatedDecodeSemaphore.release()
     }
 }
 
@@ -496,11 +512,15 @@ fun KruzAnimatedImage(
                     }
                 },
                 update = { iv ->
-                    if (iv.drawable !== drawable) {
+                    val changed = iv.drawable !== drawable
+                    if (changed) {
                         stopAnimatedSafely(iv.drawable)
                         iv.setImageDrawable(drawable)
                     }
-                    if (iv.isAttachedToWindow) {
+                    val needsStart = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P &&
+                        drawable is android.graphics.drawable.AnimatedImageDrawable &&
+                        !drawable.isRunning
+                    if (iv.isAttachedToWindow && (changed || needsStart)) {
                         iv.post { startAnimatedSafely(iv, drawable) }
                     }
                 },

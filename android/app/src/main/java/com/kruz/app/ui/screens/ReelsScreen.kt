@@ -261,23 +261,24 @@ fun ReelsScreen(
 
             LaunchedEffect(currentReel?.id, currentReelPaused, commentReelIdx != null) {
                 if (currentReel != null && commentReelIdx == null) {
+                    val rid = currentReel.id
                     val title = currentReel.caption.ifBlank { "@${currentReel.creatorHandle}" }
                     val sub = currentReel.creatorName.ifBlank { "@${currentReel.creatorHandle}" }
                     pipHost.activeVideo = com.kruz.app.media.ActivePipVideo(
-                        id = currentReel.id,
+                        id = rid,
                         title = title,
                         subtitle = sub,
                         isPlaying = !currentReelPaused,
                         aspectW = 9,
                         aspectH = 16,
                         onTogglePlayPause = {
-                            pausedReels = if (pausedReels.contains(currentReel.id)) pausedReels - currentReel.id else pausedReels + currentReel.id
+                            pausedReels = if (pausedReels.contains(rid)) pausedReels - rid else pausedReels + rid
                         },
                     )
                     com.kruz.app.media.KruzMediaSessionBridge.update(
                         context = ctx,
                         state = com.kruz.app.media.KruzNowPlayingState(
-                            mediaId = "reel:${currentReel.id}",
+                            mediaId = "reel:$rid",
                             kind = "reel",
                             title = title,
                             subtitle = "$sub · Reel",
@@ -288,7 +289,7 @@ fun ReelsScreen(
                             canSeek = true,
                         ),
                         onPlayPause = {
-                            pausedReels = if (pausedReels.contains(currentReel.id)) pausedReels - currentReel.id else pausedReels + currentReel.id
+                            pausedReels = if (pausedReels.contains(rid)) pausedReels - rid else pausedReels + rid
                         },
                         onSeekTo = { target ->
                             activeSeekHandlerRef.value?.invoke(target)
@@ -467,6 +468,7 @@ fun ReelsScreen(
                             isPlaying = !rPaused && isSettledPage,
                             isMuted = false,
                             looping = true,
+                            manageAudioFocus = false,
                             seekToMs = reelSeekTargetMs,
                             seekNonce = reelSeekNonce,
                             onTimeUpdate = handleTimeUpdate,
@@ -489,6 +491,7 @@ fun ReelsScreen(
                         isPlaying = !rPaused && isSettledPage,
                         isMuted = false,
                         looping = true,
+                        manageAudioFocus = false,
                         seekToMs = reelSeekTargetMs,
                         seekNonce = reelSeekNonce,
                         onTimeUpdate = handleTimeUpdate,
@@ -596,16 +599,17 @@ fun ReelsScreen(
                 }
                 }
 
+                val latestRLiked by rememberUpdatedState(rLiked)
                 val stageMod = Modifier
                     .fillMaxSize()
                     .onSizeChanged { if (it.width > 0) boxWidthPx = it.width.toFloat() }
-                    .pointerInput(reel.id, rLiked, rPaused) {
+                    .pointerInput(reel.id) {
                         detectTapGestures(
                             onTap = {
                                 pausedReels = if (pausedReels.contains(reel.id)) pausedReels - reel.id else pausedReels + reel.id
                             },
                             onDoubleTap = { tapOffset ->
-                                if (!rLiked) onToggleLike(reel.id)
+                                if (!latestRLiked) onToggleLike(reel.id)
                                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                                 val bId = System.nanoTime()
                                 val tilt = ((kotlin.random.Random.nextFloat() * 24f) - 12f)

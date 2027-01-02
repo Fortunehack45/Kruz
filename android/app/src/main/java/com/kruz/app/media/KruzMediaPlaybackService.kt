@@ -183,15 +183,36 @@ class KruzMediaPlaybackService : Service() {
     private var lastMetadataDurationMs: Long = -2L
     private var lastMetadataMediaId: String? = null
 
+    private var pausedByTransientFocusLoss = false
+
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            -> {
+            AudioManager.AUDIOFOCUS_LOSS -> {
                 hasAudioFocus = false
+                pausedByTransientFocusLoss = false
                 mainHandler.post {
                     if (KruzMediaSessionBridge.activeState.value?.isPlaying == true) {
                         KruzMediaSessionBridge.onPlayPause?.invoke()
+                    }
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                hasAudioFocus = false
+                mainHandler.post {
+                    if (KruzMediaSessionBridge.activeState.value?.isPlaying == true) {
+                        pausedByTransientFocusLoss = true
+                        KruzMediaSessionBridge.onPlayPause?.invoke()
+                    }
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                if (pausedByTransientFocusLoss) {
+                    pausedByTransientFocusLoss = false
+                    mainHandler.post {
+                        if (KruzMediaSessionBridge.activeState.value?.isPlaying == false) {
+                            KruzMediaSessionBridge.onPlayPause?.invoke()
+                        }
                     }
                 }
             }

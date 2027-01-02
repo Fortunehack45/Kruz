@@ -917,11 +917,10 @@ fun KruzVerifiedSeal(
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current
-    val beamShift: Float
-    val glintAlpha: Float
-    if (isOrg && !android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+    val isRobolectric = remember { android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
+    val orgAnimProgress = if (isOrg && !isRobolectric) {
         val infiniteTransition = rememberInfiniteTransition(label = "kruzOrgShine")
-        val t by infiniteTransition.animateFloat(
+        infiniteTransition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -930,14 +929,8 @@ fun KruzVerifiedSeal(
             ),
             label = "kruzOrgBeam",
         )
-        beamShift = t * 38f
-        glintAlpha = if (t < 0.5f) 0.18f + (t * 2f) * 0.82f else 1f - ((t - 0.5f) * 2f) * 0.82f
-    } else if (isOrg) {
-        beamShift = 18f
-        glintAlpha = 0.65f
     } else {
-        beamShift = 0f
-        glintAlpha = 0f
+        null
     }
     Canvas(modifier = modifier.size(size)) {
         val sx = this.size.width / 22f
@@ -945,6 +938,13 @@ fun KruzVerifiedSeal(
         scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
             when {
                 isOrg -> {
+                    val t = orgAnimProgress?.value ?: (18f / 38f)
+                    val beamShift = t * 38f
+                    val glintAlpha = if (orgAnimProgress != null) {
+                        if (t < 0.5f) 0.18f + (t * 2f) * 0.82f else 1f - ((t - 0.5f) * 2f) * 0.82f
+                    } else {
+                        0.65f
+                    }
                     drawPath(CACHED_SEAL_PATH, brush = CACHED_ORG_ORANGE_BRUSH, style = Fill)
                     clipPath(CACHED_SEAL_PATH) {
                         drawPath(CACHED_ORG_SHEEN_PATH, color = Color.White.copy(alpha = 0.28f), style = Fill)

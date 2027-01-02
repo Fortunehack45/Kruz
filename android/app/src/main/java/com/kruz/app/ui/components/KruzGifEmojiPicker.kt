@@ -432,7 +432,6 @@ fun KruzGifEmojiSheet(
 
     LaunchedEffect(dmPeerUserId) {
         KruzCustomEmojiRegistry.refresh(dmPeerUserId = dmPeerUserId)
-        unicodeCats = KruzEmojiCatalog.load(ctx)
         if (allowGif) {
             categories = KruzSupabaseClient.fetchGifCategories()
             if (KruzSupabaseClient.isSignedIn) {
@@ -442,6 +441,12 @@ fun KruzGifEmojiSheet(
                     saveLocalGifHistory(ctx, remote)
                 }
             }
+        }
+    }
+
+    LaunchedEffect(activeTab) {
+        if (activeTab == "emoji" && unicodeCats.isEmpty()) {
+            unicodeCats = KruzEmojiCatalog.load(ctx)
         }
     }
 
@@ -499,39 +504,58 @@ fun KruzGifEmojiSheet(
         loadingMoreGifs = false
     }
 
-    // Build flat emoji grid items + section start indices
+    // Build flat emoji grid items + section start indices off the Main Thread (only when Emoji tab is active)
     val emojiQuery = if (activeTab == "emoji") searchQuery.trim().lowercase() else ""
-    val (emojiGridItems, sectionStartIndex) = remember(unicodeCats, recentEmojis, emojiQuery, skinToneVersion) {
-        val list = ArrayList<EmojiGridEntry>(2100)
-        val indices = LinkedHashMap<String, Int>()
-        if (emojiQuery.isNotEmpty()) {
-            unicodeCats.forEach { cat ->
-                cat.items.forEach { entry ->
-                    if (entry.name.contains(emojiQuery) || entry.emoji.contains(emojiQuery)) {
-                        val tone = if (entry.supportsSkinTone) KruzEmojiCatalog.getSkinToneFor(ctx, entry.emoji) else 0
+    val emojiGridStatePair by produceState(
+        initialValue = emptyList<EmojiGridEntry>() to emptyMap<String, Int>(),
+        activeTab,
+        unicodeCats,
+        recentEmojis,
+        emojiQuery,
+        skinToneVersion,
+    ) {
+        if (activeTab != "emoji" || unicodeCats.isEmpty()) {
+            value = emptyList<EmojiGridEntry>() to emptyMap()
+            return@produceState
+        }
+        val appCtx = ctx.applicationContext
+        val catsSnap = unicodeCats
+        val recentsSnap = recentEmojis
+        value = withContext(Dispatchers.Default) {
+            val skinTones = KruzEmojiCatalog.getAllSkinTones(appCtx)
+            val list = ArrayList<EmojiGridEntry>(2100)
+            val indices = LinkedHashMap<String, Int>()
+            if (emojiQuery.isNotEmpty()) {
+                catsSnap.forEach { cat ->
+                    cat.items.forEach { entry ->
+                        if (entry.name.contains(emojiQuery) || entry.emoji.contains(emojiQuery)) {
+                            val tone = if (entry.supportsSkinTone) (skinTones[entry.emoji] ?: 0) else 0
+                            list.add(EmojiGridEntry.Cell(cat.id, entry, KruzEmojiCatalog.applySkinTone(entry.emoji, tone)))
+                        }
+                    }
+                }
+            } else {
+                if (recentsSnap.isNotEmpty()) {
+                    indices["recent"] = list.size
+                    list.add(EmojiGridEntry.Header("recent", "Recently Used"))
+                    recentsSnap.forEach { rec ->
+                        list.add(EmojiGridEntry.Cell("recent", KruzEmojiEntry(rec, ""), rec, isRecent = true))
+                    }
+                }
+                catsSnap.forEach { cat ->
+                    indices[cat.id] = list.size
+                    list.add(EmojiGridEntry.Header(cat.id, cat.label))
+                    cat.items.forEach { entry ->
+                        val tone = if (entry.supportsSkinTone) (skinTones[entry.emoji] ?: 0) else 0
                         list.add(EmojiGridEntry.Cell(cat.id, entry, KruzEmojiCatalog.applySkinTone(entry.emoji, tone)))
                     }
                 }
             }
-        } else {
-            if (recentEmojis.isNotEmpty()) {
-                indices["recent"] = list.size
-                list.add(EmojiGridEntry.Header("recent", "Recently Used"))
-                recentEmojis.forEach { rec ->
-                    list.add(EmojiGridEntry.Cell("recent", KruzEmojiEntry(rec, ""), rec, isRecent = true))
-                }
-            }
-            unicodeCats.forEach { cat ->
-                indices[cat.id] = list.size
-                list.add(EmojiGridEntry.Header(cat.id, cat.label))
-                cat.items.forEach { entry ->
-                    val tone = if (entry.supportsSkinTone) KruzEmojiCatalog.getSkinToneFor(ctx, entry.emoji) else 0
-                    list.add(EmojiGridEntry.Cell(cat.id, entry, KruzEmojiCatalog.applySkinTone(entry.emoji, tone)))
-                }
-            }
+            list to indices
         }
-        list to indices
     }
+    val emojiGridItems = emojiGridStatePair.first
+    val sectionStartIndex = emojiGridStatePair.second
 
     // Sync active bottom category indicator as user scrolls Emoji grid
     LaunchedEffect(emojiGridState, emojiGridItems, emojiQuery) {
@@ -960,54 +984,56 @@ fun KruzGifEmojiSheet(
                                 }
                             }
                         } else if (giphyEmojis.isNotEmpty()) {
-                            item {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    giphyEmojis.chunked(4).forEach { rowItems ->
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            rowItems.forEach { ge ->
-                                                Box(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .aspectRatio(1f)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(p.bgCard)
-                                                        .clickable { onSelectGif(ge) }
-                                                        .padding(6.dp),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    KruzAnimatedImage(
-                                                        url = ge.previewUrl.ifBlank { ge.url },
-                                                        contentDescription = ge.title,
-                                                        contentScale = ContentScale.Fit,
-                                                        modifier = Modifier.fillMaxSize(),
-                                                    )
-                                                }
-                                            }
-                                            repeat(4 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                            val giphyRows = giphyEmojis.chunked(4)
+                            itemsIndexed(
+                                items = giphyRows,
+                                key = { idx, row -> "ge-row-$idx-${row.firstOrNull()?.id.orEmpty()}" },
+                            ) { _, rowItems ->
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    rowItems.forEach { ge ->
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .aspectRatio(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(p.bgCard)
+                                                .clickable { onSelectGif(ge) }
+                                                .padding(6.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            KruzAnimatedImage(
+                                                url = ge.previewUrl.ifBlank { ge.url },
+                                                contentDescription = ge.title,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
                                         }
                                     }
-                                    if (giphyEmojiNextPos.isNotBlank()) {
-                                        Text(
-                                            "Load more animated emojis",
-                                            color = p.brand,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(p.bgCard)
-                                                .clickable {
-                                                    scope.launch {
-                                                        val more = KruzSupabaseClient.fetchGiphyEmojis(searchQuery, 24, giphyEmojiNextPos)
-                                                        val seen = giphyEmojis.map { it.id }.toSet()
-                                                        giphyEmojis = giphyEmojis + more.items.filterNot { it.id in seen }
-                                                        giphyEmojiNextPos = more.nextPos
-                                                    }
+                                    repeat(4 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                            if (giphyEmojiNextPos.isNotBlank()) {
+                                item(key = "ge-load-more") {
+                                    Text(
+                                        "Load more animated emojis",
+                                        color = p.brand,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(p.bgCard)
+                                            .clickable {
+                                                scope.launch {
+                                                    val more = KruzSupabaseClient.fetchGiphyEmojis(searchQuery, 24, giphyEmojiNextPos)
+                                                    val seen = giphyEmojis.map { it.id }.toSet()
+                                                    giphyEmojis = giphyEmojis + more.items.filterNot { it.id in seen }
+                                                    giphyEmojiNextPos = more.nextPos
                                                 }
-                                                .padding(vertical = 9.dp),
-                                        )
-                                    }
+                                            }
+                                            .padding(vertical = 9.dp),
+                                    )
                                 }
                             }
                         }

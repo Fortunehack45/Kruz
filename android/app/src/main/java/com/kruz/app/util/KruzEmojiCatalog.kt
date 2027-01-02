@@ -91,23 +91,39 @@ object KruzEmojiCatalog {
     fun getVariants(baseEmoji: String): List<String> =
         SKIN_TONE_MODIFIERS.indices.map { applySkinTone(baseEmoji, it) }
 
+    @Volatile
+    private var cachedRecents: List<String>? = null
+    private val recentsLock = Any()
+
+    @Volatile
+    private var cachedSkinTones: Map<String, Int>? = null
+    private val skinToneLock = Any()
+
     fun getRecentEmojis(context: Context): List<String> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_RECENTS, null)
-            ?: return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val s = arr.optString(i)
-                    if (s.isNotBlank()) add(s)
+        cachedRecents?.let { return it }
+        return synchronized(recentsLock) {
+            cachedRecents?.let { return@synchronized it }
+            val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_RECENTS, null)
+            val parsed = if (raw == null) emptyList() else runCatching {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i)
+                        if (s.isNotBlank()) add(s)
+                    }
                 }
-            }
-        }.getOrDefault(emptyList())
+            }.getOrDefault(emptyList())
+            cachedRecents = parsed
+            parsed
+        }
     }
 
     fun recordRecentEmoji(context: Context, emoji: String): List<String> {
         if (emoji.isBlank()) return getRecentEmojis(context)
         val next = (listOf(emoji) + getRecentEmojis(context).filterNot { it == emoji }).take(MAX_RECENTS)
+        synchronized(recentsLock) {
+            cachedRecents = next
+        }
         val arr = JSONArray()
         next.forEach { arr.put(it) }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -116,16 +132,40 @@ object KruzEmojiCatalog {
         return next
     }
 
-    fun getSkinToneFor(context: Context, baseEmoji: String): Int {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SKIN_TONES, null)
-            ?: return 0
-        return runCatching { JSONObject(raw).optInt(baseEmoji, 0).coerceIn(0, 5) }.getOrDefault(0)
+    fun getAllSkinTones(context: Context): Map<String, Int> {
+        cachedSkinTones?.let { return it }
+        return synchronized(skinToneLock) {
+            cachedSkinTones?.let { return@synchronized it }
+            val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SKIN_TONES, null)
+            val parsed = if (raw == null) emptyMap() else runCatching {
+                val obj = JSONObject(raw)
+                val map = HashMap<String, Int>(obj.length())
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optInt(k, 0).coerceIn(0, 5)
+                    if (v > 0) map[k] = v
+                }
+                map
+            }.getOrDefault(emptyMap())
+            cachedSkinTones = parsed
+            parsed
+        }
     }
 
+    fun getSkinToneFor(context: Context, baseEmoji: String): Int =
+        getAllSkinTones(context)[baseEmoji] ?: 0
+
     fun saveSkinToneFor(context: Context, baseEmoji: String, toneIndex: Int) {
-        val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val obj = runCatching { JSONObject(sp.getString(KEY_SKIN_TONES, "{}") ?: "{}") }.getOrDefault(JSONObject())
-        if (toneIndex <= 0) obj.remove(baseEmoji) else obj.put(baseEmoji, toneIndex.coerceIn(1, 5))
-        sp.edit().putString(KEY_SKIN_TONES, obj.toString()).apply()
+        val nextMap = HashMap<String, Int>(getAllSkinTones(context))
+        if (toneIndex <= 0) nextMap.remove(baseEmoji) else nextMap[baseEmoji] = toneIndex.coerceIn(1, 5)
+        synchronized(skinToneLock) {
+            cachedSkinTones = nextMap
+        }
+        val obj = JSONObject()
+        nextMap.forEach { (k, v) -> obj.put(k, v) }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_SKIN_TONES, obj.toString())
+            .apply()
     }
 }

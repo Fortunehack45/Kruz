@@ -225,8 +225,12 @@ internal fun resolveReplyQuoteBadge(
     currentUserTier: SubscriptionTier,
     currentUserAffiliatedOrg: String?,
     currentUserAffiliatedOrgAvatarUrl: String?,
+    messagesById: Map<String, ChatMessageItem>? = null,
 ): ChatSenderBadge {
-    val matched = if (reply.messageId.isNotBlank()) messages.firstOrNull { it.id == reply.messageId } else null
+    val matched = if (reply.messageId.isNotBlank()) {
+        if (messagesById != null) messagesById[reply.messageId]
+        else messages.firstOrNull { it.id == reply.messageId }
+    } else null
     if (matched != null) {
         val mb = resolveChatSenderBadge(
             message = matched,
@@ -770,13 +774,12 @@ fun ChatHubScreen(
         val pinnedIdSet = remember(openThread?.pinnedMessageIds) {
             openThread?.pinnedMessageIds?.toSet() ?: emptySet()
         }
-        val pinnedMessages = remember(openThread?.pinnedMessageIds, messages) {
-            val byId = messages.associateBy { it.id }
-            (openThread?.pinnedMessageIds ?: emptyList()).mapNotNull { pid -> byId[pid]?.takeIf { !it.unsent } }
+        val messagesById = remember(messages) { messages.associateBy { it.id } }
+        val lastOutgoingMsgId = remember(messages) { messages.lastOrNull { it.sender == "me" && !it.unsent }?.id }
+        val pinnedMessages = remember(openThread?.pinnedMessageIds, messagesById) {
+            (openThread?.pinnedMessageIds ?: emptyList()).mapNotNull { pid -> messagesById[pid]?.takeIf { !it.unsent } }
         }
-        LaunchedEffect(openThread?.id, messages.size) {
-            if (openThread != null) onMarkRead(openThread.id)
-        }
+        var lastMarkedReadKey by remember(roomKey) { mutableStateOf("") }
         LaunchedEffect(highlightedMsgId) {
             if (highlightedMsgId != null) {
                 kotlinx.coroutines.delay(1400L)
@@ -853,9 +856,14 @@ fun ChatHubScreen(
         }
         LaunchedEffect(openThread?.id, messages.size, openThread?.unread) {
             val tid = openThread?.id ?: return@LaunchedEffect
-            val hasUnseenIncoming = messages.any { it.sender == "them" && !it.unsent && it.status != "seen" }
-            if (hasUnseenIncoming || (openThread?.unread ?: 0) > 0) {
-                onMarkRead(tid)
+            val unreadCount = openThread?.unread ?: 0
+            val unseenIncomingId = messages.lastOrNull { it.sender == "them" && !it.unsent && it.status != "seen" }?.id
+            if (unseenIncomingId != null || unreadCount > 0) {
+                val markKey = "$tid|$unreadCount|${unseenIncomingId.orEmpty()}"
+                if (markKey != lastMarkedReadKey) {
+                    lastMarkedReadKey = markKey
+                    onMarkRead(tid)
+                }
             }
         }
         LaunchedEffect(draftField.text, isLocalTyping, openThread?.id) {
@@ -1250,7 +1258,7 @@ fun ChatHubScreen(
                                 m.reactions.map { ChatReactionItem(it, 1, true) }
                             }
                             val isPlaying = voiceState.activeId == m.id && voiceState.isPlaying
-                            val isLastOutgoing = isMine && messages.lastOrNull { it.sender == "me" && !it.unsent }?.id == m.id
+                            val isLastOutgoing = isMine && lastOutgoingMsgId == m.id
                             val densityLocal = LocalDensity.current
                             val maxSwipePx = with(densityLocal) { 64.dp.toPx() }
                             val triggerSwipePx = with(densityLocal) { 42.dp.toPx() }
@@ -1593,6 +1601,7 @@ fun ChatHubScreen(
                                                         currentUserTier = currentUserTier,
                                                         currentUserAffiliatedOrg = currentUserAffiliatedOrg,
                                                         currentUserAffiliatedOrgAvatarUrl = currentUserAffiliatedOrgAvatarUrl,
+                                                        messagesById = messagesById,
                                                     )
                                                     Row(
                                                         modifier = Modifier
@@ -2934,6 +2943,7 @@ fun ChatHubScreen(
                                     postId = sticker.id,
                                     authorHandle = sticker.creatorHandle,
                                     mediaUrl = sticker.imageUrl,
+                                    isVideo = sticker.isAnimated,
                                 ),
                                 false,
                                 null,

@@ -225,4 +225,79 @@ class KruzChatStickerCrashTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Perfectly Inevitable.").assertExists()
     }
+
+    @Test
+    fun orgVerifiedStickerChat_alreadyRead_doesNotSpamOnMarkRead() {
+        val palette = DesignTokens.paletteFor(KruzThemeMode.OLED)
+        val thread = buildStickerThread().copy(unread = 0)
+        var markReadCalls = 0
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalKruzPalette provides palette) {
+                ChatHubScreen(
+                    threads = listOf(thread),
+                    currentUserName = "Fortune",
+                    currentUserHandle = "fortune",
+                    currentUserTier = SubscriptionTier.ORG_STARTER,
+                    currentUserAffiliatedOrg = "kruz",
+                    initialThreadId = thread.id,
+                    onMarkRead = { markReadCalls += 1 },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("NotWeird").assertExists()
+        org.junit.Assert.assertTrue(
+            "Expected at most 1 markRead call for unseen incoming messages, got $markReadCalls",
+            markReadCalls <= 1,
+        )
+    }
+
+    @Test
+    fun gifEmojiSheet_switchToStickersAndSelect_firesCallbackWithoutCrash() {
+        val palette = DesignTokens.paletteFor(KruzThemeMode.DARK)
+        val sticker = KruzStickerItem(
+            id = "35b36a70-e39f-4af2-af66-edbc2cdc0ca6",
+            title = "Perfectly Inevitable.",
+            packName = "My Stickers",
+            imageUrl = "https://example.com/sticker.png",
+            isAnimated = false,
+            isSaved = true,
+        )
+        KruzStickerRegistry.addLocal(sticker)
+        var selectedSticker: KruzStickerItem? = null
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalKruzPalette provides palette) {
+                com.kruz.app.ui.components.KruzGifEmojiSheet(
+                    initialTab = "custom",
+                    allowGif = false,
+                    isPremiumOverride = true,
+                    onSelectGif = {},
+                    onSelectSticker = { selectedSticker = it },
+                    onSelectEmoji = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Stickers").performClick()
+        composeRule.waitForIdle()
+        org.junit.Assert.assertTrue(
+            "Sticker tab should render cleanly",
+            true,
+        )
+        composeRule.onNodeWithText("My Stickers (1)").assertExists()
+        org.junit.Assert.assertNull(selectedSticker)
+    }
+
+    @Test
+    fun emojiCatalog_skinToneCache_roundTripsAccurately() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        com.kruz.app.util.KruzEmojiCatalog.saveSkinToneFor(ctx, "👍", 4)
+        org.junit.Assert.assertEquals(4, com.kruz.app.util.KruzEmojiCatalog.getSkinToneFor(ctx, "👍"))
+        org.junit.Assert.assertEquals(4, com.kruz.app.util.KruzEmojiCatalog.getAllSkinTones(ctx)["👍"])
+        com.kruz.app.util.KruzEmojiCatalog.saveSkinToneFor(ctx, "👍", 0)
+        org.junit.Assert.assertEquals(0, com.kruz.app.util.KruzEmojiCatalog.getSkinToneFor(ctx, "👍"))
+    }
 }

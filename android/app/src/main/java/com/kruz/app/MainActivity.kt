@@ -242,7 +242,10 @@ class MainActivity : ComponentActivity() {
             )
             pipReceiverRegistered = true
         }
-        com.kruz.app.util.KruzShortcutsHelper.syncDynamicShortcuts(this, onlyIfEmpty = true)
+        val appCtxForShortcuts = applicationContext
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            com.kruz.app.util.KruzShortcutsHelper.syncDynamicShortcuts(appCtxForShortcuts, onlyIfEmpty = true)
+        }
         KruzSupabaseClient.restoreSession(this)
         val launchUri = resolveLaunchUri(intent)
         val targetAcctUid = launchUri?.getQueryParameter("acct")?.trim().orEmpty()
@@ -1821,9 +1824,19 @@ fun KruzAppRoot(
         }
     }
 
-    LaunchedEffect(communities, chats, authStage) {
+    val shortcutSyncKey = remember(communities, chats) {
+        val topComm = communities.firstOrNull { it.joined } ?: communities.firstOrNull()
+        val topChat = chats.firstOrNull { it.id.isNotBlank() }
+        "${topComm?.slug.orEmpty()}|${topComm?.name.orEmpty()}|${topChat?.id.orEmpty()}|${topChat?.name.orEmpty()}"
+    }
+    LaunchedEffect(shortcutSyncKey, authStage) {
         if (!isRobolectric && authStage == null && (communities.isNotEmpty() || chats.isNotEmpty())) {
-            com.kruz.app.util.KruzShortcutsHelper.syncDynamicShortcuts(ctx, communities, chats)
+            val appCtx = ctx.applicationContext
+            val commSnap = communities.take(12)
+            val chatSnap = chats.take(4)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.kruz.app.util.KruzShortcutsHelper.syncDynamicShortcuts(appCtx, commSnap, chatSnap)
+            }
         }
     }
 
@@ -3488,7 +3501,10 @@ fun KruzAppRoot(
                     pm.id !in freshIds && (
                         pm.id.startsWith("m-") && fresh.messages.none { fm ->
                             fm.sender == "me" && fm.isVoiceNote == pm.isVoiceNote &&
-                                (fm.text == pm.text || (!pm.mediaUrl.isNullOrBlank() && fm.mediaUrl == pm.mediaUrl))
+                                (
+                                    (!pm.mediaUrl.isNullOrBlank() && fm.mediaUrl == pm.mediaUrl) ||
+                                        (pm.text.isNotBlank() && fm.text == pm.text && fm.mediaUrl.isNullOrBlank() && pm.mediaUrl.isNullOrBlank())
+                                    )
                         } ||
                         parseIsoToEpochMs(pm.createdAtIso) > (fresh.messages.maxOfOrNull { parseIsoToEpochMs(it.createdAtIso) } ?: 0L)
                     )
@@ -4316,6 +4332,8 @@ fun KruzAppRoot(
                         edited = edited || cur.edited,
                         text = if (unsent) "" else mapped.text,
                         mediaUrl = mediaUrl ?: cur.mediaUrl,
+                        mediaType = mapped.mediaType ?: cur.mediaType,
+                        attachment = mapped.attachment ?: cur.attachment,
                         isVoiceNote = isVn || cur.isVoiceNote,
                         voiceDuration = voiceDur ?: cur.voiceDuration,
                         createdAtIso = createdIso.ifBlank { cur.createdAtIso },
@@ -4331,7 +4349,10 @@ fun KruzAppRoot(
                     val oi = if (isMe) {
                         nextList.indexOfFirst { m ->
                             m.sender == "me" && m.id.startsWith("m-") && m.isVoiceNote == isVn &&
-                                (m.text == mapped.text || (!m.mediaUrl.isNullOrBlank() && m.mediaUrl == mediaUrl))
+                                (
+                                    (!m.mediaUrl.isNullOrBlank() && m.mediaUrl == mediaUrl) ||
+                                        (mapped.text.isNotBlank() && m.text == mapped.text && m.mediaUrl.isNullOrBlank() && mediaUrl.isNullOrBlank())
+                                    )
                         }
                     } else -1
                     if (oi >= 0) {
@@ -4616,7 +4637,10 @@ fun KruzAppRoot(
                                     val optIdx = if (isMe) {
                                         t.messages.indexOfFirst { m ->
                                             m.sender == "me" && m.id.startsWith("m-") && m.isVoiceNote == newMsg.isVoiceNote &&
-                                                (m.text == newMsg.text || (!m.mediaUrl.isNullOrBlank() && m.mediaUrl == newMsg.mediaUrl))
+                                                (
+                                                    (!m.mediaUrl.isNullOrBlank() && m.mediaUrl == newMsg.mediaUrl) ||
+                                                        (newMsg.text.isNotBlank() && m.text == newMsg.text && m.mediaUrl.isNullOrBlank() && newMsg.mediaUrl.isNullOrBlank())
+                                                    )
                                         }
                                     } else -1
                                     val updatedMsgs = if (optIdx >= 0) {
@@ -4661,21 +4685,33 @@ fun KruzAppRoot(
                     val unsent = !rec.isNull("unsent_at") && rec.optString("unsent_at").isNotBlank()
                     val edited = !rec.isNull("edited_at") && rec.optString("edited_at").isNotBlank()
                     val nextBody = if (unsent) "" else KruzSupabaseClient.optClean(rec, "body")
-                    chats = chats.map { t ->
+                    var anyChanged = false
+                    val nextChats = chats.map { t ->
                         if (t.id != cid) t
                         else {
+                            var threadChanged = false
                             val updated = t.messages.map { m ->
                                 if (m.id != msgId) m
-                                else m.copy(
-                                    status = if (nextStatus != null) maxReceiptStatus(m.status, nextStatus) else m.status,
-                                    unsent = unsent || m.unsent,
-                                    edited = edited || m.edited,
-                                    text = nextBody ?: m.text,
-                                )
+                                else {
+                                    val nextM = m.copy(
+                                        status = if (nextStatus != null) maxReceiptStatus(m.status, nextStatus) else m.status,
+                                        unsent = unsent || m.unsent,
+                                        edited = edited || m.edited,
+                                        text = nextBody ?: m.text,
+                                    )
+                                    if (nextM != m) threadChanged = true
+                                    nextM
+                                }
                             }
-                            t.copy(messages = promoteOutgoingReceipts(updated))
+                            if (!threadChanged) t
+                            else {
+                                val promoted = promoteOutgoingReceipts(updated)
+                                anyChanged = true
+                                t.copy(messages = promoted)
+                            }
                         }
                     }
+                    if (anyChanged) chats = nextChats
                 },
                 onTypingEvent = { payload ->
                     val cid = KruzSupabaseClient.optClean(payload, "conversation_id") ?: return@KruzRealtimeClient
@@ -7674,7 +7710,9 @@ fun KruzAppRoot(
                                             }
                                         },
                                         onMarkRead = { id ->
-                                            chats = chats.map { if (it.id == id) it.copy(unread = 0) else it }
+                                            if (chats.any { it.id == id && it.unread > 0 }) {
+                                                chats = chats.map { if (it.id == id && it.unread > 0) it.copy(unread = 0) else it }
+                                            }
                                             if (KruzSupabaseClient.isSignedIn) {
                                                 scope.launch { KruzSupabaseClient.markConversationRead(id) }
                                             }

@@ -203,25 +203,29 @@ object KruzVideoDiskCache {
         maxQueued: Int = 3,
     ) {
         if (isRobolectric || urls.isEmpty()) return
-        val valid = urls.mapIndexedNotNull { idx, u ->
-            if (u.startsWith("http://") || u.startsWith("https://")) idx to u else null
+        val appCtx = ctx.applicationContext
+        val urlsSnapshot = urls.toList()
+        scope.launch {
+            val valid = urlsSnapshot.mapIndexedNotNull { idx, u ->
+                if (u.startsWith("http://") || u.startsWith("https://")) idx to u else null
+            }
+            if (valid.isEmpty()) return@launch
+            val inputs = valid.map { (idx, u) ->
+                PrefetchItemInput(
+                    distanceFromCurrent = kotlin.math.abs(idx - currentIndex).toDouble(),
+                    isVideo = true,
+                    cachedRatio = getCachedRatio(appCtx, u),
+                    watchAffinity = 1.0,
+                    dataSaver = dataSaver,
+                )
+            }
+            val scores = KruzRustEngine.scorePrefetchPriorityBatch(inputs)
+            valid.indices
+                .filter { scores.getOrElse(it) { 0.0 } > 0.0 }
+                .sortedByDescending { scores[it] }
+                .take(if (dataSaver) 1 else maxQueued)
+                .forEach { i -> prefetchHead(appCtx, valid[i].second, DEFAULT_HEAD_PREFETCH_BYTES) }
         }
-        if (valid.isEmpty()) return
-        val inputs = valid.map { (idx, u) ->
-            PrefetchItemInput(
-                distanceFromCurrent = kotlin.math.abs(idx - currentIndex).toDouble(),
-                isVideo = true,
-                cachedRatio = getCachedRatio(ctx, u),
-                watchAffinity = 1.0,
-                dataSaver = dataSaver,
-            )
-        }
-        val scores = KruzRustEngine.scorePrefetchPriorityBatch(inputs)
-        valid.indices
-            .filter { scores.getOrElse(it) { 0.0 } > 0.0 }
-            .sortedByDescending { scores[it] }
-            .take(if (dataSaver) 1 else maxQueued)
-            .forEach { i -> prefetchHead(ctx, valid[i].second, DEFAULT_HEAD_PREFETCH_BYTES) }
     }
 }
 
@@ -304,6 +308,7 @@ fun KruzVideoPlayer(
     isPlaying: Boolean = true,
     isMuted: Boolean = false,
     looping: Boolean = true,
+    manageAudioFocus: Boolean = true,
     playbackSpeed: Float = 1f,
     scaleMode: String = "fit",
     seekToMs: Long? = null,
@@ -417,7 +422,7 @@ fun KruzVideoPlayer(
         }
     }
 
-    DisposableEffect(videoUrl, playerGen, bypassCache) {
+    DisposableEffect(videoUrl, playerGen, bypassCache, manageAudioFocus) {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ 4_000,
@@ -446,8 +451,8 @@ fun KruzVideoPlayer(
         val exo = ExoPlayer.Builder(ctx)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
-            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
-            .setHandleAudioBecomingNoisy(true)
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ manageAudioFocus)
+            .setHandleAudioBecomingNoisy(manageAudioFocus)
             .build()
 
         var videoW = 0
