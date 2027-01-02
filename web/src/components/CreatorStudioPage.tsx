@@ -71,6 +71,7 @@ interface CreatorStudioPageProps {
   onOpenWallet: () => void;
   onOpenPremium: () => void;
   onOpenPostAnalytics?: (postId: string) => void;
+  onOpenPost?: (postId: string, kind?: 'pulse' | 'squad' | 'reel') => void;
   onOpenDraftsScheduled?: () => void;
   draftsScheduledCount?: number;
   onUseIdea: (prompt: string) => void;
@@ -317,6 +318,7 @@ export function CreatorStudioPage({
   onOpenWallet,
   onOpenPremium,
   onOpenPostAnalytics,
+  onOpenPost,
   onOpenDraftsScheduled,
   draftsScheduledCount = 0,
   onUseIdea,
@@ -1674,16 +1676,31 @@ export function CreatorStudioPage({
         )}
       </div>
 
-      {selectedAsset && (
-        <PostMarketSheet
-          asset={selectedAsset}
-          kzBalance={kzBalance}
-          onTradeMarket={onTradeMarket}
-          onSendTraderChat={onSendTraderChat}
-          onClose={() => setSelectedAssetId(null)}
-          onToast={onToast}
-        />
-      )}
+      {selectedAsset && (() => {
+        const rawPid = selectedAsset.id.replace(/^pm-/, '');
+        const pPost = posts.find((p) => p.id === rawPid);
+        const sPost = squads.find((s) => s.id === rawPid);
+        const rItem = reels.find((r) => r.id === rawPid);
+        return (
+          <PostMarketSheet
+            asset={selectedAsset}
+            kzBalance={kzBalance}
+            pulsePost={pPost}
+            squadPost={sPost}
+            reelItem={rItem}
+            communities={communities}
+            currentUserHandle={currentUser?.handle || ''}
+            onOpenPost={onOpenPost ? (pid, kind) => {
+              setSelectedAssetId(null);
+              onOpenPost(pid, kind);
+            } : undefined}
+            onTradeMarket={onTradeMarket}
+            onSendTraderChat={onSendTraderChat}
+            onClose={() => setSelectedAssetId(null)}
+            onToast={onToast}
+          />
+        );
+      })()}
     </div>
   );
 }

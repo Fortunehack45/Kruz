@@ -5,6 +5,11 @@ struct PostMarketSheet: View {
     let palette: KruzPalette
     @State var asset: PostMarketAssetItem
     @Binding var kzBalance: Double
+    var pulsePost: PulsePostItem? = nil
+    var squadPost: SquadThreadItem? = nil
+    var reelItem: ReelCardItem? = nil
+    var currentUserHandle: String = ""
+    var onOpenPost: ((_ postId: String, _ kind: String) -> Void)? = nil
     let onTradeSuccess: (_ updatedSupply: Double, _ ownedShares: Double, _ newBalance: Double) -> Void
     let onToast: (String) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -70,21 +75,198 @@ struct PostMarketSheet: View {
                         }
                     }
 
-                    Text(asset.postSnippet)
-                        .font(.system(size: 14))
-                        .foregroundColor(palette.inkSecondary)
-                        .lineLimit(3)
-
-                    let previewMedia: [PostMediaItem] = !asset.mediaItems.isEmpty
-                        ? asset.mediaItems
-                        : (asset.mediaUrl != nil || asset.thumbnailUrl != nil)
-                            ? [PostMediaItem(url: asset.mediaUrl ?? asset.thumbnailUrl, thumbnailUrl: asset.thumbnailUrl, type: asset.isVideo ? "video" : "image", durationLabel: asset.videoDurationLabel)]
-                            : []
-                    if !previewMedia.isEmpty {
-                        KruzQuoteMediaGridIOS(items: previewMedia)
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.borderHairline, lineWidth: 1))
+                    // Real Post Card matching Home / Squads / Reels — tap to open
+                    let resolvedKind: String = pulsePost != nil ? "pulse" : squadPost != nil ? "squad" : reelItem != nil ? "reel" : asset.postKind
+                    let openTarget: () -> Void = {
+                        if !rawPostId.isEmpty, let cb = onOpenPost {
+                            dismiss()
+                            cb(rawPostId, resolvedKind)
+                        }
                     }
+                    Group {
+                        if let pp = pulsePost {
+                            KruzPulsePostCard(
+                                palette: palette,
+                                post: pp,
+                                currentUserHandle: currentUserHandle,
+                                onOpenPost: { pid in dismiss(); onOpenPost?(pid, "pulse") },
+                                onOpenQuotedPost: { q in dismiss(); onOpenPost?(q.parentPostId ?? q.id, "pulse") },
+                                onOpenProfile: { _ in openTarget() },
+                                onOpenPostMarket: { _ in },
+                                onOpenRepostMenu: { _ in openTarget() },
+                                onOpenShareSheet: { _ in openTarget() },
+                                onToggleLike: { _, _ in openTarget() },
+                                onToggleBookmark: { _ in openTarget() },
+                                onVotePoll: { _, _ in openTarget() }
+                            )
+                        } else if let sq = squadPost {
+                            let sqMedia = sq.effectiveMedia
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 6) {
+                                    Text(sq.community)
+                                        .font(.system(size: 12.5, weight: .bold))
+                                        .foregroundColor(palette.brand)
+                                    if !sq.flair.isEmpty {
+                                        Text(sq.flair)
+                                            .font(.system(size: 10.5, weight: .bold))
+                                            .foregroundColor(palette.inkSecondary)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(Capsule().fill(palette.bgCard))
+                                    }
+                                    Spacer()
+                                    Text("View ›")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundColor(palette.brand)
+                                }
+                                HStack(spacing: 5) {
+                                    Text(sq.anonymousMask ? "Anonymous" : "u/\(sq.author.replacingOccurrences(of: "u/", with: ""))")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(palette.inkMuted)
+                                    if !sq.anonymousMask && sq.authorVerified {
+                                        KruzVerifiedBadge(size: 11, isOrg: sq.authorIsOrg, isGov: sq.authorIsGov, palette: palette)
+                                    }
+                                    if !sq.anonymousMask, let org = sq.affiliatedOrg, !org.isEmpty {
+                                        KruzAffiliateBadge(orgName: org, avatarUrl: sq.affiliatedOrgAvatarUrl, size: 12, palette: palette)
+                                    }
+                                }
+                                Text(sq.title)
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundColor(palette.inkPrimary)
+                                    .lineLimit(2)
+                                if !sq.body.isEmpty {
+                                    Text(sq.body)
+                                        .font(.system(size: 13.5))
+                                        .foregroundColor(palette.inkSecondary)
+                                        .lineLimit(3)
+                                }
+                                if !sqMedia.isEmpty {
+                                    KruzQuoteMediaGridIOS(items: sqMedia)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                                }
+                            }
+                            .padding(12)
+                        } else if let r = reelItem {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    let thumb = r.thumbnailUrl ?? r.posterUrl ?? r.videoUrl ?? ""
+                                    Color.black
+                                        .frame(width: 84, height: 124)
+                                        .overlay(
+                                            AsyncImage(url: URL(string: thumb)) { phase in
+                                                if let img = phase.image { img.resizable().scaledToFill() }
+                                                else { Color.black.opacity(0.4) }
+                                            }
+                                        )
+                                        .clipped()
+                                    Image(systemName: "play.fill")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .padding(10)
+                                        .background(Circle().fill(Color.black.opacity(0.68)))
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                .overlay(alignment: .topLeading) {
+                                    Text("REEL")
+                                        .font(.system(size: 9, weight: .heavy))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 2)
+                                        .background(RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.72)))
+                                        .padding(6)
+                                }
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 5) {
+                                        KruzAvatar(initials: r.creatorInitials, colorHex: 0x2E323B, avatarUrl: r.creatorAvatarUrl, size: 22, isSquare: r.creatorIsSquare)
+                                        Text("@\(r.creatorHandle)")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .foregroundColor(palette.inkPrimary)
+                                            .lineLimit(1)
+                                        if r.creatorVerified {
+                                            KruzVerifiedBadge(size: 11.5, isOrg: r.creatorIsOrg, isGov: r.creatorIsGov, palette: palette)
+                                        }
+                                        if let org = r.affiliatedOrg, !org.isEmpty {
+                                            KruzAffiliateBadge(orgName: org, avatarUrl: r.affiliatedOrgAvatarUrl, size: 12, palette: palette)
+                                        }
+                                    }
+                                    if !r.caption.isEmpty {
+                                        Text(r.caption)
+                                            .font(.system(size: 13.5))
+                                            .foregroundColor(palette.inkPrimary)
+                                            .lineLimit(3)
+                                    }
+                                    HStack(spacing: 10) {
+                                        Text("\(KruzFormat.compactCount(r.likes)) likes")
+                                            .font(.system(size: 11.5))
+                                            .foregroundColor(palette.inkMuted)
+                                        Text("Open Reel ›")
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .foregroundColor(palette.brand)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(12)
+                        } else {
+                            let previewMedia: [PostMediaItem] = !asset.mediaItems.isEmpty
+                                ? asset.mediaItems
+                                : (asset.mediaUrl != nil || asset.thumbnailUrl != nil)
+                                    ? [PostMediaItem(url: asset.mediaUrl ?? asset.thumbnailUrl, thumbnailUrl: asset.thumbnailUrl, type: asset.isVideo ? "video" : "image", durationLabel: asset.videoDurationLabel)]
+                                    : []
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 8) {
+                                    KruzAvatar(initials: asset.authorInitials, colorHex: asset.authorColorHex, avatarUrl: asset.authorAvatarUrl, size: 34, isSquare: asset.authorIsSquare)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        HStack(spacing: 4) {
+                                            Text(displayMarketName)
+                                                .font(.system(size: 13.5, weight: .bold))
+                                                .foregroundColor(palette.inkPrimary)
+                                                .lineLimit(1)
+                                            if asset.authorTier.isVerified {
+                                                KruzVerifiedBadge(size: 12, isOrg: asset.authorTier.isOrg, isGov: asset.authorTier.isGov, palette: palette)
+                                            }
+                                            if let org = asset.affiliatedOrg, !org.isEmpty, org.lowercased() != "null" {
+                                                KruzAffiliateBadge(orgName: org, avatarUrl: asset.affiliatedOrgAvatarUrl, size: 12.5, palette: palette)
+                                            }
+                                        }
+                                        Text("@\(asset.authorHandle)\(asset.views > 0 ? " · \(KruzFormat.compactCount(asset.views)) views" : "")")
+                                            .font(.system(size: 11.5))
+                                            .foregroundColor(palette.inkMuted)
+                                    }
+                                    Spacer()
+                                    if resolvedKind == "squad" || resolvedKind == "reel" {
+                                        Text(resolvedKind.uppercased())
+                                            .font(.system(size: 9.5, weight: .heavy))
+                                            .foregroundColor(palette.brand)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2.5)
+                                            .background(Capsule().fill(palette.brand.opacity(0.14)))
+                                    }
+                                    Text("View ›")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundColor(palette.brand)
+                                }
+                                let cleanSnippet = asset.postSnippet.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !cleanSnippet.isEmpty && cleanSnippet != "Media post" {
+                                    Text(cleanSnippet)
+                                        .font(.system(size: 13.5))
+                                        .foregroundColor(palette.inkPrimary)
+                                        .lineLimit(4)
+                                }
+                                if !previewMedia.isEmpty {
+                                    KruzQuoteMediaGridIOS(items: previewMedia)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                                }
+                            }
+                            .padding(12)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.borderHairline, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .contentShape(Rectangle())
+                    .onTapGesture { openTarget() }
 
                     // Bonding curve chart
                     let pts = pricePoints.count >= 2 ? pricePoints : asset.sparkline

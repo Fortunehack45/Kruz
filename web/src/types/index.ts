@@ -914,6 +914,7 @@ export interface PostMarketAsset {
   mediaCount?: number;
   isVideo?: boolean;
   videoDurationLabel?: string;
+  postKind?: 'pulse' | 'squad' | 'reel';
   traderChat: MarketTraderMessage[];
 }
 

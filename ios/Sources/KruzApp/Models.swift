@@ -1302,6 +1302,7 @@ public struct PostMarketAssetItem: Identifiable, Hashable {
     public var mediaCount: Int = 0
     public var isVideo: Bool = false
     public var videoDurationLabel: String = ""
+    public var postKind: String = "pulse"
     public var traderChat: [MarketTraderMessageItem] = []
 
     public var spotPriceKz: Double {

@@ -745,6 +745,7 @@ data class PostMarketAssetItem(
     val mediaCount: Int = 0,
     val isVideo: Boolean = false,
     val videoDurationLabel: String = "",
+    val postKind: String = "pulse", // "pulse" | "squad" | "reel"
     val traderChat: List<MarketTraderMessageItem> = emptyList(),
 )
 

@@ -801,10 +801,30 @@ public struct KruzRootView: View {
                     }
                 }
                 .fullScreenCover(item: $activeMarketAsset) { asset in
+                    let rawPid = asset.id.replacingOccurrences(of: "pm-", with: "")
+                    let pPost = posts.first(where: { $0.id == rawPid })
+                    let sPost = threads.first(where: { $0.id == rawPid })
+                    let rItem = reels.first(where: { $0.id == rawPid })
                     PostMarketSheet(
                         palette: palette,
                         asset: asset,
                         kzBalance: $kzBalance,
+                        pulsePost: pPost,
+                        squadPost: sPost,
+                        reelItem: rItem,
+                        currentUserHandle: profile.handle,
+                        onOpenPost: { pid, kind in
+                            activeMarketAsset = nil
+                            if kind == "squad" {
+                                activeTab = .squads
+                                openSquadPostId = pid
+                            } else if kind == "reel" {
+                                activeTab = .reels
+                            } else {
+                                activeTab = .pulse
+                                openPulsePostId = pid
+                            }
+                        },
                         onTradeSuccess: { sup, owned, newBal in
                             kzBalance = newBal
                             if let idx = marketAssets.firstIndex(where: { $0.id == asset.id }) {
@@ -1090,8 +1110,19 @@ public struct KruzRootView: View {
                     onOpenProfile: { openProfileFor(handle: $0) },
                     onOpenPostAnalytics: { activePostAnalyticsId = $0 },
                     onOpenPostMarket: { p in
-                        if let asset = marketAssets.first(where: { $0.id == "pm-\(p.id)" }) {
-                            activeMarketAsset = asset
+                        let resolvedTier: SubscriptionTier = p.isGov ? .govSchool : p.isOrg ? .orgStarter : p.verified ? .premium : .free
+                        let media = p.effectiveMedia
+                        if let existing = marketAssets.first(where: { $0.id == "pm-\(p.id)" }) {
+                            var refreshed = existing
+                            refreshed.mediaItems = media
+                            refreshed.mediaUrl = media.first?.url
+                            refreshed.thumbnailUrl = media.first?.thumbnailUrl
+                            refreshed.mediaCount = media.count
+                            refreshed.isVideo = media.first?.isVideo ?? false
+                            refreshed.affiliatedOrg = p.affiliatedOrg
+                            refreshed.affiliatedOrgAvatarUrl = p.affiliatedOrgAvatarUrl
+                            refreshed.postKind = "pulse"
+                            activeMarketAsset = refreshed
                         } else {
                             let newAsset = PostMarketAssetItem(
                                 id: "pm-\(p.id)",
@@ -1103,7 +1134,9 @@ public struct KruzRootView: View {
                                 authorAvatarUrl: p.avatarUrl,
                                 authorIsSquare: p.isSquareAvatar,
                                 authorColorHex: p.accentHex,
-                                authorTier: .free,
+                                authorTier: resolvedTier,
+                                affiliatedOrg: p.affiliatedOrg,
+                                affiliatedOrgAvatarUrl: p.affiliatedOrgAvatarUrl,
                                 campus: p.campus,
                                 sharesSupply: 1,
                                 heatScore: p.likes + p.reposts,
@@ -1115,7 +1148,13 @@ public struct KruzRootView: View {
                                 avgEntryKz: 0,
                                 sparkline: [0.4, 0.5, 0.6],
                                 views: p.views,
-                                category: "early"
+                                category: "early",
+                                mediaUrl: media.first?.url,
+                                mediaItems: media,
+                                thumbnailUrl: media.first?.thumbnailUrl,
+                                mediaCount: media.count,
+                                isVideo: media.first?.isVideo ?? false,
+                                postKind: "pulse"
                             )
                             activeMarketAsset = newAsset
                         }
@@ -1152,7 +1191,55 @@ public struct KruzRootView: View {
                     rankingEpoch: rankingEpoch,
                     campus: campus,
                     onOpenProfile: { openProfileFor(handle: $0) },
-                    onOpenPostMarket: { _ in showCreatorStudio = true },
+                    onOpenPostMarket: { sq in
+                        let resolvedTier: SubscriptionTier = sq.anonymousMask ? .free : (sq.authorIsGov ? .govSchool : sq.authorIsOrg ? .orgStarter : sq.authorVerified ? .premium : .free)
+                        let cleanHandle = sq.author.replacingOccurrences(of: "u/", with: "").replacingOccurrences(of: "@", with: "")
+                        let media = sq.effectiveMedia
+                        let snippet = sq.body.isEmpty ? sq.title : "\(sq.title)\n\(sq.body)"
+                        if let existing = marketAssets.first(where: { $0.id == "pm-\(sq.id)" }) {
+                            var refreshed = existing
+                            refreshed.mediaItems = media
+                            refreshed.mediaUrl = media.first?.url
+                            refreshed.thumbnailUrl = media.first?.thumbnailUrl
+                            refreshed.mediaCount = media.count
+                            refreshed.isVideo = media.first?.isVideo ?? false
+                            refreshed.postKind = "squad"
+                            activeMarketAsset = refreshed
+                        } else {
+                            activeMarketAsset = PostMarketAssetItem(
+                                id: "pm-\(sq.id)",
+                                ticker: String(cleanHandle.prefix(6)).uppercased(),
+                                postSnippet: snippet,
+                                authorName: sq.anonymousMask ? "Anonymous" : cleanHandle,
+                                authorHandle: sq.anonymousMask ? "anonymous" : cleanHandle,
+                                authorInitials: sq.anonymousMask ? "AN" : String(cleanHandle.prefix(2)).uppercased(),
+                                authorAvatarUrl: sq.anonymousMask ? nil : sq.authorAvatarUrl,
+                                authorIsSquare: !sq.anonymousMask && sq.authorIsOrg,
+                                authorColorHex: 0x2E323B,
+                                authorTier: resolvedTier,
+                                affiliatedOrg: sq.anonymousMask ? nil : sq.affiliatedOrg,
+                                affiliatedOrgAvatarUrl: sq.anonymousMask ? nil : sq.affiliatedOrgAvatarUrl,
+                                campus: sq.campus,
+                                sharesSupply: 1,
+                                heatScore: sq.votes,
+                                ageHours: 1,
+                                change24hPct: 0,
+                                volumeKz: 0,
+                                holders: 1,
+                                ownedShares: 0,
+                                avgEntryKz: 0,
+                                sparkline: [0.4, 0.5, 0.6],
+                                views: 0,
+                                category: "campus",
+                                mediaUrl: media.first?.url,
+                                mediaItems: media,
+                                thumbnailUrl: media.first?.thumbnailUrl,
+                                mediaCount: media.count,
+                                isVideo: media.first?.isVideo ?? false,
+                                postKind: "squad"
+                            )
+                        }
+                    },
                     onOpenPostAnalytics: { activePostAnalyticsId = $0 },
                     currentUserHandle: profile.handle,
                     onShareThread: { sq in
@@ -1203,10 +1290,46 @@ public struct KruzRootView: View {
                     onOpenProfile: { openProfileFor(handle: $0) },
                     onOpenPostAnalytics: { activePostAnalyticsId = $0 },
                     onOpenPostMarket: { r in
-                        if let asset = marketAssets.first(where: { $0.id == "pm-\(r.id)" }) {
-                            activeMarketAsset = asset
+                        let resolvedTier: SubscriptionTier = r.creatorIsGov ? .govSchool : r.creatorIsOrg ? .orgStarter : r.creatorVerified ? .premium : .free
+                        if let existing = marketAssets.first(where: { $0.id == "pm-\(r.id)" }) {
+                            var refreshed = existing
+                            refreshed.mediaUrl = r.videoUrl ?? r.posterUrl ?? r.thumbnailUrl
+                            refreshed.thumbnailUrl = r.thumbnailUrl ?? r.posterUrl
+                            refreshed.isVideo = true
+                            refreshed.postKind = "reel"
+                            activeMarketAsset = refreshed
                         } else {
-                            showCreatorStudio = true
+                            activeMarketAsset = PostMarketAssetItem(
+                                id: "pm-\(r.id)",
+                                ticker: String(r.creatorHandle.prefix(6)).uppercased(),
+                                postSnippet: r.caption,
+                                authorName: r.creatorName.isEmpty ? r.creatorHandle : r.creatorName,
+                                authorHandle: r.creatorHandle,
+                                authorInitials: r.creatorInitials,
+                                authorAvatarUrl: r.creatorAvatarUrl,
+                                authorIsSquare: r.creatorIsSquare,
+                                authorColorHex: 0x2E323B,
+                                authorTier: resolvedTier,
+                                affiliatedOrg: r.affiliatedOrg,
+                                affiliatedOrgAvatarUrl: r.affiliatedOrgAvatarUrl,
+                                campus: r.campus,
+                                sharesSupply: 1,
+                                heatScore: r.likes,
+                                ageHours: 1,
+                                change24hPct: 0,
+                                volumeKz: 0,
+                                holders: 1,
+                                ownedShares: 0,
+                                avgEntryKz: 0,
+                                sparkline: [0.4, 0.5, 0.6],
+                                views: r.views,
+                                category: "trending",
+                                mediaUrl: r.videoUrl ?? r.posterUrl ?? r.thumbnailUrl,
+                                thumbnailUrl: r.thumbnailUrl ?? r.posterUrl,
+                                mediaCount: 1,
+                                isVideo: true,
+                                postKind: "reel"
+                            )
                         }
                     },
                     onTipCreator: { r in

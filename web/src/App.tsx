@@ -2645,15 +2645,38 @@ export function App() {
   };
 
   const openMarketForPulsePost = (post: PulsePost) => {
+    const firstMedia = post.mediaItems?.[0];
+    const isOrg = Boolean(post.author.subscriptionTier?.startsWith('org_') || post.author.avatarShape === 'square');
+    const resolvedMedia = post.mediaItems?.length ? post.mediaItems : post.imageUrl ? [{ url: post.imageUrl, type: 'image' as const }] : [];
     const existing = marketAssets.find(
       (a) => a.id === `pm-${post.id}` || a.id === post.id,
     );
     if (existing) {
-      setOpenMarketAssetId(existing.id);
+      const refreshed: PostMarketAsset = {
+        ...existing,
+        postSnippet: post.body,
+        authorName: post.author.name,
+        authorHandle: post.author.handle,
+        authorInitials: post.author.initials,
+        authorAvatarUrl: post.author.avatarUrl || existing.authorAvatarUrl,
+        authorIsSquare: isOrg && post.author.avatarShape === 'square',
+        authorColor: post.author.accentColor,
+        authorTier: post.author.subscriptionTier || (post.author.isGov ? 'gov_school' : post.author.verified ? 'premium' : 'free'),
+        affiliatedOrg: post.author.affiliatedOrg,
+        affiliatedOrgAvatarUrl: post.author.affiliatedOrgAvatarUrl,
+        views: Math.max(existing.views, post.views),
+        mediaUrl: firstMedia?.url || post.imageUrl,
+        mediaItems: resolvedMedia,
+        thumbnailUrl: firstMedia?.thumbnailUrl,
+        mediaCount: resolvedMedia.length,
+        isVideo: firstMedia?.type === 'video',
+        videoDurationLabel: firstMedia?.durationLabel || '',
+        postKind: 'pulse',
+      };
+      setMarketAssets((prev) => prev.map((a) => (a.id === existing.id ? refreshed : a)));
+      setOpenMarketAssetId(refreshed.id);
       return;
     }
-    const firstMedia = post.mediaItems?.[0];
-    const isOrg = Boolean(post.author.subscriptionTier?.startsWith('org_') || post.author.avatarShape === 'square');
     const newAsset: PostMarketAsset = {
       id: `pm-${post.id}`,
       ticker: post.author.handle.toUpperCase().slice(0, 4) || 'POST',
@@ -2681,11 +2704,12 @@ export function App() {
       views: post.views,
       category: 'campus',
       mediaUrl: firstMedia?.url || post.imageUrl,
-      mediaItems: post.mediaItems?.length ? post.mediaItems : post.imageUrl ? [{ url: post.imageUrl, type: 'image' }] : [],
+      mediaItems: resolvedMedia,
       thumbnailUrl: firstMedia?.thumbnailUrl,
-      mediaCount: post.mediaItems?.length || (post.imageUrl ? 1 : 0),
+      mediaCount: resolvedMedia.length,
       isVideo: firstMedia?.type === 'video',
       videoDurationLabel: firstMedia?.durationLabel || '',
+      postKind: 'pulse',
       traderChat: [],
     };
     setMarketAssets((prev) => [newAsset, ...prev]);
@@ -2693,8 +2717,6 @@ export function App() {
   };
 
   const openMarketForSquadPost = (sq: SquadPost) => {
-    const existing = marketAssets.find((a) => a.id === `pm-${sq.id}`);
-    if (existing) { setOpenMarketAssetId(existing.id); return; }
     const firstMedia = sq.mediaItems?.[0];
     const cleanHandle = sq.author.replace(/^u\//, '').replace(/^@/, '');
     const knownPost = !sq.anonymousMask ? posts.find((p) => p.author.handle.toLowerCase() === cleanHandle.toLowerCase()) : undefined;
@@ -2702,10 +2724,38 @@ export function App() {
     const isGov = !sq.anonymousMask && Boolean(sq.authorIsGov || knownPost?.author.isGov);
     const isVerified = !sq.anonymousMask && Boolean(sq.authorVerified || knownPost?.author.verified);
     const tier: SubscriptionTier = isGov ? 'gov_school' : isOrg ? 'org_starter' : isVerified ? 'premium' : 'free';
+    const resolvedMedia = sq.mediaItems?.length ? sq.mediaItems : sq.imageUrl ? [{ url: sq.imageUrl, type: 'image' as const }] : [];
+    const resolvedSnippet = sq.body ? `${sq.title}\n${sq.body}` : sq.title;
+    const existing = marketAssets.find((a) => a.id === `pm-${sq.id}`);
+    if (existing) {
+      const refreshed: PostMarketAsset = {
+        ...existing,
+        postSnippet: resolvedSnippet,
+        authorName: sq.anonymousMask ? 'Anonymous' : (knownPost?.author.name || cleanHandle),
+        authorHandle: sq.anonymousMask ? 'anonymous' : cleanHandle,
+        authorInitials: sq.anonymousMask ? 'AN' : cleanHandle.slice(0, 2).toUpperCase(),
+        authorAvatarUrl: sq.anonymousMask ? undefined : (sq.authorAvatarUrl || knownPost?.author.avatarUrl || existing.authorAvatarUrl),
+        authorIsSquare: !sq.anonymousMask && isOrg && (sq.authorAvatarShape === 'square' || knownPost?.author.avatarShape === 'square'),
+        authorColor: sq.anonymousMask ? '#2E323B' : (knownPost?.author.accentColor || sq.communityColor || '#2E323B'),
+        authorTier: tier,
+        affiliatedOrg: sq.anonymousMask ? undefined : (sq.affiliatedOrg || knownPost?.author.affiliatedOrg),
+        affiliatedOrgAvatarUrl: sq.anonymousMask ? undefined : (sq.affiliatedOrgAvatarUrl || knownPost?.author.affiliatedOrgAvatarUrl),
+        mediaUrl: firstMedia?.url || sq.imageUrl,
+        mediaItems: resolvedMedia,
+        thumbnailUrl: firstMedia?.thumbnailUrl,
+        mediaCount: resolvedMedia.length,
+        isVideo: firstMedia?.type === 'video',
+        videoDurationLabel: firstMedia?.durationLabel || '',
+        postKind: 'squad',
+      };
+      setMarketAssets((prev) => prev.map((a) => (a.id === existing.id ? refreshed : a)));
+      setOpenMarketAssetId(refreshed.id);
+      return;
+    }
     const newAsset: PostMarketAsset = {
       id: `pm-${sq.id}`,
       ticker: cleanHandle.toUpperCase().slice(0, 4) || 'POST',
-      postSnippet: sq.body ? `${sq.title}\n${sq.body}` : sq.title,
+      postSnippet: resolvedSnippet,
       authorName: sq.anonymousMask ? 'Anonymous' : (knownPost?.author.name || cleanHandle),
       authorHandle: sq.anonymousMask ? 'anonymous' : cleanHandle,
       authorInitials: sq.anonymousMask ? 'AN' : cleanHandle.slice(0, 2).toUpperCase(),
@@ -2729,11 +2779,12 @@ export function App() {
       views: 0,
       category: 'campus',
       mediaUrl: firstMedia?.url || sq.imageUrl,
-      mediaItems: sq.mediaItems?.length ? sq.mediaItems : sq.imageUrl ? [{ url: sq.imageUrl, type: 'image' }] : [],
+      mediaItems: resolvedMedia,
       thumbnailUrl: firstMedia?.thumbnailUrl,
-      mediaCount: sq.mediaItems?.length || (sq.imageUrl ? 1 : 0),
+      mediaCount: resolvedMedia.length,
       isVideo: firstMedia?.type === 'video',
       videoDurationLabel: firstMedia?.durationLabel || '',
+      postKind: 'squad',
       traderChat: [],
     };
     setMarketAssets((prev) => [newAsset, ...prev]);
@@ -2741,9 +2792,35 @@ export function App() {
   };
 
   const openMarketForReel = (reel: ReelItem) => {
-    const existing = marketAssets.find((a) => a.id === `pm-${reel.id}`);
-    if (existing) { setOpenMarketAssetId(existing.id); return; }
     const isOrg = Boolean(reel.creator.subscriptionTier?.startsWith('org_') || reel.creator.avatarShape === 'square');
+    const resolvedMedia = (reel.videoUrl || reel.videoPosterUrl || reel.thumbnailUrl)
+      ? [{ url: (reel.videoUrl || reel.videoPosterUrl || reel.thumbnailUrl)!, type: (reel.videoUrl ? 'video' : 'image') as 'video' | 'image', thumbnailUrl: reel.thumbnailUrl || reel.videoPosterUrl }]
+      : [];
+    const existing = marketAssets.find((a) => a.id === `pm-${reel.id}`);
+    if (existing) {
+      const refreshed: PostMarketAsset = {
+        ...existing,
+        postSnippet: reel.caption,
+        authorName: reel.creator.name,
+        authorHandle: reel.creator.handle,
+        authorInitials: reel.creator.initials,
+        authorAvatarUrl: reel.creator.avatarUrl || existing.authorAvatarUrl,
+        authorIsSquare: isOrg && reel.creator.avatarShape === 'square',
+        authorColor: reel.creator.accentColor,
+        authorTier: reel.creator.subscriptionTier || (reel.creator.isGov ? 'gov_school' : reel.creator.verified ? 'premium' : 'free'),
+        affiliatedOrg: reel.creator.affiliatedOrg,
+        affiliatedOrgAvatarUrl: reel.creator.affiliatedOrgAvatarUrl,
+        mediaUrl: reel.videoUrl || reel.videoPosterUrl || reel.thumbnailUrl,
+        mediaItems: resolvedMedia,
+        thumbnailUrl: reel.thumbnailUrl || reel.videoPosterUrl,
+        mediaCount: resolvedMedia.length,
+        isVideo: true,
+        postKind: 'reel',
+      };
+      setMarketAssets((prev) => prev.map((a) => (a.id === existing.id ? refreshed : a)));
+      setOpenMarketAssetId(refreshed.id);
+      return;
+    }
     const newAsset: PostMarketAsset = {
       id: `pm-${reel.id}`,
       ticker: reel.creator.handle.toUpperCase().slice(0, 4) || 'REEL',
@@ -2771,13 +2848,12 @@ export function App() {
       views: 0,
       category: 'trending',
       mediaUrl: reel.videoUrl || reel.videoPosterUrl || reel.thumbnailUrl,
-      mediaItems: (reel.videoUrl || reel.videoPosterUrl || reel.thumbnailUrl)
-        ? [{ url: (reel.videoUrl || reel.videoPosterUrl || reel.thumbnailUrl)!, type: reel.videoUrl ? 'video' : 'image', thumbnailUrl: reel.thumbnailUrl || reel.videoPosterUrl }]
-        : [],
+      mediaItems: resolvedMedia,
       thumbnailUrl: reel.thumbnailUrl || reel.videoPosterUrl,
-      mediaCount: 1,
+      mediaCount: resolvedMedia.length,
       isVideo: true,
       videoDurationLabel: '',
+      postKind: 'reel',
       traderChat: [],
     };
     setMarketAssets((prev) => [newAsset, ...prev]);
@@ -5874,6 +5950,10 @@ export function App() {
             onOpenWallet={() => setSheet('wallet')}
             onOpenPremium={() => setSheet('premium')}
             onOpenPostAnalytics={(id) => setActivePostAnalyticsId(id)}
+            onOpenPost={(pid, kind) => {
+              setSheet(null);
+              void openContentTarget(pid, null, kind || 'pulse', null);
+            }}
             draftsScheduledCount={draftsScheduledCount}
             onOpenDraftsScheduled={() => setShowDraftsModal(postDrafts.length > 0 ? 'drafts' : 'scheduled')}
             onUseIdea={(prompt) => {
@@ -6392,16 +6472,30 @@ export function App() {
 
         {openMarketAssetId && (() => {
           const mAsset = marketAssets.find((a) => a.id === openMarketAssetId);
-          return mAsset ? (
+          if (!mAsset) return null;
+          const rawPid = mAsset.id.replace(/^pm-/, '');
+          const pPost = posts.find((p) => p.id === rawPid || (p.threadChildren?.some((c) => c.id === rawPid)));
+          const sPost = squadPosts.find((s) => s.id === rawPid);
+          const rItem = reels.find((r) => r.id === rawPid);
+          return (
             <PostMarketSheet
               asset={mAsset}
               kzBalance={kzBalance}
+              pulsePost={pPost}
+              squadPost={sPost}
+              reelItem={rItem}
+              communities={communities}
+              currentUserHandle={user.handle}
+              onOpenPost={(pid, kind) => {
+                setOpenMarketAssetId(null);
+                void openContentTarget(pid, null, kind || mAsset.postKind || 'pulse', null);
+              }}
               onTradeMarket={handleTradeMarket}
               onSendTraderChat={handleSendTraderChat}
               onClose={() => setOpenMarketAssetId(null)}
               onToast={showToast}
             />
-          ) : null;
+          );
         })()}
 
         {showCampusPicker && (

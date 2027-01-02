@@ -180,6 +180,7 @@ fun CreatorStudioScreen(
     onOpenWallet: () -> Unit,
     onOpenPremium: () -> Unit,
     onOpenPostAnalytics: ((String) -> Unit)? = null,
+    onOpenPost: ((String, String?) -> Unit)? = null,
     onUseIdea: (String) -> Unit,
     drafts: List<PostDraftItem> = emptyList(),
     scheduledPosts: List<ScheduledPostItem> = emptyList(),
@@ -1875,9 +1876,22 @@ fun CreatorStudioScreen(
 
         val asset = marketAssets.find { it.id == selectedAssetId }
         if (asset != null) {
+            val rawPid = asset.id.removePrefix("pm-")
+            val pPost = posts.firstOrNull { it.id == rawPid || it.threadChildren.any { c -> c.id == rawPid } }
+            val sPost = squads.firstOrNull { it.id == rawPid }
+            val rItem = reels.firstOrNull { it.id == rawPid }
             PostMarketSheet(
                 asset = asset,
                 kzBalance = kzBalance,
+                pulsePost = pPost,
+                squadPost = sPost,
+                reelItem = rItem,
+                communities = communities,
+                currentUserHandle = currentUserHandle,
+                onOpenPost = { pid, kind ->
+                    selectedAssetId = null
+                    onOpenPost?.invoke(pid, kind)
+                },
                 onTradeMarket = onTradeMarket,
                 onSendTraderChat = onSendTraderChat,
                 onClose = { selectedAssetId = null },

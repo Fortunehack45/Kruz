@@ -1893,8 +1893,9 @@ public enum KruzSupabaseDataService {
 
     public static func buildMarketAssets(from posts: [[String: Any]], positions: [String: (shares: Double, avg: Double)]) -> [PostMarketAssetItem] {
         posts.compactMap { row in
-            guard let id = optStr(row, "id"),
-                  (optStr(row, "kind") ?? "pulse").lowercased() == "pulse" else { return nil }
+            guard let id = optStr(row, "id") else { return nil }
+            let rawKind = (optStr(row, "kind") ?? "pulse").lowercased()
+            let parsedKind = (rawKind == "squad" || rawKind == "reel") ? rawKind : "pulse"
             let author = row["author"] as? [String: Any]
             let handle = optStr(author, "handle") ?? "creator"
             let name = optStr(author, "display_name") ?? handle
@@ -1902,10 +1903,15 @@ public enum KruzSupabaseDataService {
             let ticker = (optStr(row, "cashtag") ?? "\(handle.prefix(6).uppercased())").replacingOccurrences(of: "$", with: "")
             let pos = positions[id]
             let media = parseMediaArray(row)
+            let titleText = optStr(row, "title") ?? ""
+            let bodyText = optStr(row, "body") ?? ""
+            let snippet = parsedKind == "squad" && !titleText.isEmpty
+                ? (bodyText.isEmpty ? titleText : "\(titleText)\n\(bodyText)")
+                : bodyText
             return PostMarketAssetItem(
                 id: "pm-\(id)",
                 ticker: ticker,
-                postSnippet: optStr(row, "body") ?? "",
+                postSnippet: snippet,
                 authorName: name,
                 authorHandle: handle,
                 authorInitials: initials(from: name),
@@ -1931,8 +1937,9 @@ public enum KruzSupabaseDataService {
                 mediaItems: media,
                 thumbnailUrl: media.first?.thumbnailUrl,
                 mediaCount: media.count,
-                isVideo: media.first?.isVideo ?? false,
-                videoDurationLabel: media.first?.durationLabel ?? ""
+                isVideo: media.first?.isVideo ?? (parsedKind == "reel"),
+                videoDurationLabel: media.first?.durationLabel ?? "",
+                postKind: parsedKind
             )
         }
     }

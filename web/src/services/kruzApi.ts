@@ -926,6 +926,9 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       thumbnailUrl: mThumb,
       mediaCount: Array.isArray(m.media_json) ? m.media_json.length : 0,
       isVideo: isVid,
+      postKind: (['pulse', 'squad', 'reel'].includes(String(m.post_kind || '').toLowerCase())
+        ? String(m.post_kind).toLowerCase()
+        : 'pulse') as 'pulse' | 'squad' | 'reel',
       traderChat: [],
     };
   });
@@ -3130,6 +3133,9 @@ export async function fetchPostMarketsHub(limit = 40): Promise<{ kzBalance: numb
       thumbnailUrl: mThumb,
       mediaCount: Array.isArray(m.media_json) ? m.media_json.length : 0,
       isVideo: isVid,
+      postKind: (['pulse', 'squad', 'reel'].includes(String(m.post_kind || '').toLowerCase())
+        ? String(m.post_kind).toLowerCase()
+        : 'pulse') as 'pulse' | 'squad' | 'reel',
       traderChat: [],
     };
   });
