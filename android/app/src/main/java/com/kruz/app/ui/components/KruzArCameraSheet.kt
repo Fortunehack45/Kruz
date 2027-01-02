@@ -440,7 +440,7 @@ private fun bakeLensOntoBitmap(source: Bitmap, lens: KruzArLens, anchor: FaceAnc
             // Glossy button nose
             paint.color = 0xFF1C1410.toInt()
             canvas.drawOval(RectF(-ed * 0.2f, ed * 0.24f, ed * 0.2f, ed * 0.48f), paint)
-            paint.color = 0x88FFFFFF
+            paint.color = 0x88FFFFFF.toInt()
             canvas.drawOval(RectF(-ed * 0.11f, ed * 0.28f, ed * 0.02f, ed * 0.35f), paint)
             // Cute tongue
             val tongue = Path().apply {
