@@ -436,6 +436,7 @@ public struct QuotedPostSnapshot: Identifiable, Hashable {
     public var timeAgo: String = ""
     public let body: String
     public var mediaItems: [PostMediaItem] = []
+    public var space: SpaceItem? = nil
     public var isComment: Bool = false
     public var parentPostId: String? = nil
     public var parentPostKind: String? = nil

@@ -357,7 +357,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           .order('created_at', { ascending: true })
       : Promise.resolve({ data: [] as any[] }),
     missingQuotedPostIds.size
-      ? supabase.from('posts').select('*, author:profiles!posts_author_id_fkey(*)').in('id', Array.from(missingQuotedPostIds))
+      ? supabase.from('posts').select('*, author:profiles!posts_author_id_fkey(*), space:audio_spaces!posts_space_id_fkey(*, host:profiles!audio_spaces_host_id_fkey(*))').in('id', Array.from(missingQuotedPostIds))
       : Promise.resolve({ data: [] as any[] }),
     quotedCommentIds.size
       ? supabase
@@ -474,6 +474,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       timeAgo: qDeleted ? '' : relativeTime(qr.created_at),
       imageUrl: qDeleted || qAuthorSuspended ? undefined : qMedia[0]?.url,
       mediaItems: qDeleted || qAuthorSuspended ? [] : qMedia,
+      space: qDeleted || qAuthorSuspended || !qr.space ? undefined : mapSpaceRow(qr.space, myReminderIds),
       body: qDeleted || qAuthorSuspended ? '' : String(qr.body || ''),
       authorSuspended: qAuthorSuspended,
       isDeleted: qDeleted,

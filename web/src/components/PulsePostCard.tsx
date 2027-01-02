@@ -34,9 +34,21 @@ export function totalPulseRepliesCount(replies: PostReply[]): number {
 
 export function EmbeddedQuoteCard({
   quoted,
+  currentUserId,
+  activeSpaceId,
+  onJoinSpace,
+  onStartScheduledSpace,
+  onToggleSpaceReminder,
+  onOpenHost,
   onClick,
 }: {
   quoted: NonNullable<PulsePost['quotedPost']>;
+  currentUserId?: string | null;
+  activeSpaceId?: string | null;
+  onJoinSpace?: (space: AudioSpace) => void;
+  onStartScheduledSpace?: (space: AudioSpace) => void;
+  onToggleSpaceReminder?: (space: AudioSpace) => void;
+  onOpenHost?: (user: UserProfile) => void;
   onClick?: () => void;
 }) {
   if (quoted.isDeleted) {
@@ -120,6 +132,36 @@ export function EmbeddedQuoteCard({
         {quoted.body && (
           <div style={{ fontSize: 13.5, lineHeight: 1.4, color: 'var(--ink-secondary)' }}>
             {quoted.body}
+          </div>
+        )}
+        {quoted.space && (
+          <div onClick={(e) => e.stopPropagation()} style={{ marginTop: 2 }}>
+            <EmbeddedSpaceCard
+              space={quoted.space}
+              currentUserId={currentUserId}
+              activeSpaceId={activeSpaceId}
+              onJoin={onJoinSpace}
+              onStartScheduled={onStartScheduledSpace}
+              onToggleReminder={onToggleSpaceReminder}
+              onOpenHost={() => onOpenHost?.({
+                id: quoted.space?.hostId || '',
+                name: quoted.space?.hostName || 'Host',
+                handle: quoted.space?.hostHandle || 'host',
+                campus: quoted.space?.campus || 'ALL',
+                department: '',
+                level: '',
+                initials: (quoted.space?.hostName || 'H').slice(0, 2).toUpperCase(),
+                avatarUrl: quoted.space?.hostAvatarUrl,
+                accentColor: quoted.space?.hostColor || '#2E323B',
+                avatarShape: quoted.space?.hostIsSquare ? 'square' : 'circle',
+                verified: Boolean(quoted.space?.hostVerified),
+                isGov: quoted.space?.hostIsGov,
+                kycVerified: false,
+                bio: '',
+                followers: 0,
+                following: 0,
+              })}
+            />
           </div>
         )}
       </div>
@@ -559,6 +601,12 @@ export const PulsePostCard = memo(function PulsePostCard({
           {post.quotedPost && (
             <EmbeddedQuoteCard
               quoted={post.quotedPost}
+              currentUserId={currentUserId}
+              activeSpaceId={activeSpaceId}
+              onJoinSpace={onJoinSpace}
+              onStartScheduledSpace={onStartScheduledSpace}
+              onToggleSpaceReminder={onToggleSpaceReminder}
+              onOpenHost={onOpenProfile}
               onClick={() => {
                 if (!post.quotedPost) return;
                 if (onOpenQuotedPost) {

@@ -493,6 +493,7 @@ export function ComposeModal({
                 timeAgo: quotedPost.timeAgo,
                 imageUrl: quotedPost.imageUrl,
                 mediaItems: quotedPost.mediaItems,
+                space: quotedPost.space,
                 body: quotedPost.body,
               })
         : undefined;
@@ -1432,16 +1433,21 @@ export function ComposeModal({
                                 @{quotedPost.author.handle}{quotedPost.timeAgo && !quotedPost.quotedPost?.isComment ? ` · ${quotedPost.timeAgo}` : ''}
                               </span>
                             </div>
-                            <div style={{ fontSize: 13.5, lineHeight: 1.4, color: 'var(--ink-secondary)', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                              {quotedPost.body}
-                            </div>
-                            {quotedPost.imageUrl && (
-                              <img
-                                src={quotedPost.imageUrl}
-                                alt=""
-                                style={{ width: '100%', maxHeight: 200, objectFit: 'cover', borderRadius: 10, marginTop: 2 }}
-                              />
+                            {quotedPost.body && (
+                              <div style={{ fontSize: 13.5, lineHeight: 1.4, color: 'var(--ink-secondary)', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                                {quotedPost.body}
+                              </div>
                             )}
+                            {quotedPost.space && (
+                              <div style={{ marginTop: 4 }}>
+                                <strong style={{ fontSize: 12.5, color: 'var(--brand)' }}>Space: {quotedPost.space.title}</strong>
+                              </div>
+                            )}
+                            {quotedPost.mediaItems?.length ? (
+                              <MediaGrid media={quotedPost.mediaItems} maxHeight={200} flush />
+                            ) : quotedPost.imageUrl ? (
+                              <MediaGrid media={[{ url: quotedPost.imageUrl, type: 'image' }]} maxHeight={200} flush />
+                            ) : null}
                           </div>
                         )}
 

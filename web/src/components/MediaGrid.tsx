@@ -294,9 +294,10 @@ export function MediaGrid({
           style={{
             width: '100%',
             height: 'auto',
-            maxHeight: Math.min(maxHeight, 512),
-            minHeight: 140,
+            maxHeight: flush ? 260 : Math.min(maxHeight, 512),
+            minHeight: flush ? 120 : 140,
             objectFit: 'cover',
+            objectPosition: 'center',
             display: 'block',
           }}
         />

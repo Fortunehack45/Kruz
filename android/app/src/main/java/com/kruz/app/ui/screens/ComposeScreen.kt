@@ -1102,6 +1102,7 @@ fun ComposeScreen(
                         body = it.body,
                         imageRes = it.imageRes,
                         mediaItems = it.mediaItems,
+                        space = it.space,
                         isComment = it.category == "quoted-comment",
                         parentPostId = if (it.category == "quoted-comment") it.timestampFull.takeIf { s -> s.isNotBlank() } else null,
                     )
@@ -2106,10 +2107,15 @@ private fun ComposeQuotedPostPreview(quotedPost: PulsePostItem) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(quotedPost.body, color = p.inkSecondary, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (quotedPost.body.isNotBlank()) {
+            Text(quotedPost.body, color = p.inkSecondary, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+        if (quotedPost.space != null) {
+            com.kruz.app.ui.components.KruzEmbeddedSpaceCard(space = quotedPost.space)
+        }
         val previewMedia = quotedPost.effectiveMedia
         if (previewMedia.isNotEmpty()) {
-            KruzMediaGrid(media = previewMedia, maxHeightDp = 172.dp)
+            KruzMediaGrid(media = previewMedia, maxHeightDp = 200.dp, flush = true)
         }
     }
 }

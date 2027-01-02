@@ -443,6 +443,12 @@ export function PulseFeedView({
   const renderQuotedCard = (qp: NonNullable<PulsePost['quotedPost']>) => (
     <EmbeddedQuoteCard
       quoted={qp}
+      currentUserId={currentUserId}
+      activeSpaceId={activeSpaceId}
+      onJoinSpace={onJoinSpace}
+      onStartScheduledSpace={onStartScheduledSpace}
+      onToggleSpaceReminder={onToggleSpaceReminder}
+      onOpenHost={onOpenProfile}
       onClick={() => {
         if (onOpenQuotedPost) {
           onOpenQuotedPost(qp);

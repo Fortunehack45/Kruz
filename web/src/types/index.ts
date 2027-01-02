@@ -258,6 +258,7 @@ export interface PulsePost {
     timeAgo?: string;
     imageUrl?: string;
     mediaItems?: PostMediaItem[];
+    space?: AudioSpace;
     body: string;
     isComment?: boolean;
     parentPostId?: string;

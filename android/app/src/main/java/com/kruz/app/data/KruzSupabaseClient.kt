@@ -2073,7 +2073,7 @@ object KruzSupabaseClient {
         val inList = clean.joinToString(",")
         fetchTable(
             "posts",
-            "select=*,author:profiles!posts_author_id_fkey(*)&status=eq.published&deleted_at=is.null&id=in.($inList)",
+            "select=*,author:profiles!posts_author_id_fkey(*),space:audio_spaces!posts_space_id_fkey(*,host:profiles!audio_spaces_host_id_fkey(*))&status=eq.published&deleted_at=is.null&id=in.($inList)",
         )
     }
 
@@ -2083,7 +2083,7 @@ object KruzSupabaseClient {
         val inList = clean.joinToString(",")
         fetchTable(
             "posts",
-            "select=*,author:profiles!posts_author_id_fkey(*)&status=eq.published&deleted_at=is.null&thread_root_id=in.($inList)&order=thread_position.asc,created_at.asc",
+            "select=*,author:profiles!posts_author_id_fkey(*),space:audio_spaces!posts_space_id_fkey(*,host:profiles!audio_spaces_host_id_fkey(*))&status=eq.published&deleted_at=is.null&thread_root_id=in.($inList)&order=thread_position.asc,created_at.asc",
         )
     }
 

@@ -815,7 +815,15 @@ fun PulseFeedScreen(
                             )
                         }
                         if (focalReply == null && activePost.quotedPost != null) {
-                            EmbeddedQuoteCard(activePost.quotedPost) { q ->
+                            EmbeddedQuoteCard(
+                                quote = activePost.quotedPost,
+                                currentUserId = currentUserId,
+                                activeSpaceId = activeSpaceId,
+                                onJoinSpace = onJoinSpace,
+                                onStartScheduledSpace = onStartScheduledSpace,
+                                onToggleSpaceReminder = onToggleSpaceReminder,
+                                onOpenHost = onOpenProfile,
+                            ) { q ->
                                 onOpenQuotedPost(q)
                             }
                         }

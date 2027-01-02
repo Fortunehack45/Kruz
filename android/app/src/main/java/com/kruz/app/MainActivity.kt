@@ -2786,6 +2786,7 @@ fun KruzAppRoot(
                 timeAgo = if (qDeleted) "" else fmtRelativeTime(KruzSupabaseClient.optClean(qr, "created_at")),
                 body = if (qDeleted || qSuspended) "" else (KruzSupabaseClient.optClean(qr, "body") ?: ""),
                 mediaItems = if (qDeleted || qSuspended) emptyList() else qMedia,
+                space = if (qDeleted || qSuspended) null else qr.optJSONObject("space")?.let { parseSpaceItem(it, spaceReminderSet) },
                 authorSuspended = qSuspended,
                 isDeleted = qDeleted,
                 deletedReason = qDeletedReason,

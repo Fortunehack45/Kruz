@@ -202,6 +202,25 @@ struct KruzPulsePostCard: View, Equatable {
                                                 .lineLimit(4)
                                                 .multilineTextAlignment(.leading)
                                         }
+                                        if let qSpace = quoted.space {
+                                            HStack(spacing: 8) {
+                                                Image(systemName: qSpace.status == "live" ? "waveform" : (qSpace.status == "scheduled" ? "calendar" : "play.circle.fill"))
+                                                    .foregroundColor(.white)
+                                                    .font(.system(size: 13, weight: .bold))
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(qSpace.status == "live" ? "LIVE SPACE" : (qSpace.status == "scheduled" ? "SCHEDULED SPACE" : "RECORDED SPACE"))
+                                                        .font(.system(size: 10, weight: .heavy))
+                                                        .foregroundColor(.white.opacity(0.85))
+                                                    Text(qSpace.title)
+                                                        .font(.system(size: 13, weight: .bold))
+                                                        .foregroundColor(.white)
+                                                        .lineLimit(1)
+                                                }
+                                                Spacer()
+                                            }
+                                            .padding(10)
+                                            .background(RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x26120B)))
+                                        }
                                     }
                                     .padding(12)
                                     .frame(maxWidth: .infinity, alignment: .leading)

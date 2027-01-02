@@ -265,7 +265,7 @@ public enum KruzSupabaseDataService {
             } else if kind == "reel" {
                 reelList.append(parseReel(row, comments: cRows, likedIds: likedIds, bookmarkedIds: bookmarkedIds))
             } else {
-                pulseList.append(parsePulsePost(row, comments: cRows, likedIds: likedIds, repostedIds: repostedIds, bookmarkedIds: bookmarkedIds, pollVotes: pollVotes, pinnedPostId: pinnedId, linkedSpace: spacesByPostId[pid], quotedCommentsById: quotedCommentsById))
+                pulseList.append(parsePulsePost(row, comments: cRows, likedIds: likedIds, repostedIds: repostedIds, bookmarkedIds: bookmarkedIds, pollVotes: pollVotes, pinnedPostId: pinnedId, linkedSpace: spacesByPostId[pid], quotedCommentsById: quotedCommentsById, spacesByPostId: spacesByPostId))
             }
         }
         bundle.posts = Self.assemblePulseThreads(pulseList)
@@ -442,7 +442,8 @@ public enum KruzSupabaseDataService {
         pollVotes: [String: String] = [:],
         pinnedPostId: String? = nil,
         linkedSpace: SpaceItem? = nil,
-        quotedCommentsById: [String: [String: Any]] = [:]
+        quotedCommentsById: [String: [String: Any]] = [:],
+        spacesByPostId: [String: SpaceItem] = [:]
     ) -> PulsePostItem {
         let id = optStr(row, "id") ?? UUID().uuidString
         let author = row["author"] as? [String: Any]
@@ -558,7 +559,8 @@ public enum KruzSupabaseDataService {
                 affiliatedOrgAvatarUrl: optStr(qAuth, "affiliated_org_avatar_url"),
                 timeAgo: relativeTime(from: optStr(qObj, "created_at")),
                 body: optStr(qObj, "body") ?? "",
-                mediaItems: parseMediaArray(qObj)
+                mediaItems: parseMediaArray(qObj),
+                space: spacesByPostId[qId]
             )
         }
 

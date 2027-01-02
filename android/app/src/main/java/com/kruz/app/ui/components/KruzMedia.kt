@@ -453,6 +453,7 @@ fun KruzMediaImage(
     colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
     maxDecodeDim: Int = 1080,
     showPlaceholderBackground: Boolean = true,
+    onImageLoaded: ((Int, Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (colorFilter == null && isAnimatedGifUrl(url) && !url.isNullOrBlank()) {
@@ -581,24 +582,38 @@ fun KruzMediaImage(
         }
         if (loaded != null) {
             remoteBmp = loaded
+            onImageLoaded?.invoke(loaded.width, loaded.height)
         }
     }
 
     when {
-        remoteBmp != null -> Image(
-            bitmap = remoteBmp!!,
-            contentDescription = contentDescription,
-            contentScale = contentScale,
-            colorFilter = colorFilter,
-            modifier = modifier,
-        )
-        resId != null -> Image(
-            painter = painterResource(resId),
-            contentDescription = contentDescription,
-            contentScale = contentScale,
-            colorFilter = colorFilter,
-            modifier = modifier,
-        )
+        remoteBmp != null -> {
+            val bmp = remoteBmp!!
+            LaunchedEffect(bmp) { onImageLoaded?.invoke(bmp.width, bmp.height) }
+            Image(
+                bitmap = bmp,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                colorFilter = colorFilter,
+                modifier = modifier,
+            )
+        }
+        resId != null -> {
+            val resPainter = painterResource(resId)
+            LaunchedEffect(resId) {
+                val sz = resPainter.intrinsicSize
+                if (sz.width > 0f && sz.height > 0f) {
+                    onImageLoaded?.invoke(sz.width.toInt(), sz.height.toInt())
+                }
+            }
+            Image(
+                painter = resPainter,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                colorFilter = colorFilter,
+                modifier = modifier,
+            )
+        }
         showPlaceholderBackground -> Box(modifier = modifier.background(p.bgCard))
     }
 }
@@ -1043,24 +1058,37 @@ fun KruzMediaGrid(
             Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
         }
         when (media.size) {
-            1 -> Box(
-                modifier = frameMod
-                    .heightIn(min = 160.dp, max = minOf(effectiveMaxHeight, 440.dp))
-                    .background(p.bgSubtle)
-                    .clickable(enabled = onRemoveAt == null || onItemClick != null) { handleTileTap(0) },
-            ) {
-                KruzMediaImage(
-                    resId = media[0].resId,
-                    url = media[0].url,
-                    contentDescription = media[0].altText.ifBlank { "Photo" },
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (onRemoveAt != null) {
-                    RemoveMediaChip(
-                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-                        onClick = { onRemoveAt(0) },
+            1 -> {
+                var natRatio by remember(media[0].url, media[0].resId) { mutableFloatStateOf(if (flush) 16f / 10f else 16f / 10f) }
+                val clampedRatio = natRatio.coerceIn(if (flush) 1.0f else 0.75f, 2.0f)
+                val singleMaxH = if (flush) minOf(effectiveMaxHeight, 260.dp) else minOf(effectiveMaxHeight, 440.dp)
+                Box(
+                    modifier = frameMod
+                        .aspectRatio(clampedRatio)
+                        .heightIn(min = 120.dp, max = singleMaxH)
+                        .background(p.bgSubtle)
+                        .clickable(enabled = onRemoveAt == null || onItemClick != null) { handleTileTap(0) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KruzMediaImage(
+                        resId = media[0].resId,
+                        url = media[0].url,
+                        contentDescription = media[0].altText.ifBlank { "Photo" },
+                        contentScale = ContentScale.Crop,
+                        onImageLoaded = { w, h ->
+                            if (w > 0 && h > 0) {
+                                val r = w.toFloat() / h.toFloat()
+                                if (kotlin.math.abs(r - natRatio) > 0.02f) natRatio = r
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
                     )
+                    if (onRemoveAt != null) {
+                        RemoveMediaChip(
+                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                            onClick = { onRemoveAt(0) },
+                        )
+                    }
                 }
             }
             2 -> Row(

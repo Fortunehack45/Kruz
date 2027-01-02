@@ -174,6 +174,12 @@ fun KruzPollCard(
 @Composable
 fun EmbeddedQuoteCard(
     quote: QuotedPostSnapshot,
+    currentUserId: String? = null,
+    activeSpaceId: String? = null,
+    onJoinSpace: (com.kruz.app.model.SpaceItem) -> Unit = {},
+    onStartScheduledSpace: (com.kruz.app.model.SpaceItem) -> Unit = {},
+    onToggleSpaceReminder: (com.kruz.app.model.SpaceItem) -> Unit = {},
+    onOpenHost: (String) -> Unit = {},
     onClick: (QuotedPostSnapshot) -> Unit,
 ) {
     val p = LocalKruzPalette.current
@@ -242,11 +248,22 @@ fun EmbeddedQuoteCard(
         if (quote.body.isNotBlank()) {
             Text(quote.body, color = p.inkSecondary, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
+        if (quote.space != null) {
+            KruzEmbeddedSpaceCard(
+                space = quote.space,
+                currentUserId = currentUserId,
+                activeSpaceId = activeSpaceId,
+                onJoin = onJoinSpace,
+                onStartScheduled = onStartScheduledSpace,
+                onToggleReminder = onToggleSpaceReminder,
+                onOpenHost = onOpenHost,
+            )
+        }
         }
         if (qMedia.isNotEmpty()) {
             KruzMediaGrid(
                 media = qMedia,
-                maxHeightDp = 240.dp,
+                maxHeightDp = 260.dp,
                 flush = true,
                 postId = quote.id,
                 authorName = quote.authorName,
@@ -390,7 +407,15 @@ fun KruzPulsePostCard(
         }
 
         if (part.quotedPost != null) {
-            EmbeddedQuoteCard(part.quotedPost) { q -> onOpenQuotedPost(q) }
+            EmbeddedQuoteCard(
+                quote = part.quotedPost,
+                currentUserId = currentUserId,
+                activeSpaceId = activeSpaceId,
+                onJoinSpace = onJoinSpace,
+                onStartScheduledSpace = onStartScheduledSpace,
+                onToggleSpaceReminder = onToggleSpaceReminder,
+                onOpenHost = onOpenProfile,
+            ) { q -> onOpenQuotedPost(q) }
         }
     }
 

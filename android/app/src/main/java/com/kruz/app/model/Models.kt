@@ -232,6 +232,7 @@ data class QuotedPostSnapshot(
     val body: String,
     @DrawableRes val imageRes: Int? = null,
     val mediaItems: List<PostMediaItem> = emptyList(),
+    val space: SpaceItem? = null,
     val isComment: Boolean = false,
     val parentPostId: String? = null,
     val parentPostKind: String? = null,
