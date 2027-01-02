@@ -3507,7 +3507,7 @@ fun KruzAppRoot(
             }
             if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
                 val toDeliver = loadedChats.filter {
-                    it.id.length == 36 && it.unread > 0 && it.id != activeChatThreadId
+                    it.id.length == 36 && it.unread > 0 && it.id != com.kruz.app.push.KruzNotificationHelper.activeForegroundConversationId
                 }.take(8).map { it.id }
                 if (toDeliver.isNotEmpty()) {
                     scope.launch {
