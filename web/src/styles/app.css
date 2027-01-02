@@ -25,6 +25,7 @@
   color-scheme: dark;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --vibe-bottom-clearance: calc(var(--bottom-bar-h) + var(--safe-bottom));
 
   --bg-outer: #050507;
   --bg-canvas: #0C0C0E;
@@ -274,16 +275,15 @@ img { display: block; }
   top: 0;
   left: 0;
   right: 0;
-  height: calc(var(--safe-top) + 22px);
+  height: calc(var(--safe-top) + 8px);
   pointer-events: none;
   z-index: 19;
   opacity: 0;
   transition: opacity 0.22s ease;
-  background: linear-gradient(to bottom, var(--glass-bg) 0%, transparent 100%);
-  -webkit-backdrop-filter: saturate(185%) blur(22px);
-  backdrop-filter: saturate(185%) blur(22px);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.72) 48%, rgba(0, 0, 0, 0) 100%);
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.72) 48%, rgba(0, 0, 0, 0) 100%);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: saturate(185%) blur(24px);
+  backdrop-filter: saturate(185%) blur(24px);
+  border-bottom: 0.5px solid var(--glass-edge);
 }
 .top-edge-fade.visible {
   opacity: 1;
@@ -1878,7 +1878,7 @@ img { display: block; }
   flex-shrink: 0;
 }
 .vibe-duet-footer {
-  padding: 10px 14px calc(12px + var(--safe-bottom));
+  padding: 10px 14px calc(12px + var(--vibe-bottom-clearance, 0px));
   background: #0B0C0F;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
@@ -1977,7 +1977,7 @@ img { display: block; }
 .reel-scrim-right { position: absolute; top: 38%; right: 0; bottom: 0; width: 112px; background: linear-gradient(270deg, rgba(0, 0, 0, 0.56) 0%, rgba(0, 0, 0, 0) 100%); pointer-events: none; z-index: 2; }
 .reel-scrim-top { position: absolute; inset: 0 0 auto 0; height: 92px; background: linear-gradient(180deg, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0) 100%); pointer-events: none; z-index: 2; }
 
-.tk-rail { position: absolute; right: 12px; bottom: 20px; z-index: 6; display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.tk-rail { position: absolute; right: 12px; bottom: calc(20px + var(--vibe-bottom-clearance, 0px)); z-index: 6; display: flex; flex-direction: column; align-items: center; gap: 18px; }
 .tk-rail-btn {
   display: flex;
   flex-direction: column;
@@ -2063,7 +2063,17 @@ img { display: block; }
 @keyframes spinDisc { to { transform: rotate(360deg); } }
 .kruz-spin { display: inline-block; animation: spinDisc 0.7s linear infinite; }
 
-.reel-info { position: absolute; left: 16px; right: 78px; bottom: 22px; z-index: 5; color: #FFFFFF; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72); }
+.reel-info { position: absolute; left: 16px; right: 78px; bottom: calc(22px + var(--vibe-bottom-clearance, 0px)); z-index: 5; color: #FFFFFF; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72); }
+
+video:not([controls])::-webkit-media-controls,
+video:not([controls])::-webkit-media-controls-panel,
+video:not([controls])::-webkit-media-controls-play-button,
+video:not([controls])::-webkit-media-controls-start-playback-button {
+  display: none !important;
+  -webkit-appearance: none;
+  opacity: 0 !important;
+  pointer-events: none;
+}
 .reel-progress-track { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255, 255, 255, 0.24); z-index: 8; }
 .reel-progress-fill { height: 100%; width: 35%; background: #FFFFFF; animation: reelTick 16s linear infinite; }
 .reel-progress-fill.paused { animation-play-state: paused; }
@@ -4308,6 +4318,10 @@ img { display: block; }
 }
 
 @media (min-width: 768px) {
+  :root {
+    --vibe-bottom-clearance: 0px;
+  }
+
   /* X-style natural document/viewport scrolling on standard feed & profile pages */
   .app-outer {
     background: var(--bg-canvas);

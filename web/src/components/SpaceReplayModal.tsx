@@ -34,11 +34,15 @@ export function SpaceReplayModal({
   const [durSec, setDurSec] = useState(space.durationSec || 0);
   const [speed, setSpeed] = useState(1);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [scrubVal, setScrubVal] = useState(0);
 
   useEffect(() => {
     const a = audioRef.current;
     if (!a || !space.audioUrl) return;
     setErrorMsg(null);
+    setIsScrubbing(false);
+    setScrubVal(0);
     a.src = space.audioUrl;
     a.playbackRate = 1;
     setSpeed(1);
@@ -97,7 +101,8 @@ export function SpaceReplayModal({
     });
   }, [space.id, space.title, space.hostName, isPlaying, Math.floor(posSec), Math.floor(durSec), speed]);
 
-  const pct = durSec > 0 ? Math.min(100, (posSec / durSec) * 100) : 0;
+  const shownPos = isScrubbing ? scrubVal : posSec;
+  const pct = durSec > 0 ? Math.min(100, (shownPos / durSec) * 100) : 0;
 
   return (
     <>
@@ -114,7 +119,9 @@ export function SpaceReplayModal({
           const d = e.currentTarget.duration;
           if (Number.isFinite(d) && d > 0) setDurSec(Math.max(d, space.durationSec || 0));
         }}
-        onTimeUpdate={(e) => setPosSec(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => {
+          if (!isScrubbing) setPosSec(e.currentTarget.currentTime);
+        }}
         onEnded={() => setIsPlaying(false)}
         onPlay={() => { setErrorMsg(null); setIsPlaying(true); }}
         onPause={() => setIsPlaying(false)}
@@ -194,12 +201,34 @@ export function SpaceReplayModal({
                 min={0}
                 max={Math.max(1, durSec)}
                 step={0.2}
-                value={Math.min(posSec, Math.max(1, durSec))}
-                onChange={(e) => seekTo(Number(e.target.value))}
+                value={Math.min(shownPos, Math.max(1, durSec))}
+                onPointerDown={() => {
+                  setIsScrubbing(true);
+                  setScrubVal(posSec);
+                }}
+                onTouchStart={() => {
+                  setIsScrubbing(true);
+                  setScrubVal(posSec);
+                }}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setScrubVal(v);
+                  if (!isScrubbing) seekTo(v);
+                }}
+                onPointerUp={(e) => {
+                  const v = Number(e.currentTarget.value);
+                  setIsScrubbing(false);
+                  seekTo(v);
+                }}
+                onTouchEnd={(e) => {
+                  const v = Number(e.currentTarget.value);
+                  setIsScrubbing(false);
+                  seekTo(v);
+                }}
                 style={{ width: '100%', accentColor: '#FF5A36', cursor: 'pointer' }}
               />
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)' }}>
-                <span>{fmtSec(posSec)}</span>
+                <span>{fmtSec(shownPos)}</span>
                 <span>{durSec > 0 ? fmtSec(durSec) : '--:--'}</span>
               </div>
             </div>

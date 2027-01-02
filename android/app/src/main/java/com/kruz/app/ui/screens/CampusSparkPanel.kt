@@ -50,6 +50,7 @@ private val SPARK_INTENTS = listOf(
 @Composable
 fun CampusSparkPanel(
     campus: String,
+    bottomChromeInsetDp: androidx.compose.ui.unit.Dp = 0.dp,
     onToast: (String) -> Unit,
     onOpenChat: ((String) -> Unit)? = null,
 ) {
@@ -125,7 +126,7 @@ fun CampusSparkPanel(
     if (!enabled || mode == "setup") {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(top = 74.dp, bottom = 36.dp),
+            contentPadding = PaddingValues(top = 74.dp, bottom = 36.dp + bottomChromeInsetDp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
@@ -227,7 +228,7 @@ fun CampusSparkPanel(
 
     val top = cards.firstOrNull()
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize().padding(top = 66.dp, start = 16.dp, end = 16.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(modifier = Modifier.fillMaxSize().padding(top = 66.dp, start = 16.dp, end = 16.dp, bottom = 20.dp + bottomChromeInsetDp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf("deck" to "Discover", "matches" to "Matches (${matches.size})").forEach { (id, lbl) ->

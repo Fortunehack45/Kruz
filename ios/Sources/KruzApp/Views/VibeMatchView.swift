@@ -477,7 +477,7 @@ struct VibeMatchView: View {
                     .padding(.horizontal, 18)
                 }
                 .frame(maxWidth: layoutMode.isTabletOrWide ? 520 : .infinity)
-                .padding(.bottom, 18)
+                .padding(.bottom, layoutMode.isTabletOrWide ? 18 : DesignTokens.bottomBarHeight + 18)
             }
         }
     }
@@ -845,7 +845,8 @@ struct VibeMatchView: View {
             }
             .frame(maxWidth: layoutMode.isTabletOrWide ? 520 : .infinity)
             .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.top, 12)
+            .padding(.bottom, layoutMode.isTabletOrWide ? 12 : DesignTokens.bottomBarHeight + 12)
             .frame(maxWidth: .infinity)
             .background(bgObsidian)
         }

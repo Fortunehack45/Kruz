@@ -33,8 +33,8 @@ fun kruzFrostedGlassStyle(
         HazeStyle(
             backgroundColor = base,
             tints = listOf(
-                HazeTint(color = Color(0xFF9A9AA6).copy(alpha = 0.08f), blendMode = BlendMode.Overlay),
-                HazeTint(color = base.copy(alpha = 0.72f)),
+                HazeTint(color = Color(0xFFB4B4C2).copy(alpha = 0.10f), blendMode = BlendMode.Overlay),
+                HazeTint(color = base.copy(alpha = 0.62f)),
             ),
             blurRadius = 26.dp,
             noiseFactor = 0.12f,
@@ -45,8 +45,8 @@ fun kruzFrostedGlassStyle(
         HazeStyle(
             backgroundColor = base,
             tints = listOf(
-                HazeTint(color = Color.White.copy(alpha = 0.34f), blendMode = BlendMode.SrcOver),
-                HazeTint(color = base.copy(alpha = 0.68f)),
+                HazeTint(color = Color.White.copy(alpha = 0.36f), blendMode = BlendMode.SrcOver),
+                HazeTint(color = base.copy(alpha = 0.62f)),
             ),
             blurRadius = 26.dp,
             noiseFactor = 0.10f,

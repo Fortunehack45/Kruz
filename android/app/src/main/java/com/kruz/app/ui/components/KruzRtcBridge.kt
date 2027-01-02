@@ -2,6 +2,7 @@ package com.kruz.app.ui.components
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -351,6 +352,9 @@ fun KruzRtcBridge(
                 )
 
                 webChromeClient = object : WebChromeClient() {
+                    override fun getDefaultVideoPoster(): Bitmap =
+                        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
                     override fun onPermissionRequest(request: PermissionRequest?) {
                         if (request == null) return
                         mainHandler.post {
@@ -444,7 +448,18 @@ private fun buildRtcHtml(configJson: String): String = """
     box-shadow: 0 10px 28px rgba(0,0,0,0.45); z-index: 6;
   }
   .tile video {
-    width: 100%; height: 100%; object-fit: cover; background: #000;
+    width: 100%; height: 100%; object-fit: cover; background: transparent;
+    opacity: 0; transition: opacity 0.16s ease;
+  }
+  .tile video.has-frame { opacity: 1; }
+  video::-webkit-media-controls,
+  video::-webkit-media-controls-panel,
+  video::-webkit-media-controls-play-button,
+  video::-webkit-media-controls-start-playback-button {
+    display: none !important;
+    -webkit-appearance: none;
+    opacity: 0 !important;
+    pointer-events: none;
   }
   .tile.local.mirror video { transform: scaleX(-1); }
   .label {
@@ -559,8 +574,17 @@ private fun buildRtcHtml(configJson: String): String = """
     v.playsInline = true;
     v.setAttribute('playsinline', 'true');
     v.muted = true; // audio plays cleanly through <audio> bin
+    v.controls = false;
+    v.disablePictureInPicture = true;
+    v.poster = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     v.srcObject = stream;
-    v.onloadedmetadata = function () { v.play().catch(function () {}); };
+    var reveal = function () {
+      if (v.videoWidth > 0 && v.videoHeight > 0) v.classList.add('has-frame');
+    };
+    v.addEventListener('loadeddata', reveal);
+    v.addEventListener('playing', reveal);
+    v.addEventListener('resize', reveal);
+    v.onloadedmetadata = function () { reveal(); v.play().catch(function () {}); };
     return v;
   }
 

@@ -571,12 +571,16 @@ export function VibeMatchView({
                   autoPlay
                   playsInline
                   muted
+                  controls={false}
+                  disablePictureInPicture
+                  poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
                   style={{
                     position: 'absolute',
                     inset: 0,
                     width: '100%',
                     height: '100%',
                     objectFit: 'cover',
+                    background: 'transparent',
                     transform: frontCamera ? 'scaleX(-1)' : 'none',
                   }}
                 />
@@ -694,7 +698,7 @@ export function VibeMatchView({
           </div>
 
           {/* Bottom controls */}
-          <div style={{ position: 'absolute', left: 0, right: 0, bottom: 18, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, zIndex: 2 }}>
+          <div style={{ position: 'absolute', left: 0, right: 0, bottom: 'calc(18px + var(--vibe-bottom-clearance, 0px))', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, zIndex: 2 }}>
             <div style={{ width: 184, height: 38, borderRadius: 99, background: 'rgba(20,22,28,0.78)', border: '1px solid rgba(255,255,255,0.12)', padding: 3, display: 'flex' }}>
               {([false, true] as const).map((isVoice) => {
                 const active = voiceOnly === isVoice;
@@ -886,7 +890,10 @@ export function VibeMatchView({
                 data-kruz-call="true"
                 autoPlay
                 playsInline
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                controls={false}
+                disablePictureInPicture
+                poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+                style={{ width: '100%', height: '100%', objectFit: 'cover', background: 'transparent' }}
               />
             ) : (
               <div className="vibe-duet-fallback">
@@ -930,10 +937,14 @@ export function VibeMatchView({
                 autoPlay
                 playsInline
                 muted
+                controls={false}
+                disablePictureInPicture
+                poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
                 style={{
                   width: '100%',
                   height: '100%',
                   objectFit: 'cover',
+                  background: 'transparent',
                   transform: frontCamera ? 'scaleX(-1)' : 'none',
                 }}
               />

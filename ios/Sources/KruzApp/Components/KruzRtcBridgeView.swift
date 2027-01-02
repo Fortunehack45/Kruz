@@ -254,7 +254,9 @@ struct KruzRtcBridgeView: UIViewRepresentable {
           .tile { position: relative; width: 100%; height: 100%; min-height: 150px; border-radius: 18px; overflow: hidden; background: #151519; display: flex; align-items: center; justify-content: center; }
           .tile.remote-full { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; border-radius: 0; }
           .tile.local-pip { position: absolute; top: 14px; right: 14px; width: 108px; height: 152px; min-height: 0; border-radius: 16px; border: 2px solid rgba(255,255,255,0.22); box-shadow: 0 10px 28px rgba(0,0,0,0.45); z-index: 6; }
-          .tile video { width: 100%; height: 100%; object-fit: cover; background: #000; }
+          .tile video { width: 100%; height: 100%; object-fit: cover; background: transparent; opacity: 0; transition: opacity 0.16s ease; }
+          .tile video.has-frame { opacity: 1; }
+          video::-webkit-media-controls, video::-webkit-media-controls-panel, video::-webkit-media-controls-play-button, video::-webkit-media-controls-start-playback-button { display: none !important; -webkit-appearance: none; opacity: 0 !important; pointer-events: none; }
           .tile.local video { transform: scaleX(-1); }
           .label { position: absolute; left: 10px; bottom: 10px; background: rgba(0,0,0,0.62); color: #fff; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 99px; }
           .avatar-fallback { color: #fff; font-size: 20px; font-weight: 800; width: 60px; height: 60px; border-radius: 50%; background: #2E323B; display: flex; align-items: center; justify-content: center; }
@@ -289,8 +291,16 @@ struct KruzRtcBridgeView: UIViewRepresentable {
           }
           function createVideoEl(stream) {
             var v = document.createElement('video');
-            v.autoplay = true; v.playsInline = true; v.setAttribute('playsinline', 'true'); v.muted = true; v.srcObject = stream;
-            v.onloadedmetadata = function () { v.play().catch(function () {}); };
+            v.autoplay = true; v.playsInline = true; v.setAttribute('playsinline', 'true'); v.muted = true;
+            v.controls = false;
+            v.disablePictureInPicture = true;
+            v.poster = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+            v.srcObject = stream;
+            var reveal = function () { if (v.videoWidth > 0 && v.videoHeight > 0) v.classList.add('has-frame'); };
+            v.addEventListener('loadeddata', reveal);
+            v.addEventListener('playing', reveal);
+            v.addEventListener('resize', reveal);
+            v.onloadedmetadata = function () { reveal(); v.play().catch(function () {}); };
             return v;
           }
           function buildPeerTile(pid, extraClass) {

@@ -5952,19 +5952,28 @@ fun KruzAppRoot(
                                     else -> Unit
                                 }
                             }
-                            // Progressive frosted-glass status-bar veil when header scrolls away
+                            // Uniform frosted-glass status-bar strip matching BottomTabBar when header scrolls away
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(statusTopDp + 16.dp)
+                                    .height(statusTopDp)
                                     .align(Alignment.TopCenter)
-                                    .kruzFrostedStatusBar(
+                                    .kruzFrostedSurface(
                                         hazeState = chromeHazeState,
                                         palette = palette,
                                         blurEnabled = !isRobolectric,
                                         effectAlpha = { ((chromeHideState.floatValue - 0.55f) / 0.45f).coerceIn(0f, 1f) },
                                     ),
-                            )
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(0.5.dp)
+                                        .graphicsLayer { alpha = ((chromeHideState.floatValue - 0.55f) / 0.45f).coerceIn(0f, 1f) }
+                                        .background(kruzGlassEdgeColor(palette)),
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()

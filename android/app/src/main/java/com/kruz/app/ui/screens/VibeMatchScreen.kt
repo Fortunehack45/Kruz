@@ -443,6 +443,7 @@ fun VibeMatchScreen(
                 if (matchMode == "spark") {
                     CampusSparkPanel(
                         campus = campus,
+                        bottomChromeInsetDp = bottomChromeInsetDp,
                         onOpenChat = onOpenDm,
                         onToast = onToast,
                     )
@@ -1396,8 +1397,13 @@ fun VibeMatchScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .kruzImeNavPadding()
-                                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                                            .then(
+                                                if (bottomChromeInsetDp > 0.dp) {
+                                                    Modifier.imePadding().padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + bottomChromeInsetDp)
+                                                } else {
+                                                    Modifier.kruzImeNavPadding().padding(horizontal = 14.dp, vertical = 14.dp)
+                                                },
+                                            ),
                                         verticalArrangement = Arrangement.Bottom,
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         content = controlsContent,
@@ -1418,8 +1424,13 @@ fun VibeMatchScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(VIBE_BG)
-                                .kruzImeNavPadding()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .then(
+                                    if (bottomChromeInsetDp > 0.dp) {
+                                        Modifier.imePadding().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp + bottomChromeInsetDp)
+                                    } else {
+                                        Modifier.kruzImeNavPadding().padding(horizontal = 14.dp, vertical = 12.dp)
+                                    },
+                                ),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             content = controlsContent,

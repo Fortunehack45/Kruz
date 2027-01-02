@@ -19,7 +19,9 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
@@ -32,7 +34,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.ConcurrentHashMap
 
 @Immutable
 data class KruzNowPlayingState(
@@ -58,6 +59,10 @@ object KruzMediaSessionBridge {
     internal const val ACTION_FORWARD = "com.kruz.app.media.ACTION_FORWARD"
     internal const val ACTION_STOP = "com.kruz.app.media.ACTION_STOP"
     internal const val ACTION_UPDATE = "com.kruz.app.media.ACTION_UPDATE"
+    internal const val EXTRA_STARTED_AS_FGS = "com.kruz.app.media.EXTRA_STARTED_AS_FGS"
+
+    internal const val CHANNEL_ID = "kruz_media_playback"
+    internal const val NOTIF_ID = 4401
 
     val activeState = mutableStateOf<KruzNowPlayingState?>(null)
 
@@ -68,6 +73,9 @@ object KruzMediaSessionBridge {
 
     private val isRobolectric: Boolean
         get() = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
+    internal fun shouldRunForeground(state: KruzNowPlayingState?): Boolean =
+        state != null && (state.isPlaying || (state.kind == "space_replay" && KruzSpaceReplayEngine.isBuffering))
 
     fun update(
         context: Context,
@@ -85,16 +93,18 @@ object KruzMediaSessionBridge {
         if (isRobolectric) return
         val existing = KruzMediaPlaybackService.activeInstance
         if (existing != null) {
-            existing.renderCurrentState()
+            existing.renderCurrentState(startedAsFgs = false)
             return
         }
+        // Never start a foreground service for an ended/paused item when no service is running.
+        if (!shouldRunForeground(state)) return
         val appCtx = context.applicationContext
         val intent = Intent(appCtx, KruzMediaPlaybackService::class.java).apply {
             action = ACTION_UPDATE
+            putExtra(EXTRA_STARTED_AS_FGS, Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
         }
         runCatching {
-            val needsForeground = state.isPlaying || state.kind == "space_replay" || state.kind == "live_space"
-            if (needsForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ContextCompat.startForegroundService(appCtx, intent)
             } else {
                 appCtx.startService(intent)
@@ -132,16 +142,22 @@ object KruzMediaSessionBridge {
         onSkipBy = null
         onStop = null
         if (isRobolectric) return
-        runCatching {
-            context.applicationContext.stopService(Intent(context.applicationContext, KruzMediaPlaybackService::class.java))
+        val existing = KruzMediaPlaybackService.activeInstance
+        if (existing != null) {
+            existing.stopCleanly()
+        } else {
+            runCatching {
+                val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(NOTIF_ID)
+            }
         }
     }
 }
 
 class KruzMediaPlaybackService : Service() {
     companion object {
-        private const val CHANNEL_ID = "kruz_media_playback"
-        private const val NOTIF_ID = 4401
+        private const val CHANNEL_ID = KruzMediaSessionBridge.CHANNEL_ID
+        private const val NOTIF_ID = KruzMediaSessionBridge.NOTIF_ID
         internal val artCache = object : android.util.LruCache<String, Bitmap>(com.kruz.app.util.KruzMemoryBudget.current.artworkCacheKb) {
             override fun sizeOf(key: String, value: Bitmap): Int =
                 com.kruz.app.util.KruzMemoryBudget.bitmapSizeKb(value)
@@ -161,7 +177,7 @@ class KruzMediaPlaybackService : Service() {
     private var audioFocusRequest: AudioFocusRequest? = null
     private var hasAudioFocus = false
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var noisyRegistered = false
     private var loadingArtUrl: String? = null
     private var lastMetadataDurationMs: Long = -2L
@@ -173,8 +189,10 @@ class KruzMediaPlaybackService : Service() {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             -> {
                 hasAudioFocus = false
-                if (KruzMediaSessionBridge.activeState.value?.isPlaying == true) {
-                    KruzMediaSessionBridge.onPlayPause?.invoke()
+                mainHandler.post {
+                    if (KruzMediaSessionBridge.activeState.value?.isPlaying == true) {
+                        KruzMediaSessionBridge.onPlayPause?.invoke()
+                    }
                 }
             }
         }
@@ -226,9 +244,11 @@ class KruzMediaPlaybackService : Service() {
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                val st = KruzMediaSessionBridge.activeState.value
-                if (st?.isPlaying == true) {
-                    KruzMediaSessionBridge.onPlayPause?.invoke()
+                mainHandler.post {
+                    val st = KruzMediaSessionBridge.activeState.value
+                    if (st?.isPlaying == true) {
+                        KruzMediaSessionBridge.onPlayPause?.invoke()
+                    }
                 }
             }
         }
@@ -250,36 +270,53 @@ class KruzMediaPlaybackService : Service() {
             setCallback(
                 object : MediaSession.Callback() {
                     override fun onPlay() {
-                        if (KruzMediaSessionBridge.activeState.value?.isPlaying == false) {
-                            KruzMediaSessionBridge.onPlayPause?.invoke()
+                        mainHandler.post {
+                            if (KruzMediaSessionBridge.activeState.value?.isPlaying == false) {
+                                KruzMediaSessionBridge.onPlayPause?.invoke()
+                            }
                         }
                     }
 
                     override fun onPause() {
-                        if (KruzMediaSessionBridge.activeState.value?.isPlaying == true) {
-                            KruzMediaSessionBridge.onPlayPause?.invoke()
+                        mainHandler.post {
+                            if (KruzMediaSessionBridge.activeState.value?.isPlaying == true) {
+                                KruzMediaSessionBridge.onPlayPause?.invoke()
+                            }
                         }
                     }
 
                     override fun onRewind() {
-                        KruzMediaSessionBridge.onSkipBy?.invoke(-15_000L)
+                        mainHandler.post {
+                            KruzMediaSessionBridge.onSkipBy?.invoke(-15_000L)
+                        }
                     }
 
                     override fun onFastForward() {
-                        KruzMediaSessionBridge.onSkipBy?.invoke(15_000L)
+                        mainHandler.post {
+                            KruzMediaSessionBridge.onSkipBy?.invoke(15_000L)
+                        }
                     }
 
                     override fun onSeekTo(pos: Long) {
-                        KruzMediaSessionBridge.onSeekTo?.invoke(pos.coerceAtLeast(0L))
+                        mainHandler.post {
+                            KruzMediaSessionBridge.onSeekTo?.invoke(pos.coerceAtLeast(0L))
+                        }
                     }
 
                     override fun onStop() {
-                        val cb = KruzMediaSessionBridge.onStop
-                        abandonMediaFocus()
-                        KruzMediaSessionBridge.clear(this@KruzMediaPlaybackService)
-                        cb?.invoke()
-                        stopForegroundCompat()
-                        stopSelf()
+                        mainHandler.post {
+                            val cb = KruzMediaSessionBridge.onStop
+                            abandonMediaFocus()
+                            KruzMediaSessionBridge.activeState.value = null
+                            KruzMediaSessionBridge.onPlayPause = null
+                            KruzMediaSessionBridge.onSeekTo = null
+                            KruzMediaSessionBridge.onSkipBy = null
+                            KruzMediaSessionBridge.onStop = null
+                            cb?.invoke()
+                            stopForegroundCompat(removeNotification = true)
+                            runCatching { notifMgr?.cancel(NOTIF_ID) }
+                            stopSelf()
+                        }
                     }
                 },
             )
@@ -298,44 +335,94 @@ class KruzMediaPlaybackService : Service() {
         }
     }
 
+    private fun promoteMinimalForeground() {
+        ensureChannel()
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notif = builder
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle("Kruz")
+            .setContentText("Media playback")
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .build()
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+        }
+    }
+
+    internal fun stopCleanly() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { stopCleanly() }
+            return
+        }
+        abandonMediaFocus()
+        stopForegroundCompat(removeNotification = true)
+        runCatching { notifMgr?.cancel(NOTIF_ID) }
+        stopSelf()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val startedAsFgs = intent?.getBooleanExtra(KruzMediaSessionBridge.EXTRA_STARTED_AS_FGS, false) == true
         when (intent?.action) {
             KruzMediaSessionBridge.ACTION_PLAY_PAUSE -> {
-                KruzMediaSessionBridge.onPlayPause?.invoke()
+                if (startedAsFgs) promoteMinimalForeground()
+                mainHandler.post { KruzMediaSessionBridge.onPlayPause?.invoke() }
             }
             KruzMediaSessionBridge.ACTION_REWIND -> {
-                KruzMediaSessionBridge.onSkipBy?.invoke(-15_000L)
+                if (startedAsFgs) promoteMinimalForeground()
+                mainHandler.post { KruzMediaSessionBridge.onSkipBy?.invoke(-15_000L) }
             }
             KruzMediaSessionBridge.ACTION_FORWARD -> {
-                KruzMediaSessionBridge.onSkipBy?.invoke(15_000L)
+                if (startedAsFgs) promoteMinimalForeground()
+                mainHandler.post { KruzMediaSessionBridge.onSkipBy?.invoke(15_000L) }
             }
             KruzMediaSessionBridge.ACTION_STOP -> {
+                if (startedAsFgs) promoteMinimalForeground()
                 val cb = KruzMediaSessionBridge.onStop
                 abandonMediaFocus()
-                KruzMediaSessionBridge.clear(this)
-                cb?.invoke()
-                stopForegroundCompat()
+                KruzMediaSessionBridge.activeState.value = null
+                KruzMediaSessionBridge.onPlayPause = null
+                KruzMediaSessionBridge.onSeekTo = null
+                KruzMediaSessionBridge.onSkipBy = null
+                KruzMediaSessionBridge.onStop = null
+                mainHandler.post { cb?.invoke() }
+                stopForegroundCompat(removeNotification = true)
+                runCatching { notifMgr?.cancel(NOTIF_ID) }
                 stopSelf()
                 return START_NOT_STICKY
             }
             else -> {
-                renderCurrentState()
+                renderCurrentState(startedAsFgs = startedAsFgs)
             }
         }
         return START_NOT_STICKY
     }
 
-    internal fun renderCurrentState() {
-        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-            mainHandler.post { renderCurrentState() }
+    internal fun renderCurrentState(startedAsFgs: Boolean = false) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { renderCurrentState(startedAsFgs = startedAsFgs) }
             return
         }
         val state = KruzMediaSessionBridge.activeState.value ?: run {
-            stopForegroundCompat()
+            if (startedAsFgs) promoteMinimalForeground()
+            stopForegroundCompat(removeNotification = true)
+            runCatching { notifMgr?.cancel(NOTIF_ID) }
             stopSelf()
             return
         }
-        val session = mediaSession ?: return
+        if (mediaSession == null) {
+            if (startedAsFgs) promoteMinimalForeground()
+            return
+        }
         val artUrl = state.artworkUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         val cachedArt = artUrl?.let { artCache.get(it) }
 
@@ -345,17 +432,24 @@ class KruzMediaPlaybackService : Service() {
                 val bmp = fetchArtworkBitmap(artUrl)
                 if (bmp != null) {
                     artCache.put(artUrl, bmp)
-                    if (KruzMediaSessionBridge.activeState.value?.artworkUrl == artUrl) {
-                        renderNotificationAndSession(KruzMediaSessionBridge.activeState.value ?: return@launch, bmp)
+                    mainHandler.post {
+                        val cur = KruzMediaSessionBridge.activeState.value ?: return@post
+                        if (cur.artworkUrl == artUrl && activeInstance === this@KruzMediaPlaybackService) {
+                            renderNotificationAndSession(cur, bmp, startedAsFgs = false)
+                        }
                     }
                 }
             }
         }
 
-        renderNotificationAndSession(state, cachedArt)
+        renderNotificationAndSession(state, cachedArt, startedAsFgs = startedAsFgs)
     }
 
     internal fun updatePlaybackStateInPlace(state: KruzNowPlayingState) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { updatePlaybackStateInPlace(state) }
+            return
+        }
         val session = mediaSession ?: return
         val targetDur = if (state.canSeek && state.durationMs > 0L) state.durationMs else -1L
         if (lastMetadataMediaId != state.mediaId || lastMetadataDurationMs != targetDur) {
@@ -394,7 +488,7 @@ class KruzMediaPlaybackService : Service() {
         session.setPlaybackState(pbState)
     }
 
-    private fun renderNotificationAndSession(state: KruzNowPlayingState, art: Bitmap?) {
+    private fun renderNotificationAndSession(state: KruzNowPlayingState, art: Bitmap?, startedAsFgs: Boolean) {
         val session = mediaSession ?: return
         val targetDur = if (state.canSeek && state.durationMs > 0L) state.durationMs else -1L
         lastMetadataMediaId = state.mediaId
@@ -534,8 +628,7 @@ class KruzMediaPlaybackService : Service() {
         // Xiaomi HyperOS, OnePlus Fluid Cloud, Samsung Now Bar) and Android SystemUI Media Carousel
         // render native transport controls cleanly without conflicting with Android 16 Live Update promotion rules.
         val notif = builder.build()
-        val keepForeground = state.isPlaying ||
-            (state.kind == "space_replay" && KruzSpaceReplayEngine.isBuffering)
+        val keepForeground = KruzMediaSessionBridge.shouldRunForeground(state)
         if (keepForeground) {
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -547,6 +640,16 @@ class KruzMediaPlaybackService : Service() {
                 runCatching { notifMgr?.notify(NOTIF_ID, notif) }
             }
         } else {
+            // If launched via startForegroundService(), always satisfy Android's contract before detaching.
+            if (startedAsFgs) {
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                    } else {
+                        startForeground(NOTIF_ID, notif)
+                    }
+                }
+            }
             stopForegroundCompat(removeNotification = false)
             runCatching { notifMgr?.notify(NOTIF_ID, notif) }
         }

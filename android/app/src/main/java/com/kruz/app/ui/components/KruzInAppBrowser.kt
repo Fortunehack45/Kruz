@@ -596,6 +596,9 @@ fun KruzInAppBrowserSheet(
                                 }
                             }
                             webChromeClient = object : WebChromeClient() {
+                                override fun getDefaultVideoPoster(): Bitmap =
+                                    Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     loadProgress = newProgress
                                 }
