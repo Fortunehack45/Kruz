@@ -357,36 +357,35 @@ public struct KruzRootView: View {
 
                     ZStack(alignment: .leading) {
                         ZStack(alignment: .bottom) {
-                            VStack(spacing: 0) {
-                                if showTopBar && !layoutMode.isTabletOrWide {
-                                    TopHeaderBar(
-                                        palette: palette,
-                                        activeTab: activeTab,
-                                        userName: profile.displayName,
-                                        userAvatarUrl: profile.avatarUrl,
-                                        isSquareAvatar: isSquareAvatar,
-                                        unreadNotifs: unreadNotifs,
-                                        onOpenDrawer: { withAnimation(.easeOut(duration: 0.18)) { showDrawer = true } },
-                                        onCompose: {
-                                            composeInitialMode = activeTab == .squads ? "Squad" : "Post"
-                                            showCompose = true
-                                        },
-                                        onSearch: { searchInitialTab = 0; showSearch = true },
-                                        onRightAction: {
-                                            if activeTab == .pulse {
-                                                showNotifications = true
-                                            } else if activeTab == .squads {
-                                                searchInitialTab = 3
-                                                showSearch = true
+                            mainTabCanvas
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .safeAreaInset(edge: .top, spacing: 0) {
+                                    if showTopBar && !layoutMode.isTabletOrWide {
+                                        TopHeaderBar(
+                                            palette: palette,
+                                            activeTab: activeTab,
+                                            userName: profile.displayName,
+                                            userAvatarUrl: profile.avatarUrl,
+                                            isSquareAvatar: isSquareAvatar,
+                                            unreadNotifs: unreadNotifs,
+                                            onOpenDrawer: { withAnimation(.easeOut(duration: 0.18)) { showDrawer = true } },
+                                            onCompose: {
+                                                composeInitialMode = activeTab == .squads ? "Squad" : "Post"
+                                                showCompose = true
+                                            },
+                                            onSearch: { searchInitialTab = 0; showSearch = true },
+                                            onRightAction: {
+                                                if activeTab == .pulse {
+                                                    showNotifications = true
+                                                } else if activeTab == .squads {
+                                                    searchInitialTab = 3
+                                                    showSearch = true
+                                                }
                                             }
-                                        }
-                                    )
+                                        )
+                                    }
                                 }
-
-                                mainTabCanvas
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }
-                            .background(palette.bgCanvas)
+                                .background(palette.bgCanvas)
 
                             if let space = activeSpace, !showSpaceRoom, !isThreadOpen, !chatRoomOpen {
                                 SpaceMiniPlayer(

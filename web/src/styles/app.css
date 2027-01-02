@@ -43,6 +43,11 @@
   --border-strong: rgba(255, 255, 255, 0.13);
   --aff-badge-border: rgba(255, 255, 255, 0.10);
 
+  --glass-bg: rgba(12, 12, 14, 0.72);
+  --glass-edge: rgba(255, 255, 255, 0.09);
+  --glass-btn-bg: rgba(255, 255, 255, 0.09);
+  --glass-btn-border: rgba(255, 255, 255, 0.08);
+
   --brand: #FF5A36;
   --btn-solid-bg: #F4F4F6;
   --btn-solid-ink: #0C0C0E;
@@ -105,6 +110,11 @@
   --border-strong: rgba(255, 255, 255, 0.13);
   --aff-badge-border: rgba(154, 163, 181, 0.14);
 
+  --glass-bg: rgba(18, 21, 28, 0.74);
+  --glass-edge: rgba(255, 255, 255, 0.09);
+  --glass-btn-bg: rgba(255, 255, 255, 0.09);
+  --glass-btn-border: rgba(255, 255, 255, 0.08);
+
   --brand: #FF5A36;
   --reddit-canvas: #12151C;
   --reddit-pill: #232836;
@@ -137,6 +147,11 @@
   --border-hairline: rgba(15, 20, 25, 0.07);
   --border-strong: rgba(15, 20, 25, 0.14);
   --aff-badge-border: rgba(15, 23, 42, 0.08);
+
+  --glass-bg: rgba(245, 245, 247, 0.76);
+  --glass-edge: rgba(15, 20, 25, 0.08);
+  --glass-btn-bg: rgba(15, 20, 25, 0.06);
+  --glass-btn-border: rgba(15, 20, 25, 0.06);
 
   --brand: #FF5A36;
   --btn-solid-bg: #111114;
@@ -239,7 +254,10 @@ img { display: block; }
   position: relative;
   height: calc(var(--top-bar-h) + var(--safe-top));
   padding: var(--safe-top) 18px 0;
-  background: var(--bg-canvas);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: saturate(185%) blur(24px);
+  backdrop-filter: saturate(185%) blur(24px);
+  border-bottom: 0.5px solid var(--glass-edge);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -248,34 +266,10 @@ img { display: block; }
 }
 
 .top-bar::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
-  height: 22px;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.18s ease;
-  background: linear-gradient(
-    to bottom,
-    var(--bg-canvas) 0%,
-    color-mix(in srgb, var(--bg-canvas) 73.8%, transparent) 19%,
-    color-mix(in srgb, var(--bg-canvas) 54.1%, transparent) 34%,
-    color-mix(in srgb, var(--bg-canvas) 38.2%, transparent) 47%,
-    color-mix(in srgb, var(--bg-canvas) 27.8%, transparent) 56.5%,
-    color-mix(in srgb, var(--bg-canvas) 19.4%, transparent) 65%,
-    color-mix(in srgb, var(--bg-canvas) 12.6%, transparent) 73%,
-    color-mix(in srgb, var(--bg-canvas) 7.5%, transparent) 80.2%,
-    color-mix(in srgb, var(--bg-canvas) 4.2%, transparent) 86.1%,
-    color-mix(in srgb, var(--bg-canvas) 2.1%, transparent) 91%,
-    color-mix(in srgb, var(--bg-canvas) 0.8%, transparent) 95.2%,
-    color-mix(in srgb, var(--bg-canvas) 0.2%, transparent) 98.2%,
-    transparent 100%
-  );
+  display: none;
 }
 .top-bar.is-scrolled::after {
-  opacity: 1;
+  opacity: 0;
 }
 
 .top-edge-fade {
@@ -283,33 +277,22 @@ img { display: block; }
   top: 0;
   left: 0;
   right: 0;
-  height: calc(var(--safe-top) + 26px);
+  height: calc(var(--safe-top) + 10px);
   pointer-events: none;
   z-index: 19;
   opacity: 0;
   transition: opacity 0.22s ease;
-  background: linear-gradient(
-    to bottom,
-    var(--bg-canvas) 0%,
-    var(--bg-canvas) var(--safe-top),
-    color-mix(in srgb, var(--bg-canvas) 73.8%, transparent) calc(var(--safe-top) + 5px),
-    color-mix(in srgb, var(--bg-canvas) 54.1%, transparent) calc(var(--safe-top) + 9px),
-    color-mix(in srgb, var(--bg-canvas) 38.2%, transparent) calc(var(--safe-top) + 12px),
-    color-mix(in srgb, var(--bg-canvas) 27.8%, transparent) calc(var(--safe-top) + 15px),
-    color-mix(in srgb, var(--bg-canvas) 19.4%, transparent) calc(var(--safe-top) + 17px),
-    color-mix(in srgb, var(--bg-canvas) 12.6%, transparent) calc(var(--safe-top) + 19px),
-    color-mix(in srgb, var(--bg-canvas) 7.5%, transparent) calc(var(--safe-top) + 21px),
-    color-mix(in srgb, var(--bg-canvas) 3.8%, transparent) calc(var(--safe-top) + 23px),
-    color-mix(in srgb, var(--bg-canvas) 1.2%, transparent) calc(var(--safe-top) + 24.5px),
-    transparent 100%
-  );
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: saturate(185%) blur(24px);
+  backdrop-filter: saturate(185%) blur(24px);
+  border-bottom: 0.5px solid var(--glass-edge);
 }
 .top-edge-fade.visible {
   opacity: 1;
 }
 
-.top-bar.with-border { border-bottom: none; }
-.top-bar.reddit-surface { background: var(--bg-canvas); }
+.top-bar.with-border { border-bottom: 0.5px solid var(--glass-edge); }
+.top-bar.reddit-surface { background: var(--glass-bg); }
 .top-bar-left { display: flex; align-items: center; justify-content: flex-start; }
 .top-bar-title {
   font-family: var(--font-display);
@@ -335,7 +318,8 @@ img { display: block; }
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  background: var(--bg-input);
+  background: var(--glass-btn-bg);
+  border: 0.5px solid var(--glass-btn-border);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -386,8 +370,10 @@ img { display: block; }
   position: relative;
   height: calc(var(--bottom-bar-h) + var(--safe-bottom));
   padding: 0 8px var(--safe-bottom);
-  background: var(--bg-canvas);
-  border-top: none;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: saturate(185%) blur(24px);
+  backdrop-filter: saturate(185%) blur(24px);
+  border-top: 0.5px solid var(--glass-edge);
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   align-items: center;
@@ -396,13 +382,26 @@ img { display: block; }
 }
 
 .bottom-bar.dark-surface {
-  background: #000000;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(10, 10, 13, 0.72);
+  -webkit-backdrop-filter: saturate(185%) blur(24px);
+  backdrop-filter: saturate(185%) blur(24px);
+  border-top: 0.5px solid rgba(255, 255, 255, 0.10);
 }
 
 .bottom-bar.reddit-surface {
-  background: var(--reddit-canvas);
-  border-top-color: var(--reddit-border);
+  background: var(--glass-bg);
+  border-top-color: var(--glass-edge);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .top-bar,
+  .top-edge-fade,
+  .bottom-bar {
+    background: var(--bg-canvas);
+  }
+  .bottom-bar.dark-surface {
+    background: #0A0A0D;
+  }
 }
 
 .tab-btn {
@@ -4376,8 +4375,10 @@ img { display: block; }
     padding: 0 18px;
     z-index: 30;
     flex-shrink: 0;
-    background: var(--bg-canvas);
-    border-bottom: 1px solid var(--border-hairline);
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: saturate(185%) blur(24px);
+    backdrop-filter: saturate(185%) blur(24px);
+    border-bottom: 0.5px solid var(--glass-edge);
   }
 
   .top-bar::after,

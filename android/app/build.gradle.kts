@@ -133,6 +133,7 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("com.google.firebase:firebase-messaging:24.1.0")
+    implementation("dev.chrisbanes.haze:haze:1.1.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")

@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -22,8 +23,9 @@ import com.kruz.app.R
 import com.kruz.app.model.KruzTab
 import com.kruz.app.ui.theme.KruzFontFamily
 import com.kruz.app.ui.theme.LocalKruzPalette
+import dev.chrisbanes.haze.HazeState
 
-/** Kruz Breathe 56dp borderless editorial header with exact Phosphor icons. */
+/** Kruz Breathe 56dp frosted-glass editorial header with exact Phosphor icons. */
 @Composable
 fun TopHeaderBar(
     activeTab: KruzTab,
@@ -33,19 +35,28 @@ fun TopHeaderBar(
     @DrawableRes userAvatarRes: Int? = null,
     userAvatarUrl: String? = null,
     userInitials: String = "K",
+    hazeState: HazeState? = null,
+    blurEnabled: Boolean = true,
     onOpenDrawer: () -> Unit,
     onCompose: () -> Unit,
     onSearch: () -> Unit = {},
     onRightAction: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    val btnBg = if (hazeState != null) kruzGlassButtonBg(p) else p.bgCard
+    val btnBorder = if (hazeState != null) kruzGlassButtonBorder(p) else Color.Transparent
+    val bellDotBorder = if (hazeState != null) p.bgCanvas else p.bgCard
 
     KruzChromeTouchShield(modifier = Modifier.fillMaxWidth()) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(p.bgCanvas)
+                .kruzFrostedSurface(
+                    hazeState = hazeState,
+                    palette = p,
+                    blurEnabled = blurEnabled,
+                )
                 .statusBarsPadding(),
         ) {
             Row(
@@ -102,7 +113,8 @@ fun TopHeaderBar(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(p.bgCard)
+                                .background(btnBg)
+                                .border(0.5.dp, btnBorder, CircleShape)
                                 .clickable(onClick = onSearch),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -117,7 +129,8 @@ fun TopHeaderBar(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(p.bgCard)
+                                .background(btnBg)
+                                .border(0.5.dp, btnBorder, CircleShape)
                                 .clickable(onClick = onCompose),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -132,7 +145,8 @@ fun TopHeaderBar(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(p.bgCard)
+                                .background(btnBg)
+                                .border(0.5.dp, btnBorder, CircleShape)
                                 .clickable(onClick = onRightAction),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -154,7 +168,7 @@ fun TopHeaderBar(
                                             .size(8.dp)
                                             .clip(CircleShape)
                                             .background(p.brand)
-                                            .border(1.5.dp, p.bgCard, CircleShape),
+                                            .border(1.5.dp, bellDotBorder, CircleShape),
                                     )
                                 }
                             }
@@ -165,7 +179,8 @@ fun TopHeaderBar(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(p.bgCard)
+                                .background(btnBg)
+                                .border(0.5.dp, btnBorder, CircleShape)
                                 .clickable(onClick = onCompose),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -180,7 +195,8 @@ fun TopHeaderBar(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(p.bgCard)
+                                .background(btnBg)
+                                .border(0.5.dp, btnBorder, CircleShape)
                                 .clickable(onClick = onRightAction),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -197,7 +213,8 @@ fun TopHeaderBar(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(p.bgCard)
+                                .background(btnBg)
+                                .border(0.5.dp, btnBorder, CircleShape)
                                 .clickable(onClick = onCompose),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -224,6 +241,12 @@ fun TopHeaderBar(
                 }
             }
         }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(kruzGlassEdgeColor(p)),
+        )
         }
     }
     }

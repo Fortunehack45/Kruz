@@ -15,13 +15,15 @@ struct BottomTabBar: View {
         isFullBleedDark ? .black : palette.bgCanvas
     }
 
+    private var glassEdgeColor: Color {
+        (isFullBleedDark || palette.isDark) ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            if isFullBleedDark {
-                Rectangle()
-                    .fill(Color.white.opacity(0.08))
-                    .frame(height: 1)
-            }
+            Rectangle()
+                .fill(glassEdgeColor)
+                .frame(height: 0.5)
 
             HStack(spacing: 0) {
                 ForEach(KruzTab.allCases) { tab in
@@ -67,7 +69,13 @@ struct BottomTabBar: View {
                     .buttonStyle(.plain)
                 }
             }
-            .background(barBg)
+        }
+        .background {
+            ZStack {
+                Rectangle().fill(isFullBleedDark ? .ultraThinMaterial : .regularMaterial)
+                barBg.opacity(isFullBleedDark ? 0.55 : (palette.isDark ? 0.44 : 0.50))
+            }
+            .ignoresSafeArea(edges: .bottom)
         }
     }
 }

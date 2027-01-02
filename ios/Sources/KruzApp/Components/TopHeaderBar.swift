@@ -14,6 +14,14 @@ struct TopHeaderBar: View {
     var onSearch: (() -> Void)? = nil
     let onRightAction: () -> Void
 
+    private var glassButtonFill: Color {
+        palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)
+    }
+
+    private var glassEdgeColor: Color {
+        palette.isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.08)
+    }
+
     var body: some View {
         HStack {
             if activeTab == .pulse {
@@ -41,7 +49,8 @@ struct TopHeaderBar: View {
                                 .font(.system(size: 15, weight: .bold))
                                 .foregroundColor(palette.inkPrimary)
                                 .frame(width: 34, height: 34)
-                                .background(Circle().fill(palette.bgCard))
+                                .background(Circle().fill(glassButtonFill))
+                                .overlay(Circle().stroke(glassEdgeColor, lineWidth: 0.5))
                         }
                         .accessibilityLabel("Search Kruz")
                     }
@@ -51,7 +60,8 @@ struct TopHeaderBar: View {
                             .font(.system(size: 16, weight: .bold))
                             .foregroundColor(palette.inkPrimary)
                             .frame(width: 34, height: 34)
-                            .background(Circle().fill(palette.bgCard))
+                            .background(Circle().fill(glassButtonFill))
+                            .overlay(Circle().stroke(glassEdgeColor, lineWidth: 0.5))
                     }
                     .accessibilityLabel(activeTab == .squads ? "Create thread" : "Create post")
 
@@ -65,13 +75,14 @@ struct TopHeaderBar: View {
                                         Circle()
                                             .fill(palette.brand)
                                             .frame(width: 8, height: 8)
-                                            .overlay(Circle().stroke(palette.bgCard, lineWidth: 1.5))
+                                            .overlay(Circle().stroke(palette.bgCanvas, lineWidth: 1.5))
                                             .offset(x: 2, y: -1)
                                     }
                                 }
                         }
                         .frame(width: 34, height: 34)
-                        .background(Circle().fill(palette.bgCard))
+                        .background(Circle().fill(glassButtonFill))
+                        .overlay(Circle().stroke(glassEdgeColor, lineWidth: 0.5))
                     }
                     .accessibilityLabel(activeTab == .pulse ? "Notifications" : "Search")
                 }
@@ -90,32 +101,17 @@ struct TopHeaderBar: View {
         }
         .padding(.horizontal, 16)
         .frame(height: DesignTokens.topBarHeight)
-        .background(palette.bgCanvas)
+        .background {
+            ZStack {
+                Rectangle().fill(.regularMaterial)
+                palette.bgCanvas.opacity(palette.isDark ? 0.44 : 0.50)
+            }
+            .ignoresSafeArea(edges: .top)
+        }
         .overlay(alignment: .bottom) {
-            LinearGradient(
-                stops: [
-                    .init(color: palette.bgCanvas, location: 0.000),
-                    .init(color: palette.bgCanvas.opacity(0.738), location: 0.190),
-                    .init(color: palette.bgCanvas.opacity(0.541), location: 0.340),
-                    .init(color: palette.bgCanvas.opacity(0.382), location: 0.470),
-                    .init(color: palette.bgCanvas.opacity(0.278), location: 0.565),
-                    .init(color: palette.bgCanvas.opacity(0.194), location: 0.650),
-                    .init(color: palette.bgCanvas.opacity(0.126), location: 0.730),
-                    .init(color: palette.bgCanvas.opacity(0.075), location: 0.802),
-                    .init(color: palette.bgCanvas.opacity(0.042), location: 0.861),
-                    .init(color: palette.bgCanvas.opacity(0.021), location: 0.910),
-                    .init(color: palette.bgCanvas.opacity(0.008), location: 0.952),
-                    .init(color: palette.bgCanvas.opacity(0.002), location: 0.982),
-                    .init(color: .clear, location: 1.000),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 22)
-            .offset(y: 22)
-            .opacity(isScrolled ? 1 : 0)
-            .animation(.easeInOut(duration: 0.18), value: isScrolled)
-            .allowsHitTesting(false)
+            Rectangle()
+                .fill(glassEdgeColor)
+                .frame(height: 0.5)
         }
     }
 }

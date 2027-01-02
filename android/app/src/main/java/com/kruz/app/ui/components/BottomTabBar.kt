@@ -19,31 +19,40 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.model.KruzTab
 import com.kruz.app.ui.theme.LocalKruzPalette
+import dev.chrisbanes.haze.HazeState
 
-/** Kruz Breathe 60dp borderless bottom bar with exact 1:1 Phosphor icons and soft pill indicator. */
+/** Kruz Breathe 60dp frosted-glass bottom bar with exact 1:1 Phosphor icons. */
 @Composable
 fun BottomTabBar(
     activeTab: KruzTab,
     unreadMessages: Int,
+    hazeState: HazeState? = null,
+    blurEnabled: Boolean = true,
     onSelectTab: (KruzTab) -> Unit,
 ) {
     val p = LocalKruzPalette.current
     val isFullBleed = activeTab == KruzTab.REELS || activeTab == KruzTab.VIBE
-    val barBg = p.bgCanvas
+    val barBg = if (isFullBleed) Color(0xFF0A0A0D) else p.bgCanvas
 
     KruzChromeTouchShield(
         modifier = Modifier
             .fillMaxWidth()
-            .background(barBg),
+            .kruzFrostedSurface(
+                hazeState = hazeState,
+                palette = p,
+                forceDark = isFullBleed,
+                blurEnabled = blurEnabled,
+            ),
     ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding(),
     ) {
-        if (isFullBleed) {
-            HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
-        }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = kruzGlassEdgeColor(p, forceDark = isFullBleed),
+        )
         Row(
             modifier = Modifier.fillMaxWidth().height(60.dp),
             verticalAlignment = Alignment.CenterVertically,
