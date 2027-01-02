@@ -136,6 +136,7 @@ struct KruzSpaceReplaySheet: View {
         player = p
         p.play()
         isPlaying = true
+        registerRemoteCommands()
         updateNowPlaying()
         KruzLiveActivityManager.shared.startOrUpdateSpace(
             spaceId: space.id,
@@ -180,11 +181,75 @@ struct KruzSpaceReplaySheet: View {
         updateNowPlaying()
     }
 
+    private func registerRemoteCommands() {
+        #if canImport(MediaPlayer)
+        let cc = MPRemoteCommandCenter.shared()
+        cc.playCommand.removeTarget(nil)
+        cc.pauseCommand.removeTarget(nil)
+        cc.togglePlayPauseCommand.removeTarget(nil)
+        cc.skipBackwardCommand.removeTarget(nil)
+        cc.skipForwardCommand.removeTarget(nil)
+
+        cc.playCommand.isEnabled = true
+        cc.playCommand.addTarget { _ in
+            guard let p = player, !isPlaying else { return .commandFailed }
+            p.play()
+            isPlaying = true
+            updateNowPlaying()
+            return .success
+        }
+        cc.pauseCommand.isEnabled = true
+        cc.pauseCommand.addTarget { _ in
+            guard let p = player, isPlaying else { return .commandFailed }
+            p.pause()
+            isPlaying = false
+            updateNowPlaying()
+            return .success
+        }
+        cc.togglePlayPauseCommand.isEnabled = true
+        cc.togglePlayPauseCommand.addTarget { _ in
+            togglePlayback()
+            return .success
+        }
+        cc.skipBackwardCommand.isEnabled = true
+        cc.skipBackwardCommand.preferredIntervals = [15]
+        cc.skipBackwardCommand.addTarget { _ in
+            let target = max(0, currentSec - 15)
+            player?.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+            currentSec = target
+            updateNowPlaying()
+            return .success
+        }
+        cc.skipForwardCommand.isEnabled = true
+        cc.skipForwardCommand.preferredIntervals = [30]
+        cc.skipForwardCommand.addTarget { _ in
+            let target = min(durationSec, currentSec + 30)
+            player?.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+            currentSec = target
+            updateNowPlaying()
+            return .success
+        }
+        #endif
+    }
+
+    private func clearRemoteCommands() {
+        #if canImport(MediaPlayer)
+        let cc = MPRemoteCommandCenter.shared()
+        cc.playCommand.removeTarget(nil)
+        cc.pauseCommand.removeTarget(nil)
+        cc.togglePlayPauseCommand.removeTarget(nil)
+        cc.skipBackwardCommand.removeTarget(nil)
+        cc.skipForwardCommand.removeTarget(nil)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        #endif
+    }
+
     private func updateNowPlaying() {
         #if canImport(MediaPlayer)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
             MPMediaItemPropertyTitle: space.title,
             MPMediaItemPropertyArtist: space.hostName,
+            MPMediaItemPropertyAlbumTitle: "Kruz Spaces",
             MPMediaItemPropertyPlaybackDuration: durationSec,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentSec,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
@@ -198,6 +263,7 @@ struct KruzSpaceReplaySheet: View {
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
+        clearRemoteCommands()
         KruzLiveActivityManager.shared.endSpace(spaceId: space.id)
     }
 

@@ -4,6 +4,7 @@ interface ChessPiece3DProps {
   piece: ChessPiece;
   size?: string | number;
   selected?: boolean;
+  upright3d?: boolean;
 }
 
 /**
@@ -12,7 +13,7 @@ interface ChessPiece3DProps {
  * Black: obsidian slate gradient (#363846 -> #09090D) with crisp champagne rim (#F2E5CE).
  * Guarantees instant visual clarity on both light and dark squares with zero contrast glitches.
  */
-export function ChessPiece3D({ piece, size = '86%', selected = false }: ChessPiece3DProps) {
+export function ChessPiece3D({ piece, size = '86%', selected = false, upright3d = false }: ChessPiece3DProps) {
   if (!piece) return null;
   const isWhite = piece === piece.toUpperCase();
   const kind = piece.toUpperCase();
@@ -22,6 +23,14 @@ export function ChessPiece3D({ piece, size = '86%', selected = false }: ChessPie
   const strokeW = isWhite ? 1.8 : 1.55;
   const detail = isWhite ? '#5C4636' : '#C8B89A';
   const baseFill = isWhite ? '#C5B8A3' : '#111218';
+
+  const transformVal = upright3d
+    ? selected
+      ? 'rotateX(-18deg) translateY(-16%) scale(1.09)'
+      : 'rotateX(-18deg) translateY(-8%)'
+    : selected
+      ? 'translateY(-4px) scale(1.08)'
+      : 'translateY(0) scale(1)';
 
   return (
     <svg
@@ -33,9 +42,10 @@ export function ChessPiece3D({ piece, size = '86%', selected = false }: ChessPie
         display: 'block',
         overflow: 'visible',
         filter: selected
-          ? 'drop-shadow(0 8px 8px rgba(0,0,0,0.52)) drop-shadow(0 0 6px rgba(255,79,4,0.65))'
-          : 'drop-shadow(0 3px 3px rgba(0,0,0,0.38))',
-        transform: selected ? 'translateY(-4px) scale(1.08)' : 'translateY(0) scale(1)',
+          ? 'drop-shadow(0 8px 10px rgba(0,0,0,0.48))'
+          : 'drop-shadow(0 3px 3px rgba(0,0,0,0.34))',
+        transform: transformVal,
+        transformOrigin: upright3d ? '50% 88%' : '50% 50%',
         transition: 'transform 140ms cubic-bezier(0.2, 0.9, 0.3, 1.2), filter 140ms ease',
         pointerEvents: 'none',
       }}

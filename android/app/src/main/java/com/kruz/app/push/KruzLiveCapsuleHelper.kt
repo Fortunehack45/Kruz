@@ -127,15 +127,20 @@ object KruzLiveCapsuleHelper {
 
     fun openLiveUpdatesSettings(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= 36) {
-            val ok = runCatching {
-                val i = Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS").apply {
-                    putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(i)
-                true
-            }.getOrDefault(false)
-            if (ok) return true
+            for (action in listOf(
+                "android.settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS",
+                "android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS",
+            )) {
+                val ok = runCatching {
+                    val i = Intent(action).apply {
+                        putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(i)
+                    true
+                }.getOrDefault(false)
+                if (ok) return true
+            }
         }
         return runCatching {
             val fallback = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
@@ -523,114 +528,45 @@ object KruzLiveCapsuleHelper {
             "$cleanHost · $safeListeners listening · $roleLabel${if (canSpeak && isMuted) " · Muted" else ""}"
         }
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_ONGOING_LIVE)
-            .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setColor(0xFFFF4F04.toInt())
-            .setColorized(false)
-            .setContentTitle(cleanTitle)
-            .setContentText(statusLine)
-            .setCategory(if (isReplay) NotificationCompat.CATEGORY_TRANSPORT else NotificationCompat.CATEGORY_EVENT)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setAutoCancel(false)
-            .setShowWhen(true)
-            .setWhen(startedAtMs)
-            .setContentIntent(contentPi)
+        // Android 16 QPR1+ (API 36.1): build directly with platform Notification.Builder so
+        // reflective setRequestPromotedOngoing / setShortCriticalText / ProgressStyle actually execute
+        // (androidx.core 1.15.0 NotificationCompat.Builder does not expose them).
+        if (Build.VERSION.SDK_INT >= 36) {
+            val nativeBuilder = Notification.Builder(context, CHANNEL_ONGOING_LIVE)
+                .setSmallIcon(R.drawable.ic_launcher_monochrome)
+                .setColor(0xFFFF4F04.toInt())
+                .setColorized(false)
+                .setContentTitle(cleanTitle)
+                .setContentText(statusLine)
+                .setCategory(if (isReplay) Notification.CATEGORY_TRANSPORT else Notification.CATEGORY_EVENT)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(false)
+                .setShowWhen(!isReplay)
+                .setContentIntent(contentPi)
 
-        if (isReplay) {
-            builder.setProgress(100, pct, false)
-            builder.setUsesChronometer(false)
-            val playPauseIntent = Intent(context, KruzNotificationActionReceiver::class.java).apply {
-                action = ACTION_SPACE_PLAY_PAUSE
-                data = Uri.parse("kruz://notif-action/space_toggle/${Uri.encode(cleanId)}")
-                putExtra(EXTRA_SPACE_ID, cleanId)
-                putExtra(KruzNotificationHelper.EXTRA_NOTIF_INT_ID, notifId)
-            }
-            val playPausePi = PendingIntent.getBroadcast(
-                context,
-                ("space_toggle_$cleanId").hashCode(),
-                playPauseIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            builder.addAction(
-                NotificationCompat.Action.Builder(
-                    if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-                    if (isPlaying) "Pause" else "Play",
-                    playPausePi,
-                ).build(),
-            )
-            builder.addAction(
-                NotificationCompat.Action.Builder(
-                    android.R.drawable.ic_menu_close_clear_cancel,
-                    "Close",
-                    leavePi,
-                ).build(),
-            )
-        } else {
-            builder.setUsesChronometer(true)
-            builder.setStyle(
-                NotificationCompat.BigTextStyle()
-                    .setBigContentTitle(cleanTitle)
-                    .bigText(statusLine),
-            )
-            if (canSpeak) {
-                val muteIntent = Intent(context, KruzNotificationActionReceiver::class.java).apply {
-                    action = ACTION_SPACE_MUTE_TOGGLE
-                    data = Uri.parse("kruz://notif-action/space_mute/${Uri.encode(cleanId)}")
-                    putExtra(EXTRA_SPACE_ID, cleanId)
-                    putExtra(KruzNotificationHelper.EXTRA_NOTIF_INT_ID, notifId)
+            if (isReplay) {
+                val style = runCatching {
+                    val progressStyleClass = Class.forName("android.app.Notification\$ProgressStyle")
+                    val segClass = Class.forName("android.app.Notification\$ProgressStyle\$Segment")
+                    val instance = progressStyleClass.getDeclaredConstructor().newInstance()
+                    val seg = segClass.getConstructor(Int::class.javaPrimitiveType).newInstance(100)
+                    runCatching {
+                        progressStyleClass.getMethod("setProgressSegments", List::class.java)
+                            .invoke(instance, listOf(seg))
+                    }
+                    progressStyleClass.getMethod("setProgress", Int::class.javaPrimitiveType)
+                        .invoke(instance, pct)
+                    progressStyleClass.getMethod("setStyledByProgress", Boolean::class.javaPrimitiveType)
+                        .invoke(instance, true)
+                    instance as? Notification.Style
+                }.getOrNull()
+                if (style != null) {
+                    nativeBuilder.setStyle(style)
+                } else {
+                    nativeBuilder.setProgress(100, pct, false)
                 }
-                val mutePi = PendingIntent.getBroadcast(
-                    context,
-                    ("space_mute_$cleanId").hashCode(),
-                    muteIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-                builder.addAction(
-                    NotificationCompat.Action.Builder(
-                        if (isMuted) android.R.drawable.ic_lock_silent_mode_off else android.R.drawable.ic_lock_silent_mode,
-                        if (isMuted) "Unmute" else "Mute",
-                        mutePi,
-                    ).build(),
-                )
-            }
-            builder.addAction(
-                NotificationCompat.Action.Builder(
-                    android.R.drawable.ic_menu_close_clear_cancel,
-                    "Leave",
-                    leavePi,
-                ).build(),
-            )
-        }
-
-        applyPromotedOngoingExtras(builder, shortCriticalText = criticalText)
-
-        // On Android 16+ replay mode, upgrade to Notification.ProgressStyle reflectively when available
-        if (isReplay && Build.VERSION.SDK_INT >= 36) {
-            val styled = runCatching {
-                val progressStyleClass = Class.forName("android.app.Notification\$ProgressStyle")
-                val style = progressStyleClass.getDeclaredConstructor().newInstance()
-                val setProgressMethod = progressStyleClass.getMethod("setProgress", Int::class.javaPrimitiveType)
-                setProgressMethod.invoke(style, pct)
-                val setStyledMethod = progressStyleClass.getMethod("setStyledByProgress", Boolean::class.javaPrimitiveType)
-                setStyledMethod.invoke(style, true)
-
-                val nativeBuilder = Notification.Builder(context, CHANNEL_ONGOING_LIVE)
-                    .setSmallIcon(R.drawable.ic_launcher_monochrome)
-                    .setColor(0xFFFF4F04.toInt())
-                    .setColorized(false)
-                    .setContentTitle(cleanTitle)
-                    .setContentText(statusLine)
-                    .setCategory(Notification.CATEGORY_TRANSPORT)
-                    .setVisibility(Notification.VISIBILITY_PUBLIC)
-                    .setOngoing(true)
-                    .setOnlyAlertOnce(true)
-                    .setAutoCancel(false)
-                    .setShowWhen(false)
-                    .setContentIntent(contentPi)
-                    .setStyle(style as Notification.Style)
 
                 val playPauseIntent = Intent(context, KruzNotificationActionReceiver::class.java).apply {
                     action = ACTION_SPACE_PLAY_PAUSE
@@ -664,12 +600,88 @@ object KruzLiveCapsuleHelper {
                         leavePi,
                     ).build(),
                 )
-                applyLiveCapsuleMetadata(nativeBuilder, shortCriticalText = criticalText, progressPct = null)
-                nativeBuilder.build()
-            }.getOrNull()
-            if (styled != null) return styled
+            } else {
+                nativeBuilder.setWhen(startedAtMs)
+                nativeBuilder.setUsesChronometer(true)
+                nativeBuilder.setStyle(
+                    Notification.BigTextStyle()
+                        .setBigContentTitle(cleanTitle)
+                        .bigText(statusLine),
+                )
+                if (canSpeak) {
+                    val muteIntent = Intent(context, KruzNotificationActionReceiver::class.java).apply {
+                        action = ACTION_SPACE_MUTE_TOGGLE
+                        data = Uri.parse("kruz://notif-action/space_mute/${Uri.encode(cleanId)}")
+                        putExtra(EXTRA_SPACE_ID, cleanId)
+                        putExtra(KruzNotificationHelper.EXTRA_NOTIF_INT_ID, notifId)
+                    }
+                    val mutePi = PendingIntent.getBroadcast(
+                        context,
+                        ("space_mute_$cleanId").hashCode(),
+                        muteIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                    nativeBuilder.addAction(
+                        Notification.Action.Builder(
+                            android.graphics.drawable.Icon.createWithResource(
+                                context,
+                                if (isMuted) android.R.drawable.ic_lock_silent_mode_off else android.R.drawable.ic_lock_silent_mode,
+                            ),
+                            if (isMuted) "Unmute" else "Mute",
+                            mutePi,
+                        ).build(),
+                    )
+                }
+                nativeBuilder.addAction(
+                    Notification.Action.Builder(
+                        android.graphics.drawable.Icon.createWithResource(
+                            context,
+                            android.R.drawable.ic_menu_close_clear_cancel,
+                        ),
+                        "Leave",
+                        leavePi,
+                    ).build(),
+                )
+            }
+
+            applyLiveCapsuleMetadata(nativeBuilder, shortCriticalText = criticalText, progressPct = null)
+            return nativeBuilder.build()
         }
 
+        val builder = NotificationCompat.Builder(context, CHANNEL_ONGOING_LIVE)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setColor(0xFFFF4F04.toInt())
+            .setColorized(false)
+            .setContentTitle(cleanTitle)
+            .setContentText(statusLine)
+            .setCategory(if (isReplay) NotificationCompat.CATEGORY_TRANSPORT else NotificationCompat.CATEGORY_EVENT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(false)
+            .setShowWhen(true)
+            .setWhen(startedAtMs)
+            .setContentIntent(contentPi)
+
+        if (isReplay) {
+            builder.setProgress(100, pct, false)
+            builder.setUsesChronometer(false)
+        } else {
+            builder.setUsesChronometer(true)
+            builder.setStyle(
+                NotificationCompat.BigTextStyle()
+                    .setBigContentTitle(cleanTitle)
+                    .bigText(statusLine),
+            )
+        }
+        builder.addAction(
+            NotificationCompat.Action.Builder(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                if (isReplay) "Close" else "Leave",
+                leavePi,
+            ).build(),
+        )
         return builder.build()
     }
 
@@ -688,6 +700,9 @@ object KruzLiveCapsuleHelper {
         speakerLabel: String = if (isReplay) "Replay" else "Listening",
     ) {
         val appCtx = context.applicationContext
+        // On Android 11–15 (API < 36) or when Live Updates promotion is off, rely solely on
+        // KruzMediaPlaybackService's standard MediaSession + MediaStyle capsule (no duplicate notification).
+        if (Build.VERSION.SDK_INT < 36 || !canPostPromotedNotifications(appCtx)) return
         if (!KruzNotificationHelper.hasNotificationPermission(appCtx)) return
         val cleanId = spaceId.ifBlank { "active_space" }
         ensureChannel(appCtx)

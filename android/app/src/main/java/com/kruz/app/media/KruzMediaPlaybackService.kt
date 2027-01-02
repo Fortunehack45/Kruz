@@ -12,6 +12,8 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -23,7 +25,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import com.kruz.app.MainActivity
 import com.kruz.app.R
-import com.kruz.app.push.KruzLiveCapsuleHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -150,11 +151,70 @@ class KruzMediaPlaybackService : Service() {
 
     private var mediaSession: MediaSession? = null
     private var notifMgr: NotificationManager? = null
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus = false
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var noisyRegistered = false
     private var loadingArtUrl: String? = null
     private var lastMetadataDurationMs: Long = -2L
     private var lastMetadataMediaId: String? = null
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            -> {
+                hasAudioFocus = false
+                if (KruzMediaSessionBridge.activeState.value?.isPlaying == true) {
+                    KruzMediaSessionBridge.onPlayPause?.invoke()
+                }
+            }
+        }
+    }
+
+    private fun requestMediaFocus() {
+        val am = audioManager ?: return
+        if (hasAudioFocus) return
+        val granted = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build(),
+                    )
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build()
+                audioFocusRequest = req
+                am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN,
+                ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+        }.getOrDefault(false)
+        hasAudioFocus = granted
+    }
+
+    private fun abandonMediaFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusListener)
+            }
+        }
+        hasAudioFocus = false
+    }
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -171,9 +231,15 @@ class KruzMediaPlaybackService : Service() {
         super.onCreate()
         activeInstance = this
         notifMgr = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         ensureChannel()
 
         val session = MediaSession(this, "KruzMediaSession").apply {
+            @Suppress("DEPRECATION")
+            setFlags(
+                MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
+                    MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS,
+            )
             setCallback(
                 object : MediaSession.Callback() {
                     override fun onPlay() {
@@ -202,6 +268,7 @@ class KruzMediaPlaybackService : Service() {
 
                     override fun onStop() {
                         val cb = KruzMediaSessionBridge.onStop
+                        abandonMediaFocus()
                         KruzMediaSessionBridge.clear(this@KruzMediaPlaybackService)
                         cb?.invoke()
                         stopForegroundCompat()
@@ -237,6 +304,7 @@ class KruzMediaPlaybackService : Service() {
             }
             KruzMediaSessionBridge.ACTION_STOP -> {
                 val cb = KruzMediaSessionBridge.onStop
+                abandonMediaFocus()
                 KruzMediaSessionBridge.clear(this)
                 cb?.invoke()
                 stopForegroundCompat()
@@ -282,18 +350,28 @@ class KruzMediaPlaybackService : Service() {
         if (lastMetadataMediaId != state.mediaId || lastMetadataDurationMs != targetDur) {
             val artUrl = state.artworkUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
             val art = artUrl?.let { artCache.get(it) }
+            val cleanTitle = state.title.ifBlank { "Kruz Media" }
+            val cleanSub = state.subtitle.ifBlank { "Kruz" }
             val metadata = MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, state.title.ifBlank { "Kruz Media" })
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, state.subtitle.ifBlank { "Kruz" })
+                .putString(MediaMetadata.METADATA_KEY_TITLE, cleanTitle)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, cleanTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, cleanSub)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, cleanSub)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, "Kruz Spaces")
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, targetDur)
                 .apply {
-                    if (art != null) putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
+                    if (art != null) {
+                        putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
+                        putBitmap(MediaMetadata.METADATA_KEY_ART, art)
+                        putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, art)
+                    }
                 }
                 .build()
             session.setMetadata(metadata)
             lastMetadataMediaId = state.mediaId
             lastMetadataDurationMs = targetDur
         }
+        if (state.isPlaying) requestMediaFocus() else abandonMediaFocus()
         val pbState = PlaybackState.Builder()
             .setActions(buildLongActions(state))
             .setState(
@@ -310,15 +388,27 @@ class KruzMediaPlaybackService : Service() {
         val targetDur = if (state.canSeek && state.durationMs > 0L) state.durationMs else -1L
         lastMetadataMediaId = state.mediaId
         lastMetadataDurationMs = targetDur
+        val cleanTitle = state.title.ifBlank { "Kruz Media" }
+        val cleanSub = state.subtitle.ifBlank { "Kruz" }
         val metadata = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, state.title.ifBlank { "Kruz Media" })
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, state.subtitle.ifBlank { "Kruz" })
+            .putString(MediaMetadata.METADATA_KEY_TITLE, cleanTitle)
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, cleanTitle)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, cleanSub)
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, cleanSub)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, "Kruz Spaces")
             .putLong(MediaMetadata.METADATA_KEY_DURATION, targetDur)
             .apply {
-                if (art != null) putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
+                if (art != null) {
+                    putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
+                    putBitmap(MediaMetadata.METADATA_KEY_ART, art)
+                    putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, art)
+                }
             }
             .build()
         session.setMetadata(metadata)
+        session.isActive = true
+
+        if (state.isPlaying) requestMediaFocus() else abandonMediaFocus()
 
         val actionsMask = buildLongActions(state)
         val pbState = PlaybackState.Builder()
@@ -429,20 +519,9 @@ class KruzMediaPlaybackService : Service() {
         }
         builder.setStyle(style)
 
-        val replayPct = if (state.kind == "space_replay" && state.canSeek && state.durationMs > 0L) {
-            ((state.positionMs * 100L) / state.durationMs).toInt().coerceIn(0, 100)
-        } else null
-        val shortText = when (state.kind) {
-            "live_space" -> "LIVE"
-            "space_replay" -> replayPct?.let { "$it%" } ?: "REPLAY"
-            else -> if (state.isPlaying) "PLAYING" else "PAUSED"
-        }
-        KruzLiveCapsuleHelper.applyLiveCapsuleMetadata(
-            builder = builder,
-            shortCriticalText = shortText,
-            progressPct = replayPct,
-        )
-
+        // Pure Notification.MediaStyle ensures OEM islands (Tecno Dynamic Port, Infinix Magic Ring,
+        // Xiaomi HyperOS, OnePlus Fluid Cloud, Samsung Now Bar) and Android SystemUI Media Carousel
+        // render native transport controls cleanly without conflicting with Android 16 Live Update promotion rules.
         val notif = builder.build()
         if (state.isPlaying) {
             runCatching {
@@ -558,6 +637,7 @@ class KruzMediaPlaybackService : Service() {
 
     override fun onDestroy() {
         if (activeInstance === this) activeInstance = null
+        abandonMediaFocus()
         if (noisyRegistered) {
             runCatching { unregisterReceiver(noisyReceiver) }
             noisyRegistered = false

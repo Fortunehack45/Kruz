@@ -1,7 +1,6 @@
 import {
   BookmarkSimple,
   Broadcast,
-  CaretRight,
   ChartLineUp,
   Coins,
   Crown,
@@ -50,10 +49,10 @@ interface SideDrawerProps {
 /** X-style account sidebar in Kruz Breathe aesthetic. */
 export function SideDrawer({
   user,
-  campus,
+  campus: _campus,
   bookmarkedCount,
   availableNgnKobo: _availableNgnKobo,
-  rewardsActive = false,
+  rewardsActive: _rewardsActive = false,
   draftsScheduledCount = 0,
   theme,
   dataSaver,
@@ -119,14 +118,10 @@ export function SideDrawer({
 
           <button className="drawer-item" onClick={() => { onClose(); onOpenPremium(); }}>
             <span className="drawer-item-left"><Crown size={22} weight="regular" /> Premium</span>
-            <span className={`v11-tier-badge ${user.subscriptionTier?.startsWith('org_') ? 'gold' : ''}`}>
-              {user.subscriptionTier === 'free' ? 'Upgrade' : user.subscriptionTier?.startsWith('org_') ? 'Org' : 'Pro'}
-            </span>
           </button>
 
           <button className="drawer-item" onClick={() => { onClose(); (onOpenMonetization || onOpenCreatorStudio)(); }}>
             <span className="drawer-item-left"><Coins size={22} weight="regular" /> Monetization</span>
-            <span className="v11-tier-badge">{rewardsActive ? 'Active' : 'Earn'}</span>
           </button>
 
           <button className="drawer-item" onClick={() => { onClose(); onOpenCreatorStudio(); }}>
@@ -164,43 +159,41 @@ export function SideDrawer({
           {onOpenGames && (
             <button className="drawer-item" onClick={() => { onClose(); onOpenGames(); }}>
               <span className="drawer-item-left"><GameController size={22} weight="regular" /> Campus Games</span>
-              <span className="v11-tier-badge">Play</span>
             </button>
           )}
 
           <button className="drawer-item" onClick={() => { onClose(); onCycleCampus(); }}>
             <span className="drawer-item-left"><MapPin size={22} weight="regular" /> Campus</span>
-            <span
-              className="r-chip"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 3, height: 26, padding: '0 10px', fontSize: 12 }}
-            >
-              {campus}
-              <CaretRight size={11} weight="bold" />
-            </span>
-          </button>
-
-          <div className="drawer-divider" />
-
-          <button className="drawer-item secondary" onClick={() => { onClose(); onOpenSettings(); }}>
-            <span className="drawer-item-left"><GearSix size={20} weight="regular" /> Settings & Privacy</span>
           </button>
         </nav>
 
         <div className="drawer-footer">
-          <button
-            className="kruz-theme-pill"
-            onClick={onCycleTheme}
-            aria-label="Switch theme"
-            title={`Theme: ${theme === 'dark' ? 'Black' : theme === 'oled' ? 'Dim' : 'Light'}`}
-          >
-            <span className="kruz-theme-icon">
-              {theme === 'light' ? (
-                <Sun size={18} weight="regular" color="var(--ink-primary)" />
-              ) : (
-                <Moon size={18} weight="regular" color={theme === 'oled' ? 'var(--ink-secondary)' : 'var(--ink-primary)'} />
-              )}
-            </span>
-          </button>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+            <button
+              className="kruz-theme-pill"
+              onClick={onCycleTheme}
+              aria-label="Switch theme"
+              title={`Theme: ${theme === 'dark' ? 'Black' : theme === 'oled' ? 'Dim' : 'Light'}`}
+            >
+              <span className="kruz-theme-icon">
+                {theme === 'light' ? (
+                  <Sun size={18} weight="regular" color="var(--ink-primary)" />
+                ) : (
+                  <Moon size={18} weight="regular" color={theme === 'oled' ? 'var(--ink-secondary)' : 'var(--ink-primary)'} />
+                )}
+              </span>
+            </button>
+            <button
+              className="kruz-theme-pill"
+              onClick={() => { onClose(); onOpenSettings(); }}
+              aria-label="Settings and Privacy"
+              title="Settings & Privacy"
+            >
+              <span className="kruz-theme-icon">
+                <GearSix size={18} weight="regular" color="var(--ink-primary)" />
+              </span>
+            </button>
+          </div>
 
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-secondary)' }}>Data Saver</span>

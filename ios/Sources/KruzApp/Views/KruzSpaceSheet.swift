@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(MediaPlayer)
+import MediaPlayer
+#endif
 
 /// X-style Create / Schedule Space Sheet + Live Audio Space Room (`KruzRtcBridgeView` + Dynamic Island).
 struct KruzCreateSpaceSheet: View {
@@ -300,6 +303,7 @@ struct KruzSpaceRoomSheet: View {
                                     isSavingReplay = false
                                     Task { _ = await KruzBackendClient.shared.endSpace(spaceId: space.id) }
                                     KruzLiveActivityManager.shared.endSpace(spaceId: space.id)
+                                    clearSpaceNowPlaying()
                                     onEndOrLeave()
                                     dismiss()
                                 }
@@ -311,6 +315,7 @@ struct KruzSpaceRoomSheet: View {
                                 Task { _ = await KruzBackendClient.shared.leaveSpace(spaceId: space.id) }
                             }
                             KruzLiveActivityManager.shared.endSpace(spaceId: space.id)
+                            clearSpaceNowPlaying()
                             onEndOrLeave()
                             dismiss()
                         }
@@ -331,6 +336,8 @@ struct KruzSpaceRoomSheet: View {
         .background(palette.bgCanvas)
         .onAppear {
             KruzCallSessionCoordinator.shared.configureAudioSession(speakerOn: true)
+            registerSpaceRemoteCommands()
+            updateSpaceNowPlaying(listeners: space.listeners, isMutedNow: muted)
             KruzLiveActivityManager.shared.startOrUpdateSpace(
                 spaceId: space.id,
                 title: space.title,
@@ -345,6 +352,7 @@ struct KruzSpaceRoomSheet: View {
             Task { _ = await KruzBackendClient.shared.joinSpace(spaceId: space.id) }
         }
         .onChange(of: muted) { newMuted in
+            updateSpaceNowPlaying(listeners: space.listeners, isMutedNow: newMuted)
             KruzLiveActivityManager.shared.startOrUpdateSpace(
                 spaceId: space.id,
                 title: space.title,
@@ -358,6 +366,7 @@ struct KruzSpaceRoomSheet: View {
             )
         }
         .onChange(of: space.listeners) { newCount in
+            updateSpaceNowPlaying(listeners: newCount, isMutedNow: muted)
             KruzLiveActivityManager.shared.startOrUpdateSpace(
                 spaceId: space.id,
                 title: space.title,
@@ -370,5 +379,41 @@ struct KruzSpaceRoomSheet: View {
                 isHost: isHost
             )
         }
+    }
+
+    private func updateSpaceNowPlaying(listeners: Int, isMutedNow: Bool) {
+        #if canImport(MediaPlayer)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+            MPMediaItemPropertyTitle: space.title,
+            MPMediaItemPropertyArtist: "\(space.hostName) · \(listeners) listening\(isHost && isMutedNow ? " · Muted" : "")",
+            MPMediaItemPropertyAlbumTitle: "Kruz Spaces",
+            MPNowPlayingInfoPropertyIsLiveStream: true,
+            MPNowPlayingInfoPropertyPlaybackRate: 1.0,
+        ]
+        #endif
+    }
+
+    private func registerSpaceRemoteCommands() {
+        #if canImport(MediaPlayer)
+        let cc = MPRemoteCommandCenter.shared()
+        cc.togglePlayPauseCommand.removeTarget(nil)
+        cc.togglePlayPauseCommand.isEnabled = true
+        cc.togglePlayPauseCommand.addTarget { _ in
+            if isHost {
+                muted.toggle()
+                let nextMuted = muted
+                Task { _ = await KruzBackendClient.shared.setSpaceMute(spaceId: space.id, muted: nextMuted) }
+                updateSpaceNowPlaying(listeners: space.listeners, isMutedNow: nextMuted)
+            }
+            return .success
+        }
+        #endif
+    }
+
+    private func clearSpaceNowPlaying() {
+        #if canImport(MediaPlayer)
+        MPRemoteCommandCenter.shared().togglePlayPauseCommand.removeTarget(nil)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        #endif
     }
 }

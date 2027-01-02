@@ -1296,7 +1296,7 @@ public struct KruzRootView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
                         drawerRow(icon: "person", title: "Profile") { showDrawer = false; viewingProfileHandle = nil; showProfile = true }
-                        drawerRow(icon: "checkmark.seal", title: "Premium", trailing: profile.tier.label, trailingColor: palette.brand) {
+                        drawerRow(icon: "checkmark.seal", title: "Premium") {
                             showDrawer = false; showPremium = true
                         }
                         drawerRow(icon: "chart.line.uptrend.xyaxis", title: "Creator Studio") {
@@ -1324,12 +1324,8 @@ public struct KruzRootView: View {
                         drawerRow(icon: "person.3", title: "Squads") {
                             showDrawer = false; showProfile = false; activeTab = .squads
                         }
-                        drawerRow(icon: "mappin.and.ellipse", title: "Campus", trailing: "\(campus) ›") {
+                        drawerRow(icon: "mappin.and.ellipse", title: "Campus") {
                             showDrawer = false; showCampusPicker = true
-                        }
-                        Divider().overlay(palette.borderHairline)
-                        drawerRow(icon: "gearshape", title: "Settings & Privacy") {
-                            showDrawer = false; showSettings = true
                         }
                     }
                     .padding(.horizontal, 22)
@@ -1338,19 +1334,34 @@ public struct KruzRootView: View {
 
                 Divider().overlay(palette.borderHairline)
                 HStack {
-                    Button {
-                        let all = KruzThemeMode.allCases
-                        let idx = (all.firstIndex(of: themeMode) ?? 0) + 1
-                        withAnimation(.easeInOut(duration: 0.15)) { themeMode = all[idx % all.count] }
-                        showToast("Theme: \(themeMode.rawValue)")
-                    } label: {
-                        Image(systemName: themeMode == .light ? "sun.max" : "moon")
-                            .font(.system(size: 16))
-                            .foregroundColor(palette.inkPrimary)
-                            .frame(width: 36, height: 36)
-                            .background(Circle().fill(palette.bgCard))
+                    HStack(spacing: 10) {
+                        Button {
+                            let all = KruzThemeMode.allCases
+                            let idx = (all.firstIndex(of: themeMode) ?? 0) + 1
+                            withAnimation(.easeInOut(duration: 0.15)) { themeMode = all[idx % all.count] }
+                            showToast("Theme: \(themeMode.rawValue)")
+                        } label: {
+                            Image(systemName: themeMode == .light ? "sun.max" : "moon")
+                                .font(.system(size: 16))
+                                .foregroundColor(palette.inkPrimary)
+                                .frame(width: 36, height: 36)
+                                .background(Circle().fill(palette.bgCard))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            showDrawer = false
+                            showSettings = true
+                        } label: {
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 16))
+                                .foregroundColor(palette.inkPrimary)
+                                .frame(width: 36, height: 36)
+                                .background(Circle().fill(palette.bgCard))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Settings and Privacy")
                     }
-                    .buttonStyle(.plain)
 
                     Spacer()
                     HStack(spacing: 8) {

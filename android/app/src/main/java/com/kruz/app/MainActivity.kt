@@ -11328,21 +11328,11 @@ fun KruzAppRoot(
                                         profileInitialConnectionsTab = null
                                         showProfile = true
                                     }
-                                    DrawerMenuRow(
-                                        KruzIcons.Crown,
-                                        "Premium",
-                                        meta = if (subscriptionTier == SubscriptionTier.FREE) "Upgrade" else if (subscriptionTier.isOrg) "Org" else "Pro",
-                                        pillMeta = true,
-                                    ) {
+                                    DrawerMenuRow(KruzIcons.Crown, "Premium") {
                                         scope.launch { drawerState.close() }
                                         activeSheet = "premium"
                                     }
-                                    DrawerMenuRow(
-                                        KruzIcons.Coins,
-                                        "Monetization",
-                                        meta = if (monetizationStatus?.rewardsEnabled == true) "Active" else "Earn",
-                                        pillMeta = true,
-                                    ) {
+                                    DrawerMenuRow(KruzIcons.Coins, "Monetization") {
                                         scope.launch { drawerState.close() }
                                         activeSheet = "creator_studio"
                                     }
@@ -11403,33 +11393,13 @@ fun KruzAppRoot(
                                         activeTab = KruzTab.PULSE
                                         expandSpacesNonce += 1
                                     }
-                                    DrawerMenuRow(
-                                        KruzIcons.Crown,
-                                        "Campus Games",
-                                        meta = "Play",
-                                        pillMeta = true,
-                                    ) {
+                                    DrawerMenuRow(KruzIcons.Crown, "Campus Games") {
                                         scope.launch { drawerState.close() }
                                         showGamesHub = true
                                     }
-                                    DrawerMenuRow(
-                                        KruzIcons.MapPin,
-                                        "Campus",
-                                        meta = campus,
-                                        pillMeta = true,
-                                    ) {
+                                    DrawerMenuRow(KruzIcons.MapPin, "Campus") {
                                         scope.launch { drawerState.close() }
                                         showCampusPicker = true
-                                    }
-
-                                    HorizontalDivider(
-                                        color = palette.borderHairline,
-                                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 2.dp),
-                                    )
-
-                                    DrawerMenuRow(KruzIcons.GearSix, "Settings & Privacy", isSecondary = true) {
-                                        scope.launch { drawerState.close() }
-                                        activeSheet = "settings"
                                     }
                                 }
 
@@ -11439,15 +11409,38 @@ fun KruzAppRoot(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    KruzThemeToggleButton(
-                                        themeMode = themeMode,
-                                        onCycle = {
-                                            val modes = KruzThemeMode.entries
-                                            themeMode = modes[(modes.indexOf(themeMode) + 1) % modes.size]
-                                            saveDeviceTheme(ctx, themeMode)
-                                            showToast("Theme: ${themeMode.label}")
-                                        },
-                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        KruzThemeToggleButton(
+                                            themeMode = themeMode,
+                                            onCycle = {
+                                                val modes = KruzThemeMode.entries
+                                                themeMode = modes[(modes.indexOf(themeMode) + 1) % modes.size]
+                                                saveDeviceTheme(ctx, themeMode)
+                                                showToast("Theme: ${themeMode.label}")
+                                            },
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.bgCard)
+                                                .clickable {
+                                                    scope.launch { drawerState.close() }
+                                                    activeSheet = "settings"
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = KruzIcons.GearSix,
+                                                contentDescription = "Settings & Privacy",
+                                                tint = palette.inkPrimary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
 
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Text("Data Saver", color = palette.inkSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -11670,37 +11663,6 @@ fun KruzAppRoot(
                     }
                 }
             }
-            val islandLiveSpace = activeSpace?.takeIf { !spaceExpanded }
-            val islandReplaySpace = com.kruz.app.media.KruzSpaceReplayEngine.activeSpace?.takeIf { !com.kruz.app.media.KruzSpaceReplayEngine.sheetExpanded }
-            val islandShow = curAuthStage == null && !pipHostState.isInPipMode && liveNotifBanner == null && (islandLiveSpace != null || islandReplaySpace != null)
-            KruzSpaceDynamicIslandPill(
-                visible = islandShow,
-                liveSpace = islandLiveSpace,
-                replaySpace = islandReplaySpace,
-                replayPlaying = com.kruz.app.media.KruzSpaceReplayEngine.isPlaying,
-                replayProgressPct = run {
-                    val eng = com.kruz.app.media.KruzSpaceReplayEngine
-                    if (eng.durationMs > 0L) ((eng.positionMs.toFloat() / eng.durationMs.toFloat()) * 100f).toInt().coerceIn(0, 100) else 0
-                },
-                canSpeak = spaceRoleIsStage,
-                isMuted = spaceSelfMuted,
-                brandColor = palette.brand,
-                onOpen = {
-                    if (islandLiveSpace != null) {
-                        spaceExpanded = true
-                    } else if (islandReplaySpace != null) {
-                        com.kruz.app.media.KruzSpaceReplayEngine.expand()
-                    }
-                },
-                onToggleMute = {
-                    islandLiveSpace?.let { sp ->
-                        com.kruz.app.push.KruzSpaceCapsuleBus.emitToggleMute(sp.id)
-                    }
-                },
-                onTogglePlayPause = {
-                    com.kruz.app.media.KruzSpaceReplayEngine.togglePlayPause(ctx)
-                },
-            )
             val toastBottomNavVisible = isCompact && curAuthStage == null && !isThreadOpen && !isChatRoomOpen && !imeOpen && !showProfile && !showCompose && !showSearch && openStoryIdx == null && !showStoryComposer && activeSheet == null && !anyShareSheetOpen && repostNoteReelId == null && repostSheetPulse == null && repostSheetSquad == null
             KruzToastBanner(
                 visible = !toastMsg.isNullOrBlank() && lastToastText.isNotBlank(),
@@ -11717,151 +11679,6 @@ fun KruzAppRoot(
                 KruzSplashOverlay(onFinished = { showColdLaunchSplash = false })
                 }
             }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BoxScope.KruzSpaceDynamicIslandPill(
-    visible: Boolean,
-    liveSpace: SpaceItem?,
-    replaySpace: SpaceItem?,
-    replayPlaying: Boolean,
-    replayProgressPct: Int,
-    canSpeak: Boolean,
-    isMuted: Boolean,
-    brandColor: Color,
-    onOpen: () -> Unit,
-    onToggleMute: () -> Unit,
-    onTogglePlayPause: () -> Unit,
-) {
-    val isLive = liveSpace != null
-    val activeTitle = liveSpace?.title?.ifBlank { "Live Space" }
-        ?: replaySpace?.title?.ifBlank { "Space Replay" }
-        ?: ""
-    val subLabel = if (isLive) {
-        "LIVE · ${(liveSpace?.listeners ?: 1).coerceAtLeast(1)}"
-    } else {
-        "REPLAY · ${replayProgressPct.coerceIn(0, 100)}%"
-    }
-    AnimatedVisibility(
-        visible = visible && activeTitle.isNotBlank(),
-        enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it },
-        exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { -it },
-        modifier = Modifier
-            .align(Alignment.TopCenter)
-            .statusBarsPadding()
-            .padding(top = 6.dp, start = 16.dp, end = 16.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .widthIn(min = 176.dp, max = 310.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color(0xFF0C0C0E))
-                .border(
-                    width = 1.dp,
-                    color = if (isLive && (!canSpeak || !isMuted)) brandColor.copy(alpha = 0.45f) else Color(0x2EFFFFFF),
-                    shape = RoundedCornerShape(999.dp),
-                )
-                .clickable(onClick = onOpen)
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(brandColor.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (isLive) KruzIcons.WaveformBold else KruzIcons.PlayFill,
-                    contentDescription = null,
-                    tint = brandColor,
-                    modifier = Modifier.size(12.dp),
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f, fill = false),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-            ) {
-                Text(
-                    text = activeTitle,
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 156.dp),
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(if (isLive && canSpeak && isMuted) Color(0xFFF59E0B) else brandColor),
-                    )
-                    Text(
-                        text = subLabel,
-                        color = Color(0xFFFF6E35),
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                    )
-                }
-            }
-            if (isLive && canSpeak) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(if (isMuted) Color(0x33F59E0B) else brandColor)
-                        .clickable(onClick = onToggleMute),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (isMuted) KruzIcons.MicrophoneSlashFill else KruzIcons.MicrophoneFill,
-                        contentDescription = if (isMuted) "Unmute" else "Mute",
-                        tint = if (isMuted) Color(0xFFFBBF24) else Color.White,
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
-            } else if (!isLive) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(brandColor)
-                        .clickable(onClick = onTogglePlayPause),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (replayPlaying) KruzIcons.PauseFill else KruzIcons.PlayFill,
-                        contentDescription = if (replayPlaying) "Pause" else "Play",
-                        tint = Color.White,
-                        modifier = Modifier.size(12.dp),
-                    )
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(brandColor.copy(alpha = 0.2f))
-                        .padding(horizontal = 7.dp, vertical = 3.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "LIVE",
-                        color = Color(0xFFFF6E35),
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                }
             }
         }
     }
