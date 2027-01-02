@@ -512,7 +512,7 @@ fun PulseFeedScreen(
                             space = activePost.space,
                             quotedPost = activePost.quotedPost,
                             postId = activePost.id,
-                            currentUserId = currentUserId,
+                            currentUserId = currentUserId.orEmpty(),
                             activeSpaceId = activeSpaceId,
                             likes = activePost.likes,
                             liked = activePost.liked,

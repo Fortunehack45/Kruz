@@ -5577,7 +5577,7 @@ fun KruzAppRoot(
                                                 uriString = imageUrl,
                                                 isVideo = false,
                                                 uploadLabel = "Uploading reply photo...",
-                                            ).getOrNull() ?: imageUrl
+                                            ) ?: imageUrl
                                         } else {
                                             imageUrl
                                         }

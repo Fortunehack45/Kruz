@@ -1007,7 +1007,12 @@ fun SquadsScreen(
                     commentGifEmojiTab = null
                 },
                 onSelectEmoji = { token ->
-                    commentDraftField = commentDraftField.insertAtCursor(token, autoLeadingSpace = false)
+                    commentDraftField = with(commentDraftField) {
+                        val s = selection.min.coerceIn(0, text.length)
+                        val e = selection.max.coerceIn(0, text.length)
+                        val next = text.substring(0, s) + token + text.substring(e)
+                        androidx.compose.ui.text.input.TextFieldValue(next, androidx.compose.ui.text.TextRange(s + token.length))
+                    }
                     commentGifEmojiTab = null
                 },
                 onDismiss = { commentGifEmojiTab = null },

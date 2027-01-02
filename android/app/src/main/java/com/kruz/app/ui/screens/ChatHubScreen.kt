@@ -47,6 +47,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import com.kruz.app.ui.components.KruzRichText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -847,7 +848,7 @@ fun ChatHubScreen(
         }
         LaunchedEffect(openThread?.id, messages.size) {
             val tid = openThread?.id ?: return@LaunchedEffect
-            if (messages.lastOrNull()?.fromMe == false) {
+            if (messages.lastOrNull()?.sender == "them") {
                 onMarkRead(tid)
             }
         }

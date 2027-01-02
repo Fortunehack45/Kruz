@@ -218,15 +218,15 @@ class KruzVoicePlayer(private val appContext: Context? = null) {
         runCatching {
             val mpFallback = MediaPlayer().apply {
                 setDataSource(url)
-                setOnPreparedListener { it.start(); isPlaying = true }
+                setOnPreparedListener { it.start(); this@KruzVoicePlayer.isPlaying = true }
                 setOnCompletionListener {
-                    isPlaying = false
+                    this@KruzVoicePlayer.isPlaying = false
                     if (activeId == msgId) activeId = null
                     activePlayers.remove(this@KruzVoicePlayer)
                     onFinished()
                 }
                 setOnErrorListener { _, _, _ ->
-                    isPlaying = false
+                    this@KruzVoicePlayer.isPlaying = false
                     if (activeId == msgId) activeId = null
                     activePlayers.remove(this@KruzVoicePlayer)
                     onFinished()

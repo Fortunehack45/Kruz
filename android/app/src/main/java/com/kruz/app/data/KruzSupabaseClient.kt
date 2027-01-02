@@ -4210,7 +4210,14 @@ object KruzSupabaseClient {
 
     suspend fun uploadCustomEmojiBytes(bytes: ByteArray, mimeType: String, filename: String): String? =
         withContext(Dispatchers.IO) {
-            val direct = runCatching { uploadMedia(bytes, mimeType, filename, "emojis").getOrNull() }.getOrNull()
+            val direct = runCatching {
+                uploadMedia(
+                    folder = "emojis",
+                    fileName = filename,
+                    bytes = bytes,
+                    contentType = mimeType,
+                )
+            }.getOrNull()
             if (!direct.isNullOrBlank()) return@withContext direct
             runCatching {
                 val token = accessToken?.takeIf { it.isNotBlank() } ?: return@runCatching null
