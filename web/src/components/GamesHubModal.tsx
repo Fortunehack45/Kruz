@@ -102,25 +102,43 @@ export function GamesHubModal({ campus, conversationId, opponentId, onOpenGame, 
           <>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               {KRUZ_GAMES.map((g) => (
-                <button
+                <div
                   key={g.id}
-                  type="button"
-                  disabled={Boolean(busyType)}
-                  onClick={() => void handleCreate(g.id)}
                   style={{
                     textAlign: 'left',
-                    padding: 18,
+                    padding: 16,
                     borderRadius: 18,
                     background: 'var(--bg-card)',
                     border: '1px solid var(--border-hairline)',
                     color: 'var(--ink-primary)',
-                    cursor: busyType ? 'wait' : 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
                   }}
                 >
-                  <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: g.accent, marginBottom: 12 }} />
-                  <div style={{ fontSize: 16, fontWeight: 800 }}>{g.label}</div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>{busyType === g.id ? 'Starting…' : g.tagline}</div>
-                </button>
+                  <div>
+                    <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: g.accent, marginBottom: 8 }} />
+                    <div style={{ fontSize: 16, fontWeight: 800 }}>{g.label}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>{busyType === g.id ? 'Starting…' : g.tagline}</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 'auto' }}>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyType)}
+                      onClick={() => void handleCreate(g.id)}
+                      style={{ flex: 1, height: 32, borderRadius: 999, background: '#FF4F04', color: '#FFFFFF', fontSize: 11.5, fontWeight: 800, border: 'none', cursor: busyType ? 'wait' : 'pointer' }}
+                    >
+                      Play Live
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenGame(`ai:${g.id}`)}
+                      style={{ height: 32, padding: '0 10px', borderRadius: 999, background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: 11.5, fontWeight: 800, border: '1px solid var(--border-hairline)', cursor: 'pointer' }}
+                    >
+                      vs AI
+                    </button>
+                  </div>
+                </div>
               ))}
             </div>
 

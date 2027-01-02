@@ -83,7 +83,8 @@ class KruzFirebaseMessagingService : FirebaseMessagingService() {
         // Only filter against active account's cached prefs when this push targets the active account.
         // Background saved accounts are already filtered server-side inside private.enqueue_kruz_notification.
         val targetsActiveAccount = recipientUid.isBlank() || recipientUid == activeUid
-        if (targetsActiveAccount) {
+        val isSecurityAlert = kind == "login_alert"
+        if (targetsActiveAccount && !isSecurityAlert) {
             val cachedPrefs = runCatching {
                 val np = KruzSupabaseClient.loadCachedProfile(applicationContext)?.optJSONObject("notification_preferences")
                 NotificationPrefs.fromJson(np)

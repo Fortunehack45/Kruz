@@ -127,37 +127,60 @@ public struct KruzSpaceLiveActivityWidget: Widget {
     public var body: some WidgetConfiguration {
         ActivityConfiguration(for: KruzSpaceAttributes.self) { context in
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Circle()
-                        .fill(KruzLiveColors.brand)
+                        .fill(context.state.isMuted && !context.state.isReplay ? Color.orange : KruzLiveColors.brand)
                         .frame(width: 8, height: 8)
                     Text(context.state.isReplay ? "REPLAY" : "LIVE SPACE")
                         .font(.system(size: 10.5, weight: .heavy))
                         .foregroundColor(KruzLiveColors.brand)
+                    if !context.state.isReplay {
+                        Text("·")
+                            .foregroundColor(.white.opacity(0.45))
+                        Text(context.state.startedAt, style: .timer)
+                            .font(.system(size: 11, weight: .bold).monospacedDigit())
+                            .foregroundColor(.white.opacity(0.85))
+                    }
                     Spacer()
-                    Text("\(context.state.listenersCount) listening")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.75))
+                    HStack(spacing: 4) {
+                        Image(systemName: "person.2.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("\(context.state.listenersCount)")
+                            .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+                    }
+                    .foregroundColor(.white.opacity(0.75))
                 }
-                HStack {
+                HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(context.attributes.title)
                             .font(.system(size: 14.5, weight: .bold))
                             .foregroundColor(.white)
                             .lineLimit(1)
-                        Text("\(context.attributes.hostName) · \(context.state.speakerLabel)")
+                        Text("\(context.attributes.hostName) · \(context.state.speakerLabel)\(!context.state.isReplay && context.state.isHost && context.state.isMuted ? " · Muted" : "")")
                             .font(.system(size: 12))
                             .foregroundColor(.white.opacity(0.72))
                             .lineLimit(1)
                     }
                     Spacer()
-                    if let toggleUrl = URL(string: "kruz://shortcut/space/\(context.attributes.spaceId)?action=toggle") {
-                        Link(destination: toggleUrl) {
-                            Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundColor(.white)
-                                .frame(width: 34, height: 34)
-                                .background(Circle().fill(KruzLiveColors.card))
+                    if context.state.isReplay {
+                        if let toggleUrl = URL(string: "kruz://shortcut/space/\(context.attributes.spaceId)?action=toggle") {
+                            Link(destination: toggleUrl) {
+                                Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 34, height: 34)
+                                    .background(Circle().fill(KruzLiveColors.card))
+                            }
+                        }
+                    } else if context.state.isHost {
+                        if let muteUrl = URL(string: "kruz://shortcut/space/\(context.attributes.spaceId)?action=mute") {
+                            Link(destination: muteUrl) {
+                                Image(systemName: context.state.isMuted ? "mic.slash.fill" : "mic.fill")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 34, height: 34)
+                                    .background(Circle().fill(context.state.isMuted ? Color.orange.opacity(0.85) : KruzLiveColors.card))
+                            }
                         }
                     }
                     if let stopUrl = URL(string: "kruz://shortcut/space/\(context.attributes.spaceId)?action=stop") {
@@ -183,54 +206,105 @@ public struct KruzSpaceLiveActivityWidget: Widget {
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 5) {
-                        Circle().fill(KruzLiveColors.brand).frame(width: 7, height: 7)
+                        Circle()
+                            .fill(context.state.isMuted && !context.state.isReplay ? Color.orange : KruzLiveColors.brand)
+                            .frame(width: 7, height: 7)
                         Text(context.state.isReplay ? "REPLAY" : "LIVE")
                             .font(.system(size: 11, weight: .heavy))
                             .foregroundColor(KruzLiveColors.brand)
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text("\(context.state.listenersCount)")
-                        .font(.system(size: 12, weight: .bold).monospacedDigit())
+                    if context.state.isReplay {
+                        HStack(spacing: 4) {
+                            Image(systemName: "person.2.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("\(context.state.listenersCount)")
+                                .font(.system(size: 12, weight: .bold).monospacedDigit())
+                        }
                         .foregroundColor(.white.opacity(0.85))
+                    } else {
+                        HStack(spacing: 5) {
+                            Image(systemName: "person.2.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("\(context.state.listenersCount)")
+                                .font(.system(size: 12, weight: .bold).monospacedDigit())
+                            Text(context.state.startedAt, style: .timer)
+                                .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+                                .foregroundColor(KruzLiveColors.emerald)
+                        }
+                        .foregroundColor(.white.opacity(0.85))
+                    }
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    Text(context.attributes.title)
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
+                    VStack(spacing: 2) {
+                        Text(context.attributes.title)
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                        Text("\(context.attributes.hostName) · \(context.state.speakerLabel)")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.white.opacity(0.7))
+                            .lineLimit(1)
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack(spacing: 10) {
-                        if let toggleUrl = URL(string: "kruz://shortcut/space/\(context.attributes.spaceId)?action=toggle") {
-                            Link(destination: toggleUrl) {
-                                Label(context.state.isPlaying ? "Pause" : "Play", systemImage: context.state.isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 32)
-                                    .background(Capsule().fill(KruzLiveColors.card))
-                            }
+                    VStack(spacing: 8) {
+                        if context.state.isReplay {
+                            ProgressView(value: min(1.0, max(0.0, context.state.progress)))
+                                .tint(KruzLiveColors.brand)
                         }
-                        if let stopUrl = URL(string: "kruz://shortcut/space/\(context.attributes.spaceId)?action=stop") {
-                            Link(destination: stopUrl) {
-                                Label("Leave", systemImage: "xmark")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 32)
-                                    .background(Capsule().fill(KruzLiveColors.brand))
+                        HStack(spacing: 10) {
+                            if context.state.isReplay {
+                                if let toggleUrl = URL(string: "kruz://shortcut/space/\(context.attributes.spaceId)?action=toggle") {
+                                    Link(destination: toggleUrl) {
+                                        Label(context.state.isPlaying ? "Pause" : "Play", systemImage: context.state.isPlaying ? "pause.fill" : "play.fill")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .frame(maxWidth: .infinity)
+                                            .frame(height: 32)
+                                            .background(Capsule().fill(KruzLiveColors.card))
+                                    }
+                                }
+                            } else if context.state.isHost {
+                                if let muteUrl = URL(string: "kruz://shortcut/space/\(context.attributes.spaceId)?action=mute") {
+                                    Link(destination: muteUrl) {
+                                        Label(context.state.isMuted ? "Unmute" : "Mute", systemImage: context.state.isMuted ? "mic.slash.fill" : "mic.fill")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .frame(maxWidth: .infinity)
+                                            .frame(height: 32)
+                                            .background(Capsule().fill(context.state.isMuted ? Color.orange.opacity(0.85) : KruzLiveColors.card))
+                                    }
+                                }
+                            }
+                            if let stopUrl = URL(string: "kruz://shortcut/space/\(context.attributes.spaceId)?action=stop") {
+                                Link(destination: stopUrl) {
+                                    Label(context.state.isReplay ? "Close" : "Leave", systemImage: "xmark")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 32)
+                                        .background(Capsule().fill(KruzLiveColors.brand))
+                                }
                             }
                         }
                     }
                 }
             } compactLeading: {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .foregroundColor(KruzLiveColors.brand)
+                Image(systemName: !context.state.isReplay && context.state.isMuted ? "mic.slash.fill" : "dot.radiowaves.left.and.right")
+                    .foregroundColor(!context.state.isReplay && context.state.isMuted ? .orange : KruzLiveColors.brand)
             } compactTrailing: {
-                Text(context.state.isReplay ? "\(Int(context.state.progress * 100))%" : "LIVE")
-                    .font(.system(size: 10.5, weight: .heavy))
-                    .foregroundColor(KruzLiveColors.brand)
+                if context.state.isReplay {
+                    Text("\(Int(min(1.0, max(0.0, context.state.progress)) * 100))%")
+                        .font(.system(size: 10.5, weight: .heavy).monospacedDigit())
+                        .foregroundColor(KruzLiveColors.brand)
+                } else {
+                    Text(context.state.startedAt, style: .timer)
+                        .font(.system(size: 10.5, weight: .heavy).monospacedDigit())
+                        .foregroundColor(KruzLiveColors.brand)
+                        .frame(maxWidth: 46)
+                }
             } minimal: {
                 Image(systemName: "dot.radiowaves.left.and.right")
                     .foregroundColor(KruzLiveColors.brand)

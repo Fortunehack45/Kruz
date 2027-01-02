@@ -400,14 +400,32 @@ export function NotificationsPage({
       );
     }
 
-    const isSystemAlert = n.type === 'verification' || n.type === 'affiliate' || n.type === 'system';
+    const stripDollarTicker = (s: string) => s.replace(/\$([A-Z0-9]{2,10})/g, '$1');
+    const formatGameBody = (raw: string) => {
+      const m = String(raw || '').trim().match(/^\[KRUZ_GAME:[0-9a-fA-F-]+:([a-z0-9_]+)\]$/);
+      if (!m) return stripDollarTicker(raw);
+      const gt = m[1].toLowerCase();
+      if (gt === 'chess') return 'Challenged you to a 3D Chess match';
+      if (gt === 'checkers') return 'Challenged you to Checkers';
+      if (gt === 'connect4') return 'Challenged you to Connect 4';
+      if (gt === 'tictactoe') return 'Challenged you to Tic-Tac-Toe';
+      return 'Sent a Campus Game challenge';
+    };
+    const isMarketSelfReceipt = n.type === 'market_trade' && (
+      !(n.actorHandle || '').trim() ||
+      n.title.toLowerCase().startsWith('you ') ||
+      (n.metadata && (n.metadata as Record<string, unknown>).is_self_receipt === true)
+    );
+    const isSystemAlert = n.type === 'verification' || n.type === 'affiliate' || n.type === 'system' || isMarketSelfReceipt;
     const canOpenActor = !isSystemAlert && Boolean(onOpenProfile && (n.actorHandle || '').trim());
-    const isFollowGeneric = n.type === 'follow' && n.title.trim().toLowerCase() === 'new follower';
+    const safeTitle = stripDollarTicker(n.title || '');
+    const safeBody = n.body ? formatGameBody(n.body) : '';
+    const isFollowGeneric = n.type === 'follow' && safeTitle.trim().toLowerCase() === 'new follower';
     const cleanTitle = isFollowGeneric
       ? ''
-      : n.actorName && n.title.toLowerCase().startsWith(n.actorName.toLowerCase())
-        ? n.title.slice(n.actorName.length).trim()
-        : n.title;
+      : n.actorName && safeTitle.toLowerCase().startsWith(n.actorName.toLowerCase())
+        ? safeTitle.slice(n.actorName.length).trim()
+        : safeTitle;
     const useGutter = !compact && ['suggested_post', 'suggested', 'post', 'like', 'comment_like', 'story_like', 'follow'].includes(n.type);
     const cfg = getTypeStyle(n.type, 19);
 
@@ -450,9 +468,9 @@ export function NotificationsPage({
         ) : (
           <div className="notif-avatar-wrap">
             <Avatar
-              initials={n.actorInitials}
-              color={n.actorColor}
-              src={n.actorAvatarUrl}
+              initials={isMarketSelfReceipt ? 'KZ' : n.actorInitials}
+              color={isMarketSelfReceipt ? '#22C55E' : n.actorColor}
+              src={isMarketSelfReceipt ? undefined : n.actorAvatarUrl}
               shape={n.actorIsSquare ? 'square' : 'circle'}
               size={compact ? 34 : useGutter ? 36 : 42}
             />
@@ -462,7 +480,7 @@ export function NotificationsPage({
 
         <div className="notif-copy">
           <div className="notif-line" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
-            <strong style={{ color: 'var(--ink-primary)' }}>{isSystemAlert ? (n.title || n.actorName) : n.actorName}</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>{isSystemAlert ? (safeTitle || n.actorName) : n.actorName}</strong>
             {!isSystemAlert && n.actorVerified && (
               <VerifiedSeal
                 size={12.5}
@@ -475,7 +493,7 @@ export function NotificationsPage({
             {!isSystemAlert && cleanTitle && <span style={{ color: 'var(--ink-secondary)' }}>{cleanTitle}</span>}
             {useGutter && <span className="notif-time">· {n.timeAgo}</span>}
           </div>
-          {n.body && <div className="notif-body">{n.body}</div>}
+          {safeBody && <div className="notif-body">{safeBody}</div>}
           {!useGutter && <div className="notif-time">{n.timeAgo}</div>}
         </div>
 

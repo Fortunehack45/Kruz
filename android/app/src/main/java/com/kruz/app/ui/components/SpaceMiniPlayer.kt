@@ -116,6 +116,7 @@ fun SpaceMiniPlayer(
     onStageRoleChange: (Boolean) -> Unit = {},
     onMicPermissionChange: (Boolean) -> Unit = {},
     manageRtcExternally: Boolean = false,
+    onOpenProfile: (String) -> Unit = {},
     onToast: (String) -> Unit,
 ) {
     val p = LocalKruzPalette.current
@@ -426,8 +427,10 @@ fun SpaceMiniPlayer(
         }
     }
 
-    // Sync live Space into Android system MediaSession dropdown notification
-    LaunchedEffect(space.id, space.title, totalListening, selfMuted, isRecordingAudio) {
+    val spaceStartedAtMs = remember(space.id) { System.currentTimeMillis() }
+
+    // Sync live Space into Android system MediaSession & Android 16 Live Updates / OEM Dynamic Island
+    LaunchedEffect(space.id, space.title, totalListening, selfMuted, isRecordingAudio, iAmOnStage, iAmHost) {
         com.kruz.app.media.KruzMediaSessionBridge.update(
             context = ctx,
             state = com.kruz.app.media.KruzNowPlayingState(
@@ -444,12 +447,33 @@ fun SpaceMiniPlayer(
             onPlayPause = { toggleMic() },
             onStop = { if (iAmHost) onEndSpace() else onLeave() },
         )
+        com.kruz.app.push.KruzLiveCapsuleHelper.startOrUpdateLiveSpace(
+            context = ctx,
+            spaceId = space.id,
+            title = space.title.ifBlank { "Live Space" },
+            hostName = space.hostName.ifBlank { "Host" },
+            listenersCount = totalListening,
+            isPlaying = true,
+            isReplay = false,
+            isMuted = selfMuted,
+            canSpeak = iAmOnStage,
+            startedAtMs = spaceStartedAtMs,
+            speakerLabel = if (iAmHost) "Hosting" else if (iAmOnStage) "On stage" else "Listening",
+        )
+    }
+    LaunchedEffect(space.id, iAmOnStage) {
+        com.kruz.app.push.KruzSpaceCapsuleBus.events.collect { ev ->
+            if (ev is com.kruz.app.push.KruzSpaceCapsuleEvent.ToggleMute && ev.spaceId == space.id && iAmOnStage) {
+                toggleMic()
+            }
+        }
     }
     DisposableEffect(space.id) {
         onDispose {
             endFallbackJob?.cancel()
             if (!manageRtcExternally) {
                 com.kruz.app.media.KruzMediaSessionBridge.clear(ctx, mediaId = "space:${space.id}")
+                com.kruz.app.push.KruzLiveCapsuleHelper.stopLiveSpace(ctx, space.id)
             }
         }
     }
@@ -677,7 +701,14 @@ fun SpaceMiniPlayer(
                                                 .weight(1f)
                                                 .clip(RoundedCornerShape(20.dp))
                                                 .background(p.bgSubtle)
-                                                .clickable(enabled = canManage) { modTarget = s }
+                                                .clickable(enabled = canManage || s.handle.isNotBlank()) {
+                                                    if (canManage) {
+                                                        modTarget = s
+                                                    } else if (s.handle.isNotBlank()) {
+                                                        onExpandedChange(false)
+                                                        onOpenProfile(s.handle)
+                                                    }
+                                                }
                                                 .padding(horizontal = 10.dp, vertical = 16.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(7.dp),
@@ -900,7 +931,14 @@ fun SpaceMiniPlayer(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(14.dp))
-                                                    .clickable(enabled = canInvite) { modTarget = lp }
+                                                    .clickable(enabled = canInvite || lp.handle.isNotBlank()) {
+                                                        if (canInvite) {
+                                                            modTarget = lp
+                                                        } else if (lp.handle.isNotBlank()) {
+                                                            onExpandedChange(false)
+                                                            onOpenProfile(lp.handle)
+                                                        }
+                                                    }
                                                     .padding(vertical = 6.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1153,15 +1191,30 @@ fun SpaceMiniPlayer(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.padding(bottom = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = tgt.handle.isNotBlank()) {
+                                    val h = tgt.handle
+                                    modTarget = null
+                                    onExpandedChange(false)
+                                    onOpenProfile(h)
+                                }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
                         ) {
                             KruzAvatar(tgt.initials, 0xFF2E323B, avatarUrl = tgt.avatarUrl, size = 44.dp, isSquare = tgt.isSquare)
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(tgt.name, color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
                                     if (tgt.verified) VerifiedBadge(size = 13.dp, isOrg = tgt.isOrg, isGov = tgt.isGov)
                                 }
                                 Text("@${tgt.handle} · ${tgt.role.replaceFirstChar { it.uppercase() }}", color = p.inkMuted, fontSize = 12.5.sp)
+                            }
+                            if (tgt.handle.isNotBlank()) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("Profile", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Icon(KruzIcons.CaretRightBold, contentDescription = "View profile", tint = p.inkMuted, modifier = Modifier.size(13.dp))
+                                }
                             }
                         }
 

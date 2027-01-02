@@ -118,7 +118,14 @@ export function isKingInCheck(state: ChessState, color: 'w' | 'b'): boolean {
   return isSquareAttacked(state, kIdx, color === 'w' ? 'b' : 'w');
 }
 
-function applyRaw(state: ChessState, from: number, to: number): ChessState {
+export function isChessPromotionMove(state: ChessState, from: number, to: number): boolean {
+  const p = state.board[from];
+  if (p === 'P' && Math.floor(to / 8) === 0) return true;
+  if (p === 'p' && Math.floor(to / 8) === 7) return true;
+  return false;
+}
+
+function applyRaw(state: ChessState, from: number, to: number, promotion: 'Q' | 'R' | 'B' | 'N' = 'Q'): ChessState {
   const board = [...state.board];
   const p = board[from];
   const castling = { ...state.castling };
@@ -137,9 +144,9 @@ function applyRaw(state: ChessState, from: number, to: number): ChessState {
   if (p === 'P' && Math.floor(from / 8) === 6 && Math.floor(to / 8) === 4) epSquare = from - 8;
   if (p === 'p' && Math.floor(from / 8) === 1 && Math.floor(to / 8) === 3) epSquare = from + 8;
 
-  // Promotion (auto-queen for crisp mobile play)
-  if (p === 'P' && Math.floor(to / 8) === 0) board[to] = 'Q';
-  if (p === 'p' && Math.floor(to / 8) === 7) board[to] = 'q';
+  // Promotion (selectable Q/R/B/N)
+  if (p === 'P' && Math.floor(to / 8) === 0) board[to] = promotion;
+  if (p === 'p' && Math.floor(to / 8) === 7) board[to] = promotion.toLowerCase() as ChessPiece;
 
   // Castling rook shift
   if (p === 'K' && from === 60 && to === 62) { board[61] = 'R'; board[63] = ''; }
@@ -173,7 +180,61 @@ export function hasAnyLegalChessMove(state: ChessState): boolean {
   return false;
 }
 
-export function applyChessMove(state: ChessState, from: number, to: number): {
+export function isInsufficientMaterial(board: ChessPiece[]): boolean {
+  const nonKing = board.filter((p) => p !== '' && p.toUpperCase() !== 'K');
+  if (nonKing.length === 0) return true;
+  if (nonKing.length === 1 && (nonKing[0].toUpperCase() === 'B' || nonKing[0].toUpperCase() === 'N')) return true;
+  if (nonKing.length === 2 && nonKing.every((p) => p.toUpperCase() === 'B')) {
+    const bIdx: number[] = [];
+    board.forEach((p, idx) => { if (p.toUpperCase() === 'B') bIdx.push(idx); });
+    if (bIdx.length === 2) {
+      const c1 = (Math.floor(bIdx[0] / 8) + (bIdx[0] % 8)) % 2;
+      const c2 = (Math.floor(bIdx[1] / 8) + (bIdx[1] % 8)) % 2;
+      if (c1 === c2) return true;
+    }
+  }
+  return false;
+}
+
+const PIECE_VALUES: Record<string, number> = { P: 1, N: 3, B: 3, R: 5, Q: 9, K: 0 };
+
+export function getCapturedChessPieces(board: ChessPiece[]): {
+  whiteCaptured: ChessPiece[]; // black pieces captured by white
+  blackCaptured: ChessPiece[]; // white pieces captured by black
+  materialDiff: number; // positive = white advantage
+} {
+  const startCounts: Record<string, number> = {
+    P: 8, N: 2, B: 2, R: 2, Q: 1,
+    p: 8, n: 2, b: 2, r: 2, q: 1,
+  };
+  const live: Record<string, number> = {};
+  for (const p of board) {
+    if (p) live[p] = (live[p] || 0) + 1;
+  }
+  const order = ['Q', 'R', 'B', 'N', 'P'];
+  const whiteCaptured: ChessPiece[] = [];
+  const blackCaptured: ChessPiece[] = [];
+  let whiteMat = 0;
+  let blackMat = 0;
+  for (const k of order) {
+    const wLive = live[k] || 0;
+    const bLive = live[k.toLowerCase()] || 0;
+    whiteMat += wLive * PIECE_VALUES[k];
+    blackMat += bLive * PIECE_VALUES[k];
+    const missW = Math.max(0, startCounts[k] - wLive);
+    const missB = Math.max(0, startCounts[k.toLowerCase()] - bLive);
+    for (let i = 0; i < missB; i++) whiteCaptured.push(k.toLowerCase() as ChessPiece);
+    for (let i = 0; i < missW; i++) blackCaptured.push(k as ChessPiece);
+  }
+  return { whiteCaptured, blackCaptured, materialDiff: whiteMat - blackMat };
+}
+
+export function applyChessMove(
+  state: ChessState,
+  from: number,
+  to: number,
+  promotion: 'Q' | 'R' | 'B' | 'N' = 'Q',
+): {
   next: ChessState;
   winner: 'w' | 'b' | null;
   isDraw: boolean;
@@ -181,7 +242,7 @@ export function applyChessMove(state: ChessState, from: number, to: number): {
 } | null {
   const legal = getLegalChessMoves(state, from);
   if (!legal.includes(to)) return null;
-  const next = applyRaw(state, from, to);
+  const next = applyRaw(state, from, to, promotion);
   const hasMoves = hasAnyLegalChessMove(next);
   if (!hasMoves) {
     if (isKingInCheck(next, next.turn)) {
@@ -189,5 +250,62 @@ export function applyChessMove(state: ChessState, from: number, to: number): {
     }
     return { next, winner: null, isDraw: true, reason: 'stalemate' };
   }
+  if (isInsufficientMaterial(next.board)) {
+    return { next, winner: null, isDraw: true, reason: 'insufficient_material' };
+  }
   return { next, winner: null, isDraw: false, reason: null };
+}
+
+function evaluateChessBoard(state: ChessState): number {
+  let score = 0;
+  for (let i = 0; i < 64; i++) {
+    const p = state.board[i];
+    if (!p) continue;
+    const upper = p.toUpperCase();
+    const base = PIECE_VALUES[upper] * 100;
+    const r = Math.floor(i / 8);
+    const c = i % 8;
+    const centerBonus = (3.5 - Math.abs(r - 3.5)) + (3.5 - Math.abs(c - 3.5));
+    const pawnAdv = upper === 'P' ? (isWhite(p) ? (6 - r) * 10 : (r - 1) * 10) : 0;
+    const pieceScore = base + centerBonus * (upper === 'P' || upper === 'N' ? 5 : 2) + pawnAdv;
+    score += isWhite(p) ? pieceScore : -pieceScore;
+  }
+  return score;
+}
+
+export function pickBestChessAiMove(state: ChessState): { from: number; to: number; promotion: 'Q' } | null {
+  const maximizing = state.turn === 'w';
+  const allMoves: { from: number; to: number; next: ChessState; score: number }[] = [];
+  for (let from = 0; from < 64; from++) {
+    if (!isColor(state.board[from], state.turn)) continue;
+    for (const to of getLegalChessMoves(state, from)) {
+      const next = applyRaw(state, from, to, 'Q');
+      let score = evaluateChessBoard(next);
+      // 1-ply reply lookahead (2-ply total, fast <25ms)
+      let bestReply = maximizing ? Infinity : -Infinity;
+      let hasReply = false;
+      for (let rf = 0; rf < 64; rf++) {
+        if (!isColor(next.board[rf], next.turn)) continue;
+        const rMoves = getLegalChessMoves(next, rf);
+        for (const rt of rMoves) {
+          hasReply = true;
+          const after = applyRaw(next, rf, rt, 'Q');
+          const ev = evaluateChessBoard(after);
+          if (maximizing ? ev < bestReply : ev > bestReply) bestReply = ev;
+        }
+      }
+      if (!hasReply) {
+        score = isKingInCheck(next, next.turn)
+          ? (maximizing ? 99999 : -99999)
+          : 0;
+      } else {
+        score = bestReply;
+      }
+      if (isKingInCheck(next, next.turn)) score += maximizing ? 18 : -18;
+      allMoves.push({ from, to, next, score: score + (Math.random() - 0.5) * 8 });
+    }
+  }
+  if (allMoves.length === 0) return null;
+  allMoves.sort((a, b) => (maximizing ? b.score - a.score : a.score - b.score));
+  return { from: allMoves[0].from, to: allMoves[0].to, promotion: 'Q' };
 }

@@ -46,19 +46,28 @@ public struct KruzSpaceAttributes: ActivityAttributes {
         public var isReplay: Bool
         public var progress: Double // 0.0...1.0 for replays
         public var speakerLabel: String
+        public var isMuted: Bool
+        public var isHost: Bool
+        public var startedAt: Date
 
         public init(
             listenersCount: Int = 1,
             isPlaying: Bool = true,
             isReplay: Bool = false,
             progress: Double = 0,
-            speakerLabel: String = "Host"
+            speakerLabel: String = "Host",
+            isMuted: Bool = false,
+            isHost: Bool = false,
+            startedAt: Date = Date()
         ) {
             self.listenersCount = listenersCount
             self.isPlaying = isPlaying
             self.isReplay = isReplay
             self.progress = progress
             self.speakerLabel = speakerLabel
+            self.isMuted = isMuted
+            self.isHost = isHost
+            self.startedAt = startedAt
         }
     }
 

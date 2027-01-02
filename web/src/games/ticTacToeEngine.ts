@@ -40,3 +40,50 @@ export function applyTicTacToeMove(state: TicTacToeState, index: number): {
     isDraw,
   };
 }
+
+function tttCheckWinner(cells: ('' | 'X' | 'O')[]): 'X' | 'O' | null {
+  for (const [a, b, c] of WIN_LINES) {
+    if (cells[a] && cells[a] === cells[b] && cells[a] === cells[c]) return cells[a] as 'X' | 'O';
+  }
+  return null;
+}
+
+function tttMinimax(cells: ('' | 'X' | 'O')[], turn: 'X' | 'O', ai: 'X' | 'O', depth: number): number {
+  const w = tttCheckWinner(cells);
+  if (w === ai) return 10 - depth;
+  if (w) return depth - 10;
+  if (cells.every((c) => c !== '')) return 0;
+  const opp: 'X' | 'O' = turn === 'X' ? 'O' : 'X';
+  let best = turn === ai ? -100 : 100;
+  for (let i = 0; i < 9; i++) {
+    if (cells[i] !== '') continue;
+    cells[i] = turn;
+    const score = tttMinimax(cells, opp, ai, depth + 1);
+    cells[i] = '';
+    best = turn === ai ? Math.max(best, score) : Math.min(best, score);
+  }
+  return best;
+}
+
+export function pickBestTicTacToeAiCell(state: TicTacToeState): number | null {
+  const ai = state.turn;
+  const opp: 'X' | 'O' = ai === 'X' ? 'O' : 'X';
+  const copy = [...state.cells];
+  let bestScore = -1000;
+  const candidates: number[] = [];
+  for (let i = 0; i < 9; i++) {
+    if (copy[i] !== '') continue;
+    copy[i] = ai;
+    const s = tttMinimax(copy, opp, ai, 0);
+    copy[i] = '';
+    if (s > bestScore) {
+      bestScore = s;
+      candidates.length = 0;
+      candidates.push(i);
+    } else if (s === bestScore) {
+      candidates.push(i);
+    }
+  }
+  if (candidates.length === 0) return null;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}

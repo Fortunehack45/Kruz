@@ -110,3 +110,19 @@ export function applyCheckersMove(state: CheckersState, from: number, to: number
   const winner = !oppHasPieces || oppMoves.length === 0 ? state.turn : null;
   return { next: nextState, winner };
 }
+
+export function pickBestCheckersAiMove(state: CheckersState): { from: number; to: number } | null {
+  const legal = getLegalCheckersMoves(state);
+  if (legal.length === 0) return null;
+  const scored = legal.map((m) => {
+    const tr = Math.floor(m.to / 8);
+    const tc = m.to % 8;
+    const isCap = m.captured !== undefined ? 40 : 0;
+    const promotes = (state.turn === 'r' && tr === 0) || (state.turn === 'b' && tr === 7) ? 30 : 0;
+    const center = (3.5 - Math.abs(tc - 3.5)) * 2;
+    const advance = state.turn === 'r' ? (7 - tr) : tr;
+    return { m, s: isCap + promotes + center + advance + Math.random() * 4 };
+  });
+  scored.sort((a, b) => b.s - a.s);
+  return { from: scored[0].m.from, to: scored[0].m.to };
+}

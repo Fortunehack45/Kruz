@@ -3954,6 +3954,15 @@ object KruzSupabaseClient {
         }.getOrNull()
     }
 
+    suspend fun restartGameSession(sessionId: String, initialBoard: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject()
+                .put("p_session_id", sessionId)
+                .put("p_initial_board", initialBoard)
+            JSONObject(rpc("restart_game_session", body).getOrNull().orEmpty().ifBlank { "{}" })
+        }.getOrNull()
+    }
+
     suspend fun getStoryStickerSummary(storyId: String, stickerId: String): JSONObject? = withContext(Dispatchers.IO) {
         runCatching {
             val body = JSONObject().put("p_story_id", storyId).put("p_sticker_id", stickerId)

@@ -531,6 +531,25 @@ struct NotificationsView: View {
         } else {
         let useGutter = !compact && ["suggested_post", "suggested", "post", "like", "comment_like", "story_like", "follow"].contains(n.type.lowercased())
         let cleanActorHandle = n.actorHandle.trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+        let isMarketSelf = n.type.lowercased() == "market_trade" && (cleanActorHandle.isEmpty || n.title.lowercased().hasPrefix("you "))
+        let safeTitle = n.title.replacingOccurrences(of: #"\$([A-Z0-9]{2,10})"#, with: "$1", options: .regularExpression)
+        let safeBody: String = {
+            let trimmed = n.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("[KRUZ_GAME:") && trimmed.hasSuffix("]") {
+                let inner = String(trimmed.dropFirst().dropLast())
+                let parts = inner.split(separator: ":")
+                if parts.count >= 3 {
+                    switch parts[2].lowercased() {
+                    case "chess": return "Challenged you to a 3D Chess match"
+                    case "checkers": return "Challenged you to Checkers"
+                    case "connect4": return "Challenged you to Connect 4"
+                    case "tictactoe": return "Challenged you to Tic-Tac-Toe"
+                    default: return "Sent a Campus Game challenge"
+                    }
+                }
+            }
+            return n.body.replacingOccurrences(of: #"\$([A-Z0-9]{2,10})"#, with: "$1", options: .regularExpression)
+        }()
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: useGutter ? 10 : 12) {
                 if useGutter {
@@ -541,7 +560,7 @@ struct NotificationsView: View {
                         .padding(.top, 5)
                 }
                 Button {
-                    if !cleanActorHandle.isEmpty {
+                    if !isMarketSelf && !cleanActorHandle.isEmpty {
                         onOpenProfile?(cleanActorHandle)
                     } else {
                         onSelectNotification(n)
@@ -549,11 +568,11 @@ struct NotificationsView: View {
                 } label: {
                     ZStack(alignment: .bottomTrailing) {
                         KruzAvatar(
-                            initials: n.actorInitials,
-                            colorHex: n.accentHex,
-                            avatarUrl: n.actorAvatarUrl,
+                            initials: isMarketSelf ? "KZ" : n.actorInitials,
+                            colorHex: isMarketSelf ? 0x22C55E : n.accentHex,
+                            avatarUrl: isMarketSelf ? nil : n.actorAvatarUrl,
                             size: compact ? 34 : (useGutter ? 36 : 42),
-                            isSquare: n.actorIsSquare
+                            isSquare: isMarketSelf ? false : n.actorIsSquare
                         )
                         if !useGutter {
                             Image(systemName: iconForType(n.type))
@@ -570,16 +589,16 @@ struct NotificationsView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
-                        Text(n.actorName.isEmpty ? n.title : "\(n.actorName) \(n.title)")
+                        Text(isMarketSelf || n.actorName.isEmpty ? safeTitle : "\(n.actorName) \(safeTitle)")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundColor(palette.inkPrimary)
                             .lineLimit(2)
-                        if n.actorVerified {
+                        if !isMarketSelf && n.actorVerified {
                             KruzVerifiedBadge(size: 12, isOrg: n.actorIsSquare, isGov: n.actorIsGov, palette: palette)
                         }
                     }
-                    if !n.body.isEmpty {
-                        Text(n.body)
+                    if !safeBody.isEmpty {
+                        Text(safeBody)
                             .font(.system(size: 13))
                             .foregroundColor(palette.inkSecondary)
                             .lineLimit(2)

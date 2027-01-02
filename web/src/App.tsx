@@ -5314,6 +5314,7 @@ export function App() {
                 setSpaces((prev) => prev.map((s) => (s.id === spaceId ? { ...s, audioUrl, durationSec } : s)));
                 setPosts((prev) => prev.map((p) => (p.space?.id === spaceId ? { ...p, space: { ...p.space, audioUrl, durationSec } } : p)));
               }}
+              onOpenProfile={(h) => openProfileByHandle(h)}
               onToast={showToast}
             />
           </Suspense>

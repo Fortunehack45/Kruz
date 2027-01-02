@@ -1855,6 +1855,15 @@ fun KruzAppRoot(
                         }
                     }
                 }
+                "space" -> {
+                    val sid = segs.getOrNull(1)?.trim().orEmpty()
+                    val replayEngine = com.kruz.app.media.KruzSpaceReplayEngine
+                    if (uri.getQueryParameter("replay") == "1" || (sid.isNotBlank() && replayEngine.activeSpace?.id == sid)) {
+                        replayEngine.expand()
+                    } else if (activeSpace != null) {
+                        spaceExpanded = true
+                    }
+                }
                 "wallet" -> {
                     walletInitialSection = if (uri.getQueryParameter("section") == "kz") "kz" else "cash"
                     activeSheet = "wallet"
@@ -1960,6 +1969,8 @@ fun KruzAppRoot(
                 else -> false
             }
             if (ok) {
+                com.kruz.app.push.KruzFirebaseMessagingService.trySyncFcmToken(ctx)
+                runCatching { KruzSupabaseClient.registerLoginSession(ctx, isNewLogin = true) }
                 val st = KruzSupabaseClient.fetchMyOnboardingState().getOrNull()
                 if (st != null && !st.onboardingCompleted) {
                     oauthOnboardingSeed = OAuthOnboardingSeed(
@@ -3937,7 +3948,8 @@ fun KruzAppRoot(
                         KruzSupabaseClient.optClean(it, "visitor_handle")
                             ?: KruzSupabaseClient.optClean(it, "follower_handle")
                     }.orEmpty()
-                    if (notifPrefs.pushEnabled && notifPrefs.allowsKind(rawKind)) {
+                    val isSecurityAlert = rawKind == "login_alert"
+                    if (isSecurityAlert || (notifPrefs.pushEnabled && notifPrefs.allowsKind(rawKind))) {
                         val instantItem = NotificationItem(
                             id = nId,
                             type = rawKind,
@@ -3949,7 +3961,7 @@ fun KruzAppRoot(
                                 "space", "live" -> "space"
                                 "post", "suggested_post", "suggested", "community_post", "campus", "community_join" -> "campus"
                                 "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward" -> "wallet"
-                                "verification", "affiliate", "account", "system" -> "account"
+                                "verification", "affiliate", "account", "login_alert", "system" -> "account"
                                 "message", "message_reaction", "pinned_message", "group_join", "call", "vibe" -> "chat"
                                 else -> "social"
                             },
@@ -3985,8 +3997,7 @@ fun KruzAppRoot(
                             liveNotifBanner = enriched
                         }
                         if (rawKind != "call" &&
-                            notifPrefs.pushEnabled &&
-                            notifPrefs.allowsKind(rawKind) &&
+                            (isSecurityAlert || (notifPrefs.pushEnabled && notifPrefs.allowsKind(rawKind))) &&
                             com.kruz.app.push.KruzNotificationHelper.shouldShowNotification(nId)
                         ) {
                             val dataMap = buildMap<String, String> {
@@ -4824,6 +4835,7 @@ fun KruzAppRoot(
                         spaceRtcConnected = false
                         spaceRtcSpeakingIds = emptySet()
                         com.kruz.app.media.KruzMediaSessionBridge.clear(ctx, mediaId = "space:${sp.id}")
+                        com.kruz.app.push.KruzLiveCapsuleHelper.stopLiveSpace(ctx, sp.id)
                         updateSpaceAcrossState(sp.id) { it.copy(status = "ended", listeners = 0) }
                         if (activeSpace?.id == sp.id) {
                             activeSpace = null
@@ -4872,6 +4884,7 @@ fun KruzAppRoot(
                         spaceRtcSpeakingIds = emptySet()
                         if (cur != null) {
                             com.kruz.app.media.KruzMediaSessionBridge.clear(ctx, mediaId = "space:${cur.id}")
+                            com.kruz.app.push.KruzLiveCapsuleHelper.stopLiveSpace(ctx, cur.id)
                         }
                         activeSpace = null
                         spaceExpanded = false
@@ -4880,6 +4893,49 @@ fun KruzAppRoot(
                                 KruzSupabaseClient.leaveSpace(cur.id).onSuccess { res ->
                                     val cnt = res.optInt("listeners_count", -1)
                                     if (cnt >= 0) updateSpaceAcrossState(cur.id) { it.copy(listeners = cnt) }
+                                }
+                            }
+                        }
+                    }
+                    LaunchedEffect(Unit) {
+                        com.kruz.app.push.KruzSpaceCapsuleBus.events.collect { ev ->
+                            when (ev) {
+                                is com.kruz.app.push.KruzSpaceCapsuleEvent.ToggleMute -> {
+                                    val cur = activeSpace
+                                    if (cur != null && cur.id == ev.spaceId && spaceRoleIsStage) {
+                                        val isHiddenFromMini = spaceExpanded.not() && (isFullBleed || isThreadOpen || isChatRoomOpen)
+                                        if (isHiddenFromMini) {
+                                            val next = !spaceSelfMuted
+                                            spaceSelfMuted = next
+                                            com.kruz.app.push.KruzLiveCapsuleHelper.startOrUpdateLiveSpace(
+                                                context = ctx,
+                                                spaceId = cur.id,
+                                                title = cur.title.ifBlank { "Live Space" },
+                                                hostName = cur.hostName.ifBlank { "Host" },
+                                                listenersCount = cur.listeners,
+                                                isPlaying = true,
+                                                isReplay = false,
+                                                isMuted = next,
+                                                canSpeak = true,
+                                                speakerLabel = if (cur.hostId == KruzSupabaseClient.currentUserId) "Hosting" else "On stage",
+                                            )
+                                            if (!isRobolectric && KruzSupabaseClient.isSignedIn && ev.spaceId.length == 36) {
+                                                scope.launch {
+                                                    KruzSupabaseClient.setSpaceMute(ev.spaceId, next)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                is com.kruz.app.push.KruzSpaceCapsuleEvent.TogglePlayPause -> {
+                                    com.kruz.app.media.KruzSpaceReplayEngine.togglePlayPause(ctx)
+                                }
+                                is com.kruz.app.push.KruzSpaceCapsuleEvent.LeaveSpace -> {
+                                    if (activeSpace?.id == ev.spaceId) {
+                                        handleLeaveSpace()
+                                    } else if (com.kruz.app.media.KruzSpaceReplayEngine.activeSpace?.id == ev.spaceId) {
+                                        com.kruz.app.media.KruzSpaceReplayEngine.stop(ctx)
+                                    }
                                 }
                             }
                         }
@@ -5825,6 +5881,11 @@ fun KruzAppRoot(
                                             onStageRoleChange = { spaceRoleIsStage = it },
                                             onMicPermissionChange = { spaceMicPermGranted = it },
                                             manageRtcExternally = true,
+                                            onOpenProfile = { h ->
+                                                spaceExpanded = false
+                                                profileHandle = h.trim().removePrefix("@")
+                                                showProfile = true
+                                            },
                                             onToast = ::showToast,
                                         )
                                     }
@@ -7129,6 +7190,11 @@ fun KruzAppRoot(
                             onStageRoleChange = { spaceRoleIsStage = it },
                             onMicPermissionChange = { spaceMicPermGranted = it },
                             manageRtcExternally = true,
+                            onOpenProfile = { h ->
+                                spaceExpanded = false
+                                profileHandle = h.trim().removePrefix("@")
+                                showProfile = true
+                            },
                             onToast = ::showToast,
                         )
                         }
@@ -11604,6 +11670,37 @@ fun KruzAppRoot(
                     }
                 }
             }
+            val islandLiveSpace = activeSpace?.takeIf { !spaceExpanded }
+            val islandReplaySpace = com.kruz.app.media.KruzSpaceReplayEngine.activeSpace?.takeIf { !com.kruz.app.media.KruzSpaceReplayEngine.sheetExpanded }
+            val islandShow = curAuthStage == null && !pipHostState.isInPipMode && liveNotifBanner == null && (islandLiveSpace != null || islandReplaySpace != null)
+            KruzSpaceDynamicIslandPill(
+                visible = islandShow,
+                liveSpace = islandLiveSpace,
+                replaySpace = islandReplaySpace,
+                replayPlaying = com.kruz.app.media.KruzSpaceReplayEngine.isPlaying,
+                replayProgressPct = run {
+                    val eng = com.kruz.app.media.KruzSpaceReplayEngine
+                    if (eng.durationMs > 0L) ((eng.positionMs.toFloat() / eng.durationMs.toFloat()) * 100f).toInt().coerceIn(0, 100) else 0
+                },
+                canSpeak = spaceRoleIsStage,
+                isMuted = spaceSelfMuted,
+                brandColor = palette.brand,
+                onOpen = {
+                    if (islandLiveSpace != null) {
+                        spaceExpanded = true
+                    } else if (islandReplaySpace != null) {
+                        com.kruz.app.media.KruzSpaceReplayEngine.expand()
+                    }
+                },
+                onToggleMute = {
+                    islandLiveSpace?.let { sp ->
+                        com.kruz.app.push.KruzSpaceCapsuleBus.emitToggleMute(sp.id)
+                    }
+                },
+                onTogglePlayPause = {
+                    com.kruz.app.media.KruzSpaceReplayEngine.togglePlayPause(ctx)
+                },
+            )
             val toastBottomNavVisible = isCompact && curAuthStage == null && !isThreadOpen && !isChatRoomOpen && !imeOpen && !showProfile && !showCompose && !showSearch && openStoryIdx == null && !showStoryComposer && activeSheet == null && !anyShareSheetOpen && repostNoteReelId == null && repostSheetPulse == null && repostSheetSquad == null
             KruzToastBanner(
                 visible = !toastMsg.isNullOrBlank() && lastToastText.isNotBlank(),
@@ -11620,6 +11717,151 @@ fun KruzAppRoot(
                 KruzSplashOverlay(onFinished = { showColdLaunchSplash = false })
                 }
             }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.KruzSpaceDynamicIslandPill(
+    visible: Boolean,
+    liveSpace: SpaceItem?,
+    replaySpace: SpaceItem?,
+    replayPlaying: Boolean,
+    replayProgressPct: Int,
+    canSpeak: Boolean,
+    isMuted: Boolean,
+    brandColor: Color,
+    onOpen: () -> Unit,
+    onToggleMute: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+) {
+    val isLive = liveSpace != null
+    val activeTitle = liveSpace?.title?.ifBlank { "Live Space" }
+        ?: replaySpace?.title?.ifBlank { "Space Replay" }
+        ?: ""
+    val subLabel = if (isLive) {
+        "LIVE · ${(liveSpace?.listeners ?: 1).coerceAtLeast(1)}"
+    } else {
+        "REPLAY · ${replayProgressPct.coerceIn(0, 100)}%"
+    }
+    AnimatedVisibility(
+        visible = visible && activeTitle.isNotBlank(),
+        enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it },
+        exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { -it },
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .statusBarsPadding()
+            .padding(top = 6.dp, start = 16.dp, end = 16.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .widthIn(min = 176.dp, max = 310.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0xFF0C0C0E))
+                .border(
+                    width = 1.dp,
+                    color = if (isLive && (!canSpeak || !isMuted)) brandColor.copy(alpha = 0.45f) else Color(0x2EFFFFFF),
+                    shape = RoundedCornerShape(999.dp),
+                )
+                .clickable(onClick = onOpen)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(brandColor.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isLive) KruzIcons.WaveformBold else KruzIcons.PlayFill,
+                    contentDescription = null,
+                    tint = brandColor,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                Text(
+                    text = activeTitle,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 156.dp),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(if (isLive && canSpeak && isMuted) Color(0xFFF59E0B) else brandColor),
+                    )
+                    Text(
+                        text = subLabel,
+                        color = Color(0xFFFF6E35),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (isLive && canSpeak) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(if (isMuted) Color(0x33F59E0B) else brandColor)
+                        .clickable(onClick = onToggleMute),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isMuted) KruzIcons.MicrophoneSlashFill else KruzIcons.MicrophoneFill,
+                        contentDescription = if (isMuted) "Unmute" else "Mute",
+                        tint = if (isMuted) Color(0xFFFBBF24) else Color.White,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            } else if (!isLive) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(brandColor)
+                        .clickable(onClick = onTogglePlayPause),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (replayPlaying) KruzIcons.PauseFill else KruzIcons.PlayFill,
+                        contentDescription = if (replayPlaying) "Pause" else "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(brandColor.copy(alpha = 0.2f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "LIVE",
+                        color = Color(0xFFFF6E35),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
             }
         }
     }

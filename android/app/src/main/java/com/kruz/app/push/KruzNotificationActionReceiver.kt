@@ -48,6 +48,22 @@ class KruzNotificationActionReceiver : BroadcastReceiver() {
                 KruzCallCapsuleBus.emitEndCall(callId)
             }
         }
+        val spaceId = intent.getStringExtra(KruzLiveCapsuleHelper.EXTRA_SPACE_ID).orEmpty()
+        if (action == KruzLiveCapsuleHelper.ACTION_SPACE_MUTE_TOGGLE) {
+            if (spaceId.isNotBlank()) KruzSpaceCapsuleBus.emitToggleMute(spaceId)
+            return
+        }
+        if (action == KruzLiveCapsuleHelper.ACTION_SPACE_PLAY_PAUSE) {
+            if (spaceId.isNotBlank()) KruzSpaceCapsuleBus.emitTogglePlayPause(spaceId)
+            return
+        }
+        if (action == KruzLiveCapsuleHelper.ACTION_SPACE_LEAVE) {
+            if (spaceId.isNotBlank()) {
+                KruzLiveCapsuleHelper.stopLiveSpace(appCtx, spaceId)
+                KruzSpaceCapsuleBus.emitLeaveSpace(spaceId)
+            }
+            return
+        }
 
         val pendingResult = goAsync()
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager

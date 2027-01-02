@@ -333,6 +333,16 @@ class KruzMediaPlaybackService : Service() {
 
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            when {
+                state.mediaId.startsWith("space:") -> {
+                    val sid = state.mediaId.removePrefix("space:")
+                    if (sid.isNotBlank()) data = android.net.Uri.parse("kruz://shortcut/space/${android.net.Uri.encode(sid)}")
+                }
+                state.mediaId.startsWith("replay:") -> {
+                    val sid = state.mediaId.removePrefix("replay:")
+                    if (sid.isNotBlank()) data = android.net.Uri.parse("kruz://shortcut/space/${android.net.Uri.encode(sid)}?replay=1")
+                }
+            }
         }
         val contentPi = PendingIntent.getActivity(
             this,

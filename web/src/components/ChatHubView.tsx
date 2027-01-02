@@ -3010,7 +3010,12 @@ export function ChatHubView({
                         </div>
                       </div>
                       <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.4 }}>
-                        {req.last_message_body}
+                        {(() => {
+                          const gm = parseGameInviteMarker(req.last_message_body || '');
+                          if (!gm) return req.last_message_body;
+                          const label = KRUZ_GAMES.find((g) => g.id === gm.gameType)?.label || 'Campus Game';
+                          return `Challenged you to ${label}`;
+                        })()}
                       </div>
                       <div style={{ display: 'flex', gap: 8 }}>
                         <button

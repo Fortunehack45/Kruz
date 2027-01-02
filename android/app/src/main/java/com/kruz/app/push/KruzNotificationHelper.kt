@@ -124,8 +124,23 @@ object KruzNotificationHelper {
     fun channelForKind(kind: String): String = when (kind.lowercase()) {
         "call" -> CHANNEL_CALLS
         "message", "message_reaction", "pinned_message", "group_join" -> CHANNEL_MESSAGES
-        "verification", "affiliate", "account", "tip", "transfer", "subscribe", "withdrawal", "kz_reward", "market_trade" -> CHANNEL_ACCOUNT
+        "verification", "affiliate", "account", "login_alert", "tip", "transfer", "subscribe", "withdrawal", "kz_reward", "market_trade" -> CHANNEL_ACCOUNT
         else -> CHANNEL_SOCIAL
+    }
+
+    private val GAME_MARKER_REGEX = Regex("^\\[KRUZ_GAME:([0-9a-fA-F-]+):([a-z0-9_]+)\\]$")
+    private val TICKER_DOLLAR_REGEX = Regex("\\$([A-Z0-9]{2,10})")
+
+    fun sanitizeGameBody(raw: String): String {
+        val trimmed = raw.trim()
+        val m = GAME_MARKER_REGEX.matchEntire(trimmed) ?: return raw.replace(TICKER_DOLLAR_REGEX, "$1")
+        return when (m.groupValues[2].lowercase()) {
+            "chess" -> "Challenged you to a 3D Chess match"
+            "checkers" -> "Challenged you to Checkers"
+            "connect4" -> "Challenged you to Connect 4"
+            "tictactoe" -> "Challenged you to Tic-Tac-Toe"
+            else -> "Sent a Campus Game challenge"
+        }
     }
 
     fun shouldShowNotification(notificationId: String): Boolean {
@@ -575,8 +590,8 @@ object KruzNotificationHelper {
     ): Notification {
         ensureChannels(context)
         val kind = data["kind"].orEmpty().lowercase()
-        val rawTitle = firstNonBlank(data["title"], "Kruz")
-        val rawBody = data["body"].orEmpty()
+        val rawTitle = sanitizeGameBody(firstNonBlank(data["title"], "Kruz"))
+        val rawBody = sanitizeGameBody(data["body"].orEmpty())
         val rawChannel = data["channel"].orEmpty()
         val resolvedChannel = when {
             rawChannel.isBlank() || rawChannel == "kruz_social" -> channelForKind(kind)
@@ -1056,6 +1071,35 @@ object KruzNotificationHelper {
                         android.R.drawable.ic_menu_view,
                         "View Post",
                         viewPi,
+                    ).build(),
+                )
+            }
+
+            "login_alert" -> {
+                builder.setPriority(NotificationCompat.PRIORITY_MAX)
+                builder.setCategory(NotificationCompat.CATEGORY_STATUS)
+                builder.setDefaults(NotificationCompat.DEFAULT_ALL)
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(rawBody.ifBlank { "A new sign-in was detected on your Kruz account." }))
+                val reviewPi = buildMainActivityPendingIntent(
+                    context = context,
+                    requestCode = ("review_login_${notifId}$acctSuffix").hashCode(),
+                    kind = "login_alert",
+                    targetTab = "settings",
+                    postId = postId,
+                    commentId = commentId,
+                    convId = convId,
+                    commSlug = commSlug,
+                    actorHandle = actorHandle,
+                    postKind = postKind,
+                    txType = txType,
+                    recipientUserId = recipientUid,
+                    recipientHandle = recipientHandle,
+                )
+                builder.addAction(
+                    NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_lock_lock,
+                        "Review Devices",
+                        reviewPi,
                     ).build(),
                 )
             }

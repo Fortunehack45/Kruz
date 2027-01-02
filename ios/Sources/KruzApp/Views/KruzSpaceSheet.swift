@@ -93,13 +93,13 @@ struct KruzCreateSpaceSheet: View {
 struct KruzSpaceRoomSheet: View {
     let palette: KruzPalette
     @Binding var space: SpaceItem
+    @Binding var muted: Bool
     let currentUserId: String
     let displayName: String
     let onEndOrLeave: () -> Void
     let onToast: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    @State private var muted = false
     @State private var handRaised = false
     @State private var chatDraft = ""
     @State private var messages: [(id: String, author: String, text: String)] = []
@@ -330,6 +330,7 @@ struct KruzSpaceRoomSheet: View {
         }
         .background(palette.bgCanvas)
         .onAppear {
+            KruzCallSessionCoordinator.shared.configureAudioSession(speakerOn: true)
             KruzLiveActivityManager.shared.startOrUpdateSpace(
                 spaceId: space.id,
                 title: space.title,
@@ -337,9 +338,37 @@ struct KruzSpaceRoomSheet: View {
                 listenersCount: space.listeners,
                 isPlaying: true,
                 isReplay: false,
-                speakerLabel: isHost ? "Hosting" : "Listening"
+                speakerLabel: isHost ? "Hosting" : "Listening",
+                isMuted: muted,
+                isHost: isHost
             )
             Task { _ = await KruzBackendClient.shared.joinSpace(spaceId: space.id) }
+        }
+        .onChange(of: muted) { newMuted in
+            KruzLiveActivityManager.shared.startOrUpdateSpace(
+                spaceId: space.id,
+                title: space.title,
+                hostName: space.hostName,
+                listenersCount: space.listeners,
+                isPlaying: true,
+                isReplay: false,
+                speakerLabel: isHost ? "Hosting" : "Listening",
+                isMuted: newMuted,
+                isHost: isHost
+            )
+        }
+        .onChange(of: space.listeners) { newCount in
+            KruzLiveActivityManager.shared.startOrUpdateSpace(
+                spaceId: space.id,
+                title: space.title,
+                hostName: space.hostName,
+                listenersCount: newCount,
+                isPlaying: true,
+                isReplay: false,
+                speakerLabel: isHost ? "Hosting" : "Listening",
+                isMuted: muted,
+                isHost: isHost
+            )
         }
     }
 }

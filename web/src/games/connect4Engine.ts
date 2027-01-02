@@ -7,10 +7,11 @@ export interface Connect4State {
   turn: 1 | 2;
   winCells?: number[] | null;
   isDraw?: boolean;
+  lastDrop?: [number, number] | null;
 }
 
 export function createConnect4State(): Connect4State {
-  return { grid: Array(C4_ROWS * C4_COLS).fill(0), turn: 1, winCells: null, isDraw: false };
+  return { grid: Array(C4_ROWS * C4_COLS).fill(0), turn: 1, winCells: null, isDraw: false, lastDrop: null };
 }
 
 export function applyConnect4Move(state: Connect4State, col: number): {
@@ -54,9 +55,39 @@ export function applyConnect4Move(state: Connect4State, col: number): {
   const winner = winCells ? player : null;
   const isDraw = !winner && grid.every((c) => c !== 0);
   return {
-    next: { grid, turn: player === 1 ? 2 : 1, winCells, isDraw },
+    next: { grid, turn: player === 1 ? 2 : 1, winCells, isDraw, lastDrop: [targetRow, col] },
     row: targetRow,
     winner,
     isDraw,
   };
+}
+
+export function pickBestConnect4AiCol(state: Connect4State): number | null {
+  const validCols: number[] = [];
+  for (let c = 0; c < C4_COLS; c++) {
+    if (state.grid[c] === 0) validCols.push(c);
+  }
+  if (validCols.length === 0) return null;
+  const me = state.turn;
+  const opp: 1 | 2 = me === 1 ? 2 : 1;
+  // Immediate win
+  for (const c of validCols) {
+    const res = applyConnect4Move(state, c);
+    if (res?.winner === me) return c;
+  }
+  // Immediate block
+  for (const c of validCols) {
+    const oppRes = applyConnect4Move({ ...state, turn: opp, winCells: null, isDraw: false }, c);
+    if (oppRes?.winner === opp) return c;
+  }
+  // Prefer center columns without giving opponent immediate win above
+  const safe = validCols.filter((c) => {
+    const res = applyConnect4Move(state, c);
+    if (!res) return false;
+    const oppWin = applyConnect4Move({ ...res.next, turn: opp, winCells: null, isDraw: false }, c);
+    return oppWin?.winner !== opp;
+  });
+  const pool = safe.length > 0 ? safe : validCols;
+  pool.sort((a, b) => Math.abs(a - 3) - Math.abs(b - 3) + (Math.random() - 0.5) * 0.6);
+  return pool[0];
 }

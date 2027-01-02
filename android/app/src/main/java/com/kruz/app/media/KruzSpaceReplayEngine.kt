@@ -523,8 +523,14 @@ object KruzSpaceReplayEngine {
         errorMessage = null
         if (ctx != null) {
             KruzMediaSessionBridge.clear(ctx, mediaId = oldId?.let { "replay:$it" })
+            if (!oldId.isNullOrBlank()) {
+                com.kruz.app.push.KruzLiveCapsuleHelper.stopLiveSpace(ctx, oldId)
+            }
         }
+        lastCapsuleKey = ""
     }
+
+    private var lastCapsuleKey: String = ""
 
     private fun applySpeed(mp: MediaPlayer, speed: Float) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -609,6 +615,23 @@ object KruzSpaceReplayEngine {
             onSkipBy = { delta -> skipBy(ctx, delta) },
             onStop = { stop(ctx) },
         )
+        val pct = if (durationMs > 0L) ((positionMs * 100L) / durationMs).toInt().coerceIn(0, 100) else 0
+        val capKey = "${sp.id}|$isPlaying|$pct"
+        if (capKey != lastCapsuleKey) {
+            lastCapsuleKey = capKey
+            com.kruz.app.push.KruzLiveCapsuleHelper.startOrUpdateLiveSpace(
+                context = ctx,
+                spaceId = sp.id,
+                title = sp.title.ifBlank { "Kruz Space Replay" },
+                hostName = sp.hostName.ifBlank { "Host" },
+                listenersCount = sp.listeners,
+                isPlaying = isPlaying,
+                isReplay = true,
+                isMuted = false,
+                canSpeak = false,
+                progressPct = pct,
+            )
+        }
     }
 
     private fun fetchOrGetCachedAudio(ctx: Context, urlStr: String): File? {

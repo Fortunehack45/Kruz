@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Broadcast,
   CaretDown,
+  CaretRight,
   HandPalm,
   Microphone,
   MicrophoneSlash,
@@ -36,6 +37,7 @@ interface SpaceMiniPlayerProps {
   onLeave: () => void;
   onEndSpace?: () => void;
   onRecordingSaved?: (spaceId: string, audioUrl: string, durationSec?: number) => void;
+  onOpenProfile?: (handle: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -57,6 +59,7 @@ export function SpaceMiniPlayer({
   onLeave,
   onEndSpace,
   onRecordingSaved,
+  onOpenProfile,
   onToast,
 }: SpaceMiniPlayerProps) {
   const [expanded, setExpanded] = useState(initialExpanded);
@@ -532,8 +535,14 @@ export function SpaceMiniPlayer({
                   <button
                     key={s.userId}
                     type="button"
-                    disabled={!canManage}
-                    onClick={() => canManage && setModTarget(s)}
+                    disabled={!canManage && !s.handle}
+                    onClick={() => {
+                      if (canManage) setModTarget(s);
+                      else if (s.handle) {
+                        setExpanded(false);
+                        onOpenProfile?.(s.handle);
+                      }
+                    }}
                     className="space-speaker-tile"
                     style={{
                       border: 'none',
@@ -635,8 +644,14 @@ export function SpaceMiniPlayer({
                     <button
                       key={lp.userId}
                       type="button"
-                      disabled={!canInvite}
-                      onClick={() => canInvite && setModTarget(lp)}
+                      disabled={!canInvite && !lp.handle}
+                      onClick={() => {
+                        if (canInvite) setModTarget(lp);
+                        else if (lp.handle) {
+                          setExpanded(false);
+                          onOpenProfile?.(lp.handle);
+                        }
+                      }}
                       style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '6px 2px', cursor: canInvite ? 'pointer' : 'default' }}
                     >
                       <div style={{ position: 'relative' }}>
@@ -769,13 +784,40 @@ export function SpaceMiniPlayer({
               onClick={(e) => e.stopPropagation()}
               style={{ width: '100%', maxWidth: 460, padding: '18px 20px 24px', display: 'flex', flexDirection: 'column', gap: 10, borderRadius: '24px 24px 0 0' }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 4 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!modTarget.handle) return;
+                  const h = modTarget.handle;
+                  setModTarget(null);
+                  setExpanded(false);
+                  onOpenProfile?.(h);
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 12,
+                  marginBottom: 4,
+                  width: '100%',
+                  padding: '6px 4px',
+                  borderRadius: 14,
+                  background: 'transparent',
+                  border: 'none',
+                  textAlign: 'left',
+                  cursor: modTarget.handle ? 'pointer' : 'default',
+                }}
+              >
                 <Avatar initials={modTarget.name.slice(0, 2).toUpperCase()} color="#2E323B" src={modTarget.avatarUrl} shape={modTarget.avatarShape} size={44} />
-                <div>
-                  <strong style={{ fontSize: 15.5, display: 'block' }}>{modTarget.name}</strong>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <strong style={{ fontSize: 15.5, display: 'block', color: 'var(--ink-primary)' }}>{modTarget.name}</strong>
                   <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{modTarget.handle} · {modTarget.role}</span>
                 </div>
-              </div>
+                {modTarget.handle && (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)' }}>
+                    Profile <CaretRight size={13} weight="bold" />
+                  </span>
+                )}
+              </button>
               {modTarget.role === 'listener' && (
                 <button
                   type="button"

@@ -3077,7 +3077,7 @@ fun ChatHubScreen(
                                         }
                                     }
                                     Text(
-                                        req.lastMessageBody,
+                                        com.kruz.app.push.KruzNotificationHelper.sanitizeGameBody(req.lastMessageBody),
                                         color = p.inkSecondary,
                                         fontSize = 13.5.sp,
                                         maxLines = 3,

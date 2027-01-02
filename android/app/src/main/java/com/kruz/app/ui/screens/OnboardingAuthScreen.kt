@@ -776,6 +776,8 @@ fun OnboardingAuthScreen(
                 stage = "login"
                 return@launch
             }
+            com.kruz.app.push.KruzFirebaseMessagingService.trySyncFcmToken(ctx)
+            runCatching { KruzSupabaseClient.registerLoginSession(ctx, isNewLogin = true) }
             var uploadedAvatarUrl: String? = null
             val avatarUri = pickedAvatarUri
             if (avatarUri != null) {
@@ -930,6 +932,8 @@ fun OnboardingAuthScreen(
                                 loginBusy = false
                                 return@launch
                             }
+                            com.kruz.app.push.KruzFirebaseMessagingService.trySyncFcmToken(ctx)
+                            runCatching { KruzSupabaseClient.registerLoginSession(ctx, isNewLogin = true) }
                             val uid = KruzSupabaseClient.currentUserId
                             val prof = if (!uid.isNullOrBlank()) {
                                 KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1").optJSONObject(0)

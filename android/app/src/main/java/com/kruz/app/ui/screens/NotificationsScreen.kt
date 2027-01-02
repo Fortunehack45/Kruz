@@ -676,11 +676,11 @@ private fun NotificationRow(
         val sessionId = meta?.optString("session_id").orEmpty()
         val deviceName = meta?.optString("device_name").orEmpty().ifBlank { "Unknown device" }
         val osLine = listOf(meta?.optString("os_name").orEmpty(), meta?.optString("os_version").orEmpty()).filter { it.isNotBlank() }.joinToString(" ")
-        val appBrowser = meta?.optString("app_or_browser").orEmpty()
+        val appBrowser = meta?.optString("browser_or_app").orEmpty().ifBlank { meta?.optString("app_or_browser").orEmpty() }
         val location = meta?.optString("location_label").orEmpty()
         val ip = meta?.optString("ip_address").orEmpty()
         val verifiedByUser = meta?.optBoolean("verified_by_user", false) == true
-        val resolvedStatus = meta?.optString("resolved_status").orEmpty()
+        val resolvedStatus = meta?.optString("resolution").orEmpty().ifBlank { meta?.optString("resolved_status").orEmpty() }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -729,7 +729,7 @@ private fun NotificationRow(
                 resolvedStatus == "revoked" -> {
                     Text("Device signed out", color = p.crimson, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
-                verifiedByUser || resolvedStatus == "verified" -> {
+                verifiedByUser || resolvedStatus == "verified" || resolvedStatus == "confirmed" -> {
                     Text("Confirmed as you", color = p.emerald, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
                 sessionId.isNotBlank() -> {
@@ -771,9 +771,16 @@ private fun NotificationRow(
         return
     }
     val (badgeBg, badgeIcon) = notificationCategoryStyle(n.type)
-    val isSystemAlert = n.type.lowercase() in setOf("verification", "affiliate", "account")
-    val isFollowWithGenericTitle = n.type.equals("follow", ignoreCase = true) && n.title.equals("New follower", ignoreCase = true)
-    val titleHasActor = n.actorName.isNotBlank() && n.title.startsWith(n.actorName, ignoreCase = true)
+    val isMarketSelfReceipt = n.type.equals("market_trade", ignoreCase = true) && (
+        n.actorHandle.isBlank() ||
+            n.title.startsWith("You ", ignoreCase = true) ||
+            n.metadataJson?.optBoolean("is_self_receipt", false) == true
+    )
+    val isSystemAlert = n.type.lowercase() in setOf("verification", "affiliate", "account") || isMarketSelfReceipt
+    val safeTitle = remember(n.title) { n.title.replace(Regex("\\$([A-Z0-9]{2,10})"), "$1") }
+    val safeBody = remember(n.body) { com.kruz.app.push.KruzNotificationHelper.sanitizeGameBody(n.body) }
+    val isFollowWithGenericTitle = n.type.equals("follow", ignoreCase = true) && safeTitle.equals("New follower", ignoreCase = true)
+    val titleHasActor = n.actorName.isNotBlank() && safeTitle.startsWith(n.actorName, ignoreCase = true)
     val useGutterStyle = !compact && n.type.lowercase() in setOf("suggested_post", "suggested", "post", "like", "comment_like", "story_like", "follow")
     val showVerified = !isSystemAlert && n.actorVerified
     val showAffiliate = !isSystemAlert && !n.affiliatedOrg.isNullOrBlank()
@@ -808,12 +815,12 @@ private fun NotificationRow(
                 },
             ) {
                 KruzAvatar(
-                    initials = n.actorInitials.ifBlank { "K" },
-                    colorHex = n.accentHex,
-                    drawableRes = n.avatarRes,
-                    avatarUrl = n.actorAvatarUrl,
+                    initials = if (isMarketSelfReceipt) "KZ" else n.actorInitials.ifBlank { "K" },
+                    colorHex = if (isMarketSelfReceipt) 0xFF22C55E else n.accentHex,
+                    drawableRes = if (isMarketSelfReceipt) null else n.avatarRes,
+                    avatarUrl = if (isMarketSelfReceipt) null else n.actorAvatarUrl,
                     size = if (compact) 34.dp else if (useGutterStyle) 36.dp else 42.dp,
-                    isSquare = n.actorIsSquare,
+                    isSquare = if (isMarketSelfReceipt) false else n.actorIsSquare,
                 )
                 if (!useGutterStyle) {
                     Box(
@@ -836,13 +843,13 @@ private fun NotificationRow(
                     when {
                         isSystemAlert -> {
                             withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
-                                append(n.title.ifBlank { n.actorName })
+                                append(safeTitle.ifBlank { n.actorName })
                             }
                         }
                         titleHasActor -> {
                             val actorEnd = n.actorName.length
                             withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
-                                append(n.title.substring(0, actorEnd))
+                                append(safeTitle.substring(0, actorEnd))
                             }
                             if (showVerified) {
                                 append("\u00A0")
@@ -853,7 +860,7 @@ private fun NotificationRow(
                                 appendInlineContent("a_badge", " ")
                             }
                             withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
-                                append(n.title.substring(actorEnd))
+                                append(safeTitle.substring(actorEnd))
                             }
                         }
                         isFollowWithGenericTitle -> {
@@ -881,9 +888,9 @@ private fun NotificationRow(
                                 append("\u00A0")
                                 appendInlineContent("a_badge", " ")
                             }
-                            if (n.title.isNotBlank()) {
+                            if (safeTitle.isNotBlank()) {
                                 append(" ")
-                                withStyle(SpanStyle(color = p.inkSecondary)) { append(n.title) }
+                                withStyle(SpanStyle(color = p.inkSecondary)) { append(safeTitle) }
                             }
                         }
                     }
@@ -901,9 +908,9 @@ private fun NotificationRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (n.body.isNotBlank()) {
+                if (safeBody.isNotBlank()) {
                     Text(
-                        n.body,
+                        safeBody,
                         color = p.inkSecondary,
                         fontSize = 13.5.sp,
                         lineHeight = 19.sp,

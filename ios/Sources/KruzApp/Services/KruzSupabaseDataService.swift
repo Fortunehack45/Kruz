@@ -1872,7 +1872,7 @@ public enum KruzSupabaseDataService {
             let handle = optStr(author, "handle") ?? "creator"
             let name = optStr(author, "display_name") ?? handle
             let tier = SubscriptionTier.parse(optStr(author, "account_tier"))
-            let ticker = optStr(row, "cashtag") ?? "$\(handle.prefix(6).uppercased())"
+            let ticker = (optStr(row, "cashtag") ?? "\(handle.prefix(6).uppercased())").replacingOccurrences(of: "$", with: "")
             let pos = positions[id]
             let media = parseMediaArray(row)
             return PostMarketAssetItem(

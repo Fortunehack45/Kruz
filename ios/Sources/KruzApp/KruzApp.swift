@@ -99,6 +99,7 @@ public struct KruzRootView: View {
     @State private var showSpaceRoom = false
     @State private var replaySpace: SpaceItem? = nil
     @State private var spacePlaying = true
+    @State private var spaceMuted = false
 
     @State private var activeMarketAsset: PostMarketAssetItem? = nil
     @State private var activePostAnalyticsId: String? = nil
@@ -871,11 +872,13 @@ public struct KruzRootView: View {
                                 get: { activeSpace ?? sp },
                                 set: { activeSpace = $0 }
                             ),
+                            muted: $spaceMuted,
                             currentUserId: KruzBackendClient.shared.currentUserId ?? "",
                             displayName: profile.displayName,
                             onEndOrLeave: {
                                 activeSpace = nil
                                 showSpaceRoom = false
+                                spaceMuted = false
                                 Task { await refreshHydration() }
                             },
                             onToast: showToast
@@ -1091,7 +1094,7 @@ public struct KruzRootView: View {
                         } else {
                             let newAsset = PostMarketAssetItem(
                                 id: "pm-\(p.id)",
-                                ticker: p.cashtag?.symbol ?? "$\(p.handle.prefix(6).uppercased())",
+                                ticker: p.cashtag?.symbol.replacingOccurrences(of: "$", with: "") ?? "\(p.handle.prefix(6).uppercased())",
                                 postSnippet: p.body,
                                 authorName: p.authorName,
                                 authorHandle: p.handle,
@@ -2140,6 +2143,27 @@ public struct KruzRootView: View {
                 KruzLiveActivityManager.shared.endSpace(spaceId: spaceId)
                 activeSpace = nil
                 showSpaceRoom = false
+                spaceMuted = false
+                return
+            } else if target.spaceAction == "mute" {
+                spaceMuted.toggle()
+                let nextMuted = spaceMuted
+                Task { _ = await KruzBackendClient.shared.setSpaceMute(spaceId: spaceId, muted: nextMuted) }
+                if let sp = activeSpace, sp.id == spaceId {
+                    let isHost = !(KruzBackendClient.shared.currentUserId ?? "").isEmpty && sp.hostId == KruzBackendClient.shared.currentUserId
+                    KruzLiveActivityManager.shared.startOrUpdateSpace(
+                        spaceId: sp.id,
+                        title: sp.title,
+                        hostName: sp.hostName,
+                        listenersCount: sp.listeners,
+                        isPlaying: true,
+                        isReplay: false,
+                        speakerLabel: isHost ? "Hosting" : "Listening",
+                        isMuted: nextMuted,
+                        isHost: isHost
+                    )
+                }
+                showToast(nextMuted ? "Space muted" : "Space mic on")
                 return
             } else if target.spaceAction == "toggle" {
                 spacePlaying.toggle()

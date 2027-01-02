@@ -15,12 +15,14 @@ public final class KruzLiveActivityManager {
     private var activeCallActivityId: String? = nil
     private var activeSpaceActivityId: String? = nil
     private var activeUploadActivityId: String? = nil
+    private var spaceStartedAtById: [String: Date] = [:]
     #endif
 
     private init() {}
 
     public func cleanupStaleActivities() {
         #if canImport(ActivityKit)
+        spaceStartedAtById.removeAll()
         if #available(iOS 16.2, *) {
             Task {
                 for act in Activity<KruzCallAttributes>.activities {
@@ -128,17 +130,25 @@ public final class KruzLiveActivityManager {
         isPlaying: Bool,
         isReplay: Bool,
         progress: Double = 0,
-        speakerLabel: String = "Host"
+        speakerLabel: String = "Host",
+        isMuted: Bool = false,
+        isHost: Bool = false,
+        startedAt: Date? = nil
     ) {
         #if canImport(ActivityKit)
         if #available(iOS 16.2, *) {
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+            let resolvedStart = startedAt ?? spaceStartedAtById[spaceId] ?? Date()
+            spaceStartedAtById[spaceId] = resolvedStart
             let state = KruzSpaceAttributes.ContentState(
                 listenersCount: max(1, listenersCount),
                 isPlaying: isPlaying,
                 isReplay: isReplay,
                 progress: min(1.0, max(0.0, progress)),
-                speakerLabel: speakerLabel
+                speakerLabel: speakerLabel,
+                isMuted: isMuted,
+                isHost: isHost,
+                startedAt: resolvedStart
             )
             if let existing = Activity<KruzSpaceAttributes>.activities.first(where: { $0.attributes.spaceId == spaceId }) {
                 Task {
@@ -170,7 +180,10 @@ public final class KruzLiveActivityManager {
         isPlaying: Bool,
         isReplay: Bool,
         progress: Double = 0,
-        speakerLabel: String = "Host"
+        speakerLabel: String = "Host",
+        isMuted: Bool = false,
+        isHost: Bool = false,
+        startedAt: Date? = nil
     ) {
         startOrUpdateSpace(
             spaceId: spaceId,
@@ -180,12 +193,20 @@ public final class KruzLiveActivityManager {
             isPlaying: isPlaying,
             isReplay: isReplay,
             progress: progress,
-            speakerLabel: speakerLabel
+            speakerLabel: speakerLabel,
+            isMuted: isMuted,
+            isHost: isHost,
+            startedAt: startedAt
         )
     }
 
     public func endSpace(spaceId: String? = nil) {
         #if canImport(ActivityKit)
+        if let spaceId {
+            spaceStartedAtById.removeValue(forKey: spaceId)
+        } else {
+            spaceStartedAtById.removeAll()
+        }
         if #available(iOS 16.2, *) {
             Task {
                 for act in Activity<KruzSpaceAttributes>.activities {

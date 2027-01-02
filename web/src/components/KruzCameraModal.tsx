@@ -123,13 +123,27 @@ export function KruzCameraModal({ onCapture, onClose, onToast }: KruzCameraModal
           const mirrored = facingRef.current === 'user';
 
           ctx.save();
-          ctx.filter = activeLens.cssFilter;
+          const supportsCanvasFilter = typeof ctx.filter === 'string';
+          if (supportsCanvasFilter) ctx.filter = activeLens.cssFilter;
           if (mirrored) {
             ctx.translate(w, 0);
             ctx.scale(-1, 1);
           }
           ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
           ctx.restore();
+          // Safari/WebKit fallback: guarantee Noir B&W is truly monochrome even if ctx.filter is ignored
+          if (activeLens.id === 'editorial_bw' && !supportsCanvasFilter) {
+            const imgData = ctx.getImageData(0, 0, w, h);
+            const d = imgData.data;
+            for (let i = 0; i < d.length; i += 4) {
+              let l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+              l = Math.max(0, Math.min(255, (l - 128) * 1.26 + 128));
+              d[i] = l;
+              d[i + 1] = l;
+              d[i + 2] = l;
+            }
+            ctx.putImageData(imgData, 0, 0);
+          }
 
           if (activeLens.kind === 'ar') {
             const lm = landmarkerRef.current;

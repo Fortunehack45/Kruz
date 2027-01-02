@@ -4606,6 +4606,19 @@ export async function offerOrRespondDraw(sessionId: string, action: 'offer' | 'a
   return { ok: d.ok !== false, session: d.session };
 }
 
+export async function restartGameSession(
+  sessionId: string,
+  initialBoard: Record<string, any>,
+): Promise<{ ok: boolean; session?: Record<string, any>; error?: string }> {
+  const { data, error } = await supabase.rpc('restart_game_session', {
+    p_session_id: sessionId,
+    p_initial_board: initialBoard,
+  });
+  if (error) return { ok: false, error: friendlyError(error, 'Could not restart game.') };
+  const d = (data || {}) as Record<string, any>;
+  return { ok: d.ok !== false, session: d.session, error: d.error ? String(d.error) : undefined };
+}
+
 export async function fetchMyGames(): Promise<Record<string, any>[]> {
   const { data, error } = await supabase.rpc('list_my_games', { p_limit: 30 });
   if (error || !Array.isArray(data)) return [];
