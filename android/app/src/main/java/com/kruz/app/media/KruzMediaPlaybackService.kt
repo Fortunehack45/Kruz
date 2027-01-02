@@ -83,12 +83,18 @@ object KruzMediaSessionBridge {
         this.onStop = onStop
         activeState.value = state
         if (isRobolectric) return
+        val existing = KruzMediaPlaybackService.activeInstance
+        if (existing != null) {
+            existing.renderCurrentState()
+            return
+        }
         val appCtx = context.applicationContext
         val intent = Intent(appCtx, KruzMediaPlaybackService::class.java).apply {
             action = ACTION_UPDATE
         }
         runCatching {
-            if (state.isPlaying && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val needsForeground = state.isPlaying || state.kind == "space_replay" || state.kind == "live_space"
+            if (needsForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ContextCompat.startForegroundService(appCtx, intent)
             } else {
                 appCtx.startService(intent)
@@ -155,6 +161,7 @@ class KruzMediaPlaybackService : Service() {
     private var audioFocusRequest: AudioFocusRequest? = null
     private var hasAudioFocus = false
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var noisyRegistered = false
     private var loadingArtUrl: String? = null
     private var lastMetadataDurationMs: Long = -2L
@@ -318,7 +325,11 @@ class KruzMediaPlaybackService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun renderCurrentState() {
+    internal fun renderCurrentState() {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            mainHandler.post { renderCurrentState() }
+            return
+        }
         val state = KruzMediaSessionBridge.activeState.value ?: run {
             stopForegroundCompat()
             stopSelf()
@@ -523,7 +534,9 @@ class KruzMediaPlaybackService : Service() {
         // Xiaomi HyperOS, OnePlus Fluid Cloud, Samsung Now Bar) and Android SystemUI Media Carousel
         // render native transport controls cleanly without conflicting with Android 16 Live Update promotion rules.
         val notif = builder.build()
-        if (state.isPlaying) {
+        val keepForeground = state.isPlaying ||
+            (state.kind == "space_replay" && KruzSpaceReplayEngine.isBuffering)
+        if (keepForeground) {
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)

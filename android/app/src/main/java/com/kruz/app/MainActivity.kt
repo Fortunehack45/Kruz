@@ -7,6 +7,7 @@ import com.kruz.app.model.removePulseOrThreadChild
 import com.kruz.app.model.updatePulseOrThreadChild
 import com.kruz.app.ui.components.KruzChromeTouchShield
 import com.kruz.app.ui.components.KruzOverlayContainer
+import com.kruz.app.ui.components.kruzFrostedStatusBar
 import com.kruz.app.ui.components.kruzFrostedSurface
 import com.kruz.app.ui.components.kruzGlassEdgeColor
 import androidx.compose.ui.unit.IntOffset
@@ -5858,6 +5859,9 @@ fun KruzAppRoot(
                         )
                     }
 
+                    val floatElseBottomBar = isCompact && !isThreadOpen && !isChatRoomOpen && !reelsCommentOpen && !imeOpen
+                    val elseBottomInset = if (floatElseBottomBar) bottomBarHeightDp else 0.dp
+
                     val renderBottomChrome: @Composable (HazeState?) -> Unit = { hz ->
                         if (!pipHostState.isInPipMode) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -5875,6 +5879,8 @@ fun KruzAppRoot(
                                             space = activeSpace!!,
                                             expanded = false,
                                             isHost = activeSpace?.hostId?.isNotBlank() == true && activeSpace?.hostId == KruzSupabaseClient.currentUserId,
+                                            hazeState = hz,
+                                            blurEnabled = !isRobolectric,
                                             onExpandedChange = { spaceExpanded = it },
                                             onLeave = handleLeaveSpace,
                                             onEndSpace = triggerEndActiveSpace,
@@ -5911,7 +5917,10 @@ fun KruzAppRoot(
                                             .then(if (!isCompact) Modifier.widthIn(max = 680.dp) else Modifier)
                                             .fillMaxWidth(),
                                     ) {
-                                        KruzSpaceReplayMiniBar()
+                                        KruzSpaceReplayMiniBar(
+                                            hazeState = hz,
+                                            blurEnabled = !isRobolectric,
+                                        )
                                     }
                                 }
                             }
@@ -5943,28 +5952,19 @@ fun KruzAppRoot(
                                     else -> Unit
                                 }
                             }
-                            // Draw-phase frosted status-bar strip when header scrolls away
+                            // Progressive frosted-glass status-bar veil when header scrolls away
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(statusTopDp)
+                                    .height(statusTopDp + 16.dp)
                                     .align(Alignment.TopCenter)
-                                    .kruzFrostedSurface(
+                                    .kruzFrostedStatusBar(
                                         hazeState = chromeHazeState,
                                         palette = palette,
                                         blurEnabled = !isRobolectric,
-                                        effectAlpha = { ((chromeHideState.floatValue - 0.65f) / 0.35f).coerceIn(0f, 1f) },
+                                        effectAlpha = { ((chromeHideState.floatValue - 0.55f) / 0.45f).coerceIn(0f, 1f) },
                                     ),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .height(0.5.dp)
-                                        .graphicsLayer { alpha = ((chromeHideState.floatValue - 0.65f) / 0.35f).coerceIn(0f, 1f) }
-                                        .background(kruzGlassEdgeColor(palette)),
-                                )
-                            }
+                            )
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -5972,7 +5972,7 @@ fun KruzAppRoot(
                                     .onSizeChanged { if (it.height > 0) topBarHeightPx = it.height.toFloat() }
                                     .offset { IntOffset(0, (-topBarHeightPx * chromeHideState.floatValue).roundToInt()) },
                             ) {
-                                renderTopBar(chromeHazeState)
+                                renderTopBar(null)
                             }
                             Box(
                                 modifier = Modifier
@@ -5985,18 +5985,24 @@ fun KruzAppRoot(
                             }
                         }
                     } else {
-                        Column(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(if (floatElseBottomBar) Modifier.haze(state = chromeHazeState) else Modifier),
+                        ) {
                             if (isCompact && !isFullBleed && !isThreadOpen && activeTab != KruzTab.CHAT) {
                                 renderTopBar(null)
                             }
 
                             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                 when (activeTab) {
-                                    KruzTab.PULSE -> renderPulseFeed(if (!isCompact) statusTopDp else 0.dp, 0.dp)
-                                    KruzTab.SQUADS -> renderSquadsFeed(if (!isCompact) statusTopDp else 0.dp, 0.dp)
+                                    KruzTab.PULSE -> renderPulseFeed(if (!isCompact) statusTopDp else 0.dp, elseBottomInset)
+                                    KruzTab.SQUADS -> renderSquadsFeed(if (!isCompact) statusTopDp else 0.dp, elseBottomInset)
                                     KruzTab.VIBE -> VibeMatchScreen(
                                         campus = campus,
                                         peers = vibePeers,
+                                        bottomChromeInsetDp = elseBottomInset,
                                         currentUserName = userName.ifBlank { "You" },
                                         currentUserHandle = selfHandle,
                                         currentUserAvatarUrl = userAvatarUrl,
@@ -6071,6 +6077,7 @@ fun KruzAppRoot(
                                     KruzTab.REELS -> ReelsScreen(
                                         reels = reels,
                                         dataSaver = dataSaver,
+                                        bottomChromeInsetDp = elseBottomInset,
                                         initialCommentReelIdx = if (initialPreviewRoute == "tiktok_comments") 0 else null,
                                         initialReelId = openReelId,
                                         initialOpenComments = openReelComments,
@@ -6383,6 +6390,7 @@ fun KruzAppRoot(
                                     KruzTab.CHAT -> ChatHubScreen(
                                         threads = chats,
                                         servers = discordServers,
+                                        bottomChromeInsetDp = elseBottomInset,
                                         isLoading = isHydratingFeed,
                                         currentUserName = userName.ifBlank { "You" },
                                         currentUserHandle = selfHandle,
@@ -7120,7 +7128,20 @@ fun KruzAppRoot(
                                 }
                             }
 
-                            renderBottomChrome(null)
+                            if (!floatElseBottomBar) {
+                                renderBottomChrome(null)
+                            }
+                        }
+                        if (floatElseBottomBar) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.BottomCenter)
+                                    .onSizeChanged { if (it.height > 0) bottomBarHeightPx = it.height.toFloat() },
+                            ) {
+                                renderBottomChrome(chromeHazeState)
+                            }
+                        }
                         }
                     }
 

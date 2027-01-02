@@ -254,10 +254,7 @@ img { display: block; }
   position: relative;
   height: calc(var(--top-bar-h) + var(--safe-top));
   padding: var(--safe-top) 18px 0;
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: saturate(185%) blur(24px);
-  backdrop-filter: saturate(185%) blur(24px);
-  border-bottom: 0.5px solid var(--glass-edge);
+  background: var(--bg-canvas);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -277,22 +274,23 @@ img { display: block; }
   top: 0;
   left: 0;
   right: 0;
-  height: calc(var(--safe-top) + 10px);
+  height: calc(var(--safe-top) + 22px);
   pointer-events: none;
   z-index: 19;
   opacity: 0;
   transition: opacity 0.22s ease;
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: saturate(185%) blur(24px);
-  backdrop-filter: saturate(185%) blur(24px);
-  border-bottom: 0.5px solid var(--glass-edge);
+  background: linear-gradient(to bottom, var(--glass-bg) 0%, transparent 100%);
+  -webkit-backdrop-filter: saturate(185%) blur(22px);
+  backdrop-filter: saturate(185%) blur(22px);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.72) 48%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.72) 48%, rgba(0, 0, 0, 0) 100%);
 }
 .top-edge-fade.visible {
   opacity: 1;
 }
 
-.top-bar.with-border { border-bottom: 0.5px solid var(--glass-edge); }
-.top-bar.reddit-surface { background: var(--glass-bg); }
+.top-bar.with-border { border-bottom: 1px solid var(--border-hairline); }
+.top-bar.reddit-surface { background: var(--bg-canvas); }
 .top-bar-left { display: flex; align-items: center; justify-content: flex-start; }
 .top-bar-title {
   font-family: var(--font-display);
@@ -318,8 +316,8 @@ img { display: block; }
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  background: var(--glass-btn-bg);
-  border: 0.5px solid var(--glass-btn-border);
+  background: var(--bg-input);
+  border: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -367,7 +365,10 @@ img { display: block; }
    ICON-ONLY 52px BOTTOM TAB BAR
    ============================================================================ */
 .bottom-bar {
-  position: relative;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
   height: calc(var(--bottom-bar-h) + var(--safe-bottom));
   padding: 0 8px var(--safe-bottom);
   background: var(--glass-bg);
@@ -394,9 +395,9 @@ img { display: block; }
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .top-bar,
   .top-edge-fade,
-  .bottom-bar {
+  .bottom-bar,
+  .space-mini-player {
     background: var(--bg-canvas);
   }
   .bottom-bar.dark-surface {
@@ -2704,7 +2705,23 @@ img { display: block; }
 .vn-bar.active { background: var(--brand); }
 .chat-composer { display: flex; align-items: center; gap: 8px; padding: 10px 14px calc(10px + var(--safe-bottom)); border-top: 1px solid var(--border-hairline); background: var(--bg-canvas); flex-shrink: 0; }
 
-.space-mini-player { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 16px; background: var(--bg-subtle); border-top: 1px solid var(--border-hairline); flex-shrink: 0; z-index: 25; }
+.space-mini-player {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--bottom-bar-h) + var(--safe-bottom));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 16px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: saturate(185%) blur(24px);
+  backdrop-filter: saturate(185%) blur(24px);
+  border-top: 0.5px solid var(--glass-edge);
+  flex-shrink: 0;
+  z-index: 29;
+}
 
 .btn-primary {
   display: inline-flex;
@@ -3235,6 +3252,9 @@ img { display: block; }
 
 .shell-main.has-floating-chrome {
   padding-top: calc(var(--top-bar-h) + var(--safe-top));
+  padding-bottom: calc(var(--bottom-bar-h) + var(--safe-bottom));
+}
+.shell-main.has-bottom-bar:not(.no-scroll) {
   padding-bottom: calc(var(--bottom-bar-h) + var(--safe-bottom));
 }
 
@@ -4375,10 +4395,8 @@ img { display: block; }
     padding: 0 18px;
     z-index: 30;
     flex-shrink: 0;
-    background: var(--glass-bg);
-    -webkit-backdrop-filter: saturate(185%) blur(24px);
-    backdrop-filter: saturate(185%) blur(24px);
-    border-bottom: 0.5px solid var(--glass-edge);
+    background: var(--bg-canvas);
+    border-bottom: 1px solid var(--border-hairline);
   }
 
   .top-bar::after,
@@ -4479,7 +4497,8 @@ img { display: block; }
     display: none !important;
   }
 
-  .shell-main.has-floating-chrome {
+  .shell-main.has-floating-chrome,
+  .shell-main.has-bottom-bar:not(.no-scroll) {
     padding-top: 0;
     padding-bottom: 0;
   }

@@ -122,6 +122,7 @@ fun ReelsScreen(
     onOpenPostAnalytics: ((String) -> Unit)? = null,
     onCommentSheetOpenChange: (Boolean) -> Unit = {},
     liveViewCounts: Map<String, Int> = emptyMap(),
+    bottomChromeInsetDp: androidx.compose.ui.unit.Dp = 0.dp,
     onToast: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
@@ -727,7 +728,7 @@ fun ReelsScreen(
                 if (!inPip) {
                 // Creator caption + sound pill bottom-left
                 Column(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 78.dp, bottom = 18.dp),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 78.dp, bottom = 18.dp + bottomChromeInsetDp),
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     if (rReposted) {
@@ -885,7 +886,7 @@ fun ReelsScreen(
 
                 // Spacious 5-slot right rail (no vinyl disc, no gift pill)
                 Column(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 18.dp),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 18.dp + bottomChromeInsetDp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {

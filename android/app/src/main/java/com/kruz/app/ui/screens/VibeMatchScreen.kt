@@ -163,6 +163,7 @@ fun VibeMatchScreen(
     incomingVibeMessageNonce: Int = 0,
     onAddFriend: (VibePeerItem) -> Unit = {},
     onOpenDm: (String) -> Unit = {},
+    bottomChromeInsetDp: androidx.compose.ui.unit.Dp = 0.dp,
     onToast: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
@@ -677,7 +678,7 @@ fun VibeMatchScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 18.dp),
+                        .padding(bottom = 18.dp + bottomChromeInsetDp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {

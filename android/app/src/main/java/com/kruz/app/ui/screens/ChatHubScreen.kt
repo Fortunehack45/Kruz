@@ -391,6 +391,7 @@ fun ChatHubScreen(
     onConsumeInitialThreadId: () -> Unit = {},
     onEditorOpenChange: (Boolean) -> Unit = {},
     onThreadOpenChange: (Boolean) -> Unit = {},
+    bottomChromeInsetDp: androidx.compose.ui.unit.Dp = 0.dp,
     onToast: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
@@ -2888,7 +2889,7 @@ fun ChatHubScreen(
             if (selectedServerId == "dm") {
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 20.dp),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 20.dp + bottomChromeInsetDp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     // Rounded Search Capsule
@@ -3365,7 +3366,7 @@ fun ChatHubScreen(
                 val voiceCh = activeServer.channels.filter { it.type == "voice" }
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 20.dp),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 20.dp + bottomChromeInsetDp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "srv-hero") {

@@ -114,13 +114,6 @@ struct KruzSpaceReplaySheet: View {
         .background(palette.bgCanvas)
         .onAppear { setupAudio() }
         .onDisappear { cleanupAudio() }
-        .onReceive(NotificationCenter.default.publisher(for: .kruzPauseBackgroundMedia)) { _ in
-            if isPlaying {
-                player?.pause()
-                isPlaying = false
-                updateNowPlaying()
-            }
-        }
         .presentationDetents([.medium])
     }
 

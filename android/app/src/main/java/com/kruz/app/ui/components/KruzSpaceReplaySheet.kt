@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.kruz.app.media.KruzSpaceReplayEngine
 import com.kruz.app.model.SpaceItem
 import com.kruz.app.ui.theme.LocalKruzPalette
+import dev.chrisbanes.haze.HazeState
 import java.util.Locale
 
 private fun fmtReplayMs(ms: Long): String {
@@ -325,7 +326,10 @@ fun KruzSpaceReplaySheet(
 
 /** Compact bottom replay dock shown above the nav bar when a Space Replay is minimized. */
 @Composable
-fun KruzSpaceReplayMiniBar() {
+fun KruzSpaceReplayMiniBar(
+    hazeState: HazeState? = LocalKruzHazeState.current,
+    blurEnabled: Boolean = LocalKruzBlurEnabled.current,
+) {
     val space = KruzSpaceReplayEngine.activeSpace ?: return
     if (KruzSpaceReplayEngine.sheetExpanded) return
     val p = LocalKruzPalette.current
@@ -335,8 +339,17 @@ fun KruzSpaceReplayMiniBar() {
     val durMs = KruzSpaceReplayEngine.durationMs
     val frac = if (durMs > 0L) (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f) else 0f
 
-    KruzChromeTouchShield(modifier = Modifier.fillMaxWidth().background(p.bgSubtle)) {
+    KruzChromeTouchShield(
+        modifier = Modifier
+            .fillMaxWidth()
+            .kruzFrostedSurface(
+                hazeState = hazeState,
+                palette = p,
+                blurEnabled = blurEnabled,
+            ),
+    ) {
     Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(thickness = 0.5.dp, color = kruzGlassEdgeColor(p))
         Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(p.borderHairline)) {
             Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(frac).background(p.brand))
         }
@@ -388,7 +401,6 @@ fun KruzSpaceReplayMiniBar() {
                 Icon(KruzIcons.XBold, contentDescription = "Close replay", tint = p.inkSecondary, modifier = Modifier.size(14.dp))
             }
         }
-        HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)
     }
     }
 }

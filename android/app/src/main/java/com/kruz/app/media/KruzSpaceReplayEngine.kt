@@ -1,20 +1,25 @@
 package com.kruz.app.media
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.media3.common.AudioAttributes as ExoAudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.kruz.app.model.SpaceItem
+import com.kruz.app.ui.components.KruzVideoDiskCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,9 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
-import java.io.FileInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -33,7 +36,7 @@ import kotlin.math.abs
 
 /**
  * Returns true when a Space recording container/codec cannot be reliably decoded by
- * Android's native MediaPlayer (notably Opus inside fragmented fMP4/WebM/Ogg recorded by Chromium).
+ * Android's legacy MediaPlayer (notably Opus inside fragmented fMP4/WebM/Ogg recorded by Chromium).
  */
 internal fun requiresWebAudioFallback(headerBytes: ByteArray, url: String): Boolean {
     val cleanUrl = url.substringBefore('?').substringBefore('#').lowercase()
@@ -70,18 +73,18 @@ internal fun resolveReplayDurationMs(playerDurationMs: Long, serverDurationSec: 
 }
 
 /**
- * Persistent singleton audio engine for X-style Kruz Space Replays.
- * Keeps audio alive across scrolling, minimizing, and leaving the app, synced with MediaSession.
+ * Persistent singleton audio engine for Kruz Space Replays backed by Media3 ExoPlayer.
+ * Supports AAC/fMP4, Opus-in-fMP4, WebM, Ogg, and MP3 natively with disk caching and keeps
+ * audio playing seamlessly when the user leaves the app so the OS Dynamic Island / Dynamic Port
+ * / Media Carousel takes over transport controls.
  *
- * Uses a bounded local disk cache + native MediaPlayer for AAC/MP4 recordings, and automatically
- * falls back to an audio-only Chromium WebView player for Opus-in-fMP4 / WebM / Ogg recordings
- * that native Android MediaPlayer rejects.
+ * Audio focus is managed exclusively by [KruzMediaPlaybackService] (`handleAudioFocus = false`).
  */
+@OptIn(UnstableApi::class)
 object KruzSpaceReplayEngine {
     val SPEEDS = listOf(1f, 1.25f, 1.5f, 2f)
     private const val CACHE_DIR_NAME = "kruz_space_cache"
     private const val MAX_CACHE_BYTES = 25L * 1024L * 1024L
-    private const val HEADER_PROBE_BYTES = 2048
 
     var activeSpace by mutableStateOf<SpaceItem?>(null)
         private set
@@ -100,15 +103,15 @@ object KruzSpaceReplayEngine {
     var errorMessage by mutableStateOf<String?>(null)
         private set
 
-    private var player: MediaPlayer? = null
-    private var webPlayer: WebView? = null
-    private var usingWebAudio = false
-    private var prepared = false
+    private var exoPlayer: ExoPlayer? = null
+    private var activeUrl: String? = null
+    private var triedLocalFallback = false
     private var appCtx: Context? = null
     private var tickJob: Job? = null
-    private var loadJob: Job? = null
+    private var fallbackJob: Job? = null
     private val playGeneration = AtomicLong(0L)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var lastCapsuleKey: String = ""
 
     private val isRobolectric: Boolean
         get() = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
@@ -121,9 +124,9 @@ object KruzSpaceReplayEngine {
         val ctx = context.applicationContext
         appCtx = ctx
 
-        if (activeSpace?.id == space.id && (player != null || webPlayer != null)) {
+        if (activeSpace?.id == space.id && exoPlayer != null && errorMessage == null) {
             sheetExpanded = true
-            if (!isPlaying && prepared) {
+            if (!isPlaying && !isBuffering) {
                 togglePlayPause(ctx)
             }
             return
@@ -132,6 +135,8 @@ object KruzSpaceReplayEngine {
         val token = playGeneration.incrementAndGet()
         releasePlayerOnly()
         activeSpace = space
+        activeUrl = url
+        triedLocalFallback = false
         sheetExpanded = true
         errorMessage = null
         positionMs = 0L
@@ -139,7 +144,6 @@ object KruzSpaceReplayEngine {
         playbackSpeed = 1f
         isPlaying = false
         isBuffering = true
-        prepared = false
 
         if (isRobolectric) {
             isBuffering = false
@@ -148,246 +152,114 @@ object KruzSpaceReplayEngine {
         }
 
         syncMediaSession(ctx)
-        loadJob = scope.launch {
-            val cached = withContext(Dispatchers.IO) {
-                fetchOrGetCachedAudio(ctx, url)
-            }
-            if (playGeneration.get() != token) return@launch
-
-            val headBytes = if (cached != null && cached.exists()) {
-                withContext(Dispatchers.IO) { readHeaderBytes(cached, HEADER_PROBE_BYTES) }
-            } else {
-                ByteArray(0)
-            }
-            if (playGeneration.get() != token) return@launch
-
-            if (cached == null || requiresWebAudioFallback(headBytes, url)) {
-                startWebAudioFallback(ctx, url, space.durationSec, token)
-            } else {
-                startNativePlayer(ctx, cached, url, space.durationSec, token)
-            }
-        }
+        startExoPlayer(ctx, Uri.parse(url), space.durationSec, token, isFallback = false)
     }
 
-    private fun startNativePlayer(
+    private fun startExoPlayer(
         ctx: Context,
-        localFile: File,
-        remoteUrl: String,
+        mediaUri: Uri,
         serverDurSec: Int?,
         token: Long,
+        isFallback: Boolean,
     ) {
-        usingWebAudio = false
-        val mp = MediaPlayer()
-        player = mp
         runCatching {
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
-            FileInputStream(localFile).use { fis ->
-                mp.setDataSource(fis.fd)
-            }
-            mp.setOnPreparedListener { ready ->
-                if (playGeneration.get() != token || player !== ready) return@setOnPreparedListener
-                prepared = true
-                isBuffering = false
-                durationMs = resolveReplayDurationMs(ready.duration.toLong(), serverDurSec)
-                applySpeed(ready, playbackSpeed)
-                ready.start()
-                isPlaying = true
-                startTicker(ctx)
-                syncMediaSession(ctx)
-            }
-            mp.setOnInfoListener { _, what, _ ->
-                if (playGeneration.get() == token && player === mp) {
-                    when (what) {
-                        MediaPlayer.MEDIA_INFO_BUFFERING_START -> isBuffering = true
-                        MediaPlayer.MEDIA_INFO_BUFFERING_END -> isBuffering = false
+            val dataSourceFactory = KruzVideoDiskCache.buildDataSourceFactory(ctx)
+            val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            val audioAttrs = ExoAudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                .build()
+
+            val player = ExoPlayer.Builder(ctx)
+                .setMediaSourceFactory(mediaSourceFactory)
+                .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ false)
+                .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .build()
+
+            exoPlayer = player
+            player.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playGeneration.get() != token || exoPlayer !== player) return
+                    when (playbackState) {
+                        Player.STATE_BUFFERING -> {
+                            isBuffering = true
+                            syncMediaSession(ctx)
+                        }
+                        Player.STATE_READY -> {
+                            isBuffering = false
+                            errorMessage = null
+                            val rawDur = if (player.duration == C.TIME_UNSET) 0L else player.duration
+                            durationMs = resolveReplayDurationMs(rawDur, serverDurSec)
+                            isPlaying = player.isPlaying
+                            if (player.isPlaying) startTicker(ctx)
+                            syncMediaSession(ctx)
+                        }
+                        Player.STATE_ENDED -> {
+                            isBuffering = false
+                            isPlaying = false
+                            positionMs = durationMs
+                            stopTicker()
+                            syncMediaSession(ctx)
+                        }
+                        Player.STATE_IDLE -> {
+                            isBuffering = false
+                        }
                     }
                 }
-                false
-            }
-            mp.setOnCompletionListener {
-                if (playGeneration.get() != token || player !== mp) return@setOnCompletionListener
-                isPlaying = false
-                positionMs = durationMs
-                stopTicker()
-                syncMediaSession(ctx)
-            }
-            mp.setOnErrorListener { _, _, _ ->
-                if (playGeneration.get() != token || player !== mp) return@setOnErrorListener true
-                // Fall back to Chromium audio element before surfacing an error to the user
-                startWebAudioFallback(ctx, remoteUrl, serverDurSec, token)
-                true
-            }
-            mp.prepareAsync()
-        }.onFailure {
-            if (playGeneration.get() == token) {
-                startWebAudioFallback(ctx, remoteUrl, serverDurSec, token)
-            }
-        }
-    }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun startWebAudioFallback(
-        ctx: Context,
-        audioUrl: String,
-        serverDurSec: Int?,
-        token: Long,
-    ) {
-        releasePlayerOnly(cancelLoad = false)
-        usingWebAudio = true
-        isBuffering = true
-        errorMessage = null
-        durationMs = resolveReplayDurationMs(durationMs, serverDurSec)
-
-        runCatching {
-            val wv = WebView(ctx.applicationContext)
-            wv.settings.javaScriptEnabled = true
-            wv.settings.mediaPlaybackRequiresUserGesture = false
-            wv.settings.domStorageEnabled = false
-            wv.settings.allowFileAccess = false
-            wv.settings.allowContentAccess = false
-            wv.webChromeClient = WebChromeClient()
-            wv.webViewClient = WebViewClient()
-            wv.addJavascriptInterface(
-                ReplayJsBridge(ctx, serverDurSec, token, wv),
-                "KruzSpaceReplayBridge",
-            )
-            webPlayer = wv
-
-            val quotedUrl = JSONObject.quote(audioUrl)
-            val html = """
-                <!doctype html>
-                <html><head><meta charset="utf-8"/></head>
-                <body style="margin:0;background:transparent;">
-                <audio id="a" preload="auto" playsinline></audio>
-                <script>
-                  (function () {
-                    var a = document.getElementById('a');
-                    var bridge = window.KruzSpaceReplayBridge;
-                    var safeDur = function () {
-                      var d = a.duration;
-                      return (typeof d === 'number' && isFinite(d) && d > 0) ? d : 0;
-                    };
-                    a.src = $quotedUrl;
-                    a.addEventListener('loadedmetadata', function () {
-                      if (bridge) bridge.onReady(safeDur());
-                    });
-                    a.addEventListener('durationchange', function () {
-                      var d = safeDur();
-                      if (d > 0 && bridge) bridge.onReady(d);
-                    });
-                    a.addEventListener('playing', function () {
-                      if (bridge) bridge.onTime(a.currentTime || 0, safeDur(), true);
-                    });
-                    a.addEventListener('pause', function () {
-                      if (bridge) bridge.onTime(a.currentTime || 0, safeDur(), false);
-                    });
-                    a.addEventListener('timeupdate', function () {
-                      if (bridge) bridge.onTime(a.currentTime || 0, safeDur(), !a.paused && !a.ended);
-                    });
-                    a.addEventListener('ended', function () {
-                      if (bridge) bridge.onEnded();
-                    });
-                    a.addEventListener('error', function () {
-                      var msg = (a.error && a.error.message) ? a.error.message : 'media_error';
-                      if (bridge) bridge.onError(msg);
-                    });
-                    window.kruzReplay = {
-                      play: function () {
-                        var p = a.play();
-                        if (p && p.catch) p.catch(function (err) {
-                          if (bridge) bridge.onError(String(err || 'play_failed'));
-                        });
-                      },
-                      pause: function () { a.pause(); },
-                      toggle: function () {
-                        if (a.paused || a.ended) {
-                          if (a.ended) a.currentTime = 0;
-                          window.kruzReplay.play();
-                        } else {
-                          a.pause();
-                        }
-                      },
-                      seek: function (sec) {
-                        try { a.currentTime = Math.max(0, sec); } catch (e) {}
-                      },
-                      setRate: function (r) {
-                        try { a.playbackRate = Math.max(0.5, Math.min(3.0, r)); } catch (e) {}
-                      },
-                      destroy: function () {
-                        try { a.pause(); a.removeAttribute('src'); a.load(); } catch (e) {}
-                      }
-                    };
-                    window.kruzReplay.play();
-                  })();
-                </script>
-                </body></html>
-            """.trimIndent()
-            wv.loadDataWithBaseURL("https://kruz.app/", html, "text/html", "UTF-8", null)
-        }.onFailure {
-            if (playGeneration.get() == token) {
-                isBuffering = false
-                isPlaying = false
-                errorMessage = "Could not play Space recording"
-                syncMediaSession(ctx)
-            }
-        }
-    }
-
-    private class ReplayJsBridge(
-        private val ctx: Context,
-        private val serverDurSec: Int?,
-        private val token: Long,
-        private val owner: WebView,
-    ) {
-        @JavascriptInterface
-        fun onReady(durSec: Double) {
-            scope.launch {
-                if (playGeneration.get() != token || webPlayer !== owner) return@launch
-                prepared = true
-                isBuffering = false
-                val durMs = if (durSec.isFinite() && durSec > 0.0) (durSec * 1000.0).toLong() else 0L
-                durationMs = resolveReplayDurationMs(durMs, serverDurSec)
-                owner.evaluateJavascript("window.kruzReplay && window.kruzReplay.setRate($playbackSpeed)", null)
-                syncMediaSession(ctx)
-            }
-        }
-
-        @JavascriptInterface
-        fun onTime(curSec: Double, durSec: Double, playing: Boolean) {
-            scope.launch {
-                if (playGeneration.get() != token || webPlayer !== owner) return@launch
-                prepared = true
-                isBuffering = false
-                isPlaying = playing
-                if (curSec.isFinite() && curSec >= 0.0) {
-                    positionMs = (curSec * 1000.0).toLong()
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    if (playGeneration.get() != token || exoPlayer !== player) return
+                    isPlaying = playing
+                    if (playing) {
+                        isBuffering = false
+                        errorMessage = null
+                        startTicker(ctx)
+                    } else {
+                        stopTicker()
+                    }
+                    syncMediaSession(ctx)
                 }
-                val durMs = if (durSec.isFinite() && durSec > 0.0) (durSec * 1000.0).toLong() else 0L
-                durationMs = resolveReplayDurationMs(maxOf(durationMs, durMs), serverDurSec)
-                syncMediaSession(ctx)
-            }
-        }
 
-        @JavascriptInterface
-        fun onEnded() {
-            scope.launch {
-                if (playGeneration.get() != token || webPlayer !== owner) return@launch
-                isPlaying = false
-                isBuffering = false
-                positionMs = durationMs
-                syncMediaSession(ctx)
-            }
-        }
+                override fun onPlayerError(error: PlaybackException) {
+                    if (playGeneration.get() != token || exoPlayer !== player) return
+                    val remoteUrl = activeUrl
+                    if (!isFallback && !triedLocalFallback && !remoteUrl.isNullOrBlank()) {
+                        triedLocalFallback = true
+                        isBuffering = true
+                        errorMessage = null
+                        fallbackJob?.cancel()
+                        fallbackJob = scope.launch {
+                            val localFile = withContext(Dispatchers.IO) {
+                                fetchOrGetCachedAudio(ctx, remoteUrl)
+                            }
+                            if (playGeneration.get() != token) return@launch
+                            if (localFile != null && localFile.exists()) {
+                                releasePlayerOnly(cancelFallback = false)
+                                startExoPlayer(ctx, Uri.fromFile(localFile), serverDurSec, token, isFallback = true)
+                            } else {
+                                isBuffering = false
+                                isPlaying = false
+                                errorMessage = "Could not play Space recording"
+                                syncMediaSession(ctx)
+                            }
+                        }
+                    } else {
+                        isBuffering = false
+                        isPlaying = false
+                        stopTicker()
+                        errorMessage = "Could not play Space recording"
+                        syncMediaSession(ctx)
+                    }
+                }
+            })
 
-        @JavascriptInterface
-        fun onError(msg: String) {
-            scope.launch {
-                if (playGeneration.get() != token || webPlayer !== owner) return@launch
+            player.setMediaItem(MediaItem.fromUri(mediaUri))
+            player.playbackParameters = PlaybackParameters(playbackSpeed)
+            player.playWhenReady = true
+            player.prepare()
+        }.onFailure {
+            if (playGeneration.get() == token) {
                 isBuffering = false
                 isPlaying = false
                 errorMessage = "Could not play Space recording"
@@ -398,41 +270,26 @@ object KruzSpaceReplayEngine {
 
     fun togglePlayPause(context: Context? = appCtx) {
         val ctx = context?.applicationContext ?: appCtx
-        if (usingWebAudio) {
-            val wv = webPlayer
-            if (wv == null) {
-                val sp = activeSpace ?: return
-                if (ctx != null) openAndPlay(ctx, sp)
-                return
-            }
-            if (!isPlaying && durationMs > 0L && positionMs >= durationMs - 400L) {
-                positionMs = 0L
-                wv.evaluateJavascript("window.kruzReplay && window.kruzReplay.seek(0)", null)
-            }
-            wv.evaluateJavascript("window.kruzReplay && window.kruzReplay.toggle()", null)
-            isPlaying = !isPlaying
-            if (ctx != null) syncMediaSession(ctx)
-            return
-        }
-
-        val mp = player
-        if (mp == null || !prepared) {
+        val player = exoPlayer
+        if (player == null) {
             val sp = activeSpace ?: return
             if (ctx != null) openAndPlay(ctx, sp)
             return
         }
         runCatching {
-            if (mp.isPlaying) {
-                mp.pause()
+            if (player.isPlaying) {
+                player.pause()
                 isPlaying = false
                 stopTicker()
             } else {
-                if (durationMs > 0L && positionMs >= durationMs - 400L) {
-                    mp.seekTo(0)
+                if (player.playbackState == Player.STATE_ENDED ||
+                    (durationMs > 0L && positionMs >= durationMs - 400L)
+                ) {
+                    player.seekTo(0L)
                     positionMs = 0L
                 }
-                applySpeed(mp, playbackSpeed)
-                mp.start()
+                player.playbackParameters = PlaybackParameters(playbackSpeed)
+                player.play()
                 isPlaying = true
                 if (ctx != null) startTicker(ctx)
             }
@@ -445,22 +302,21 @@ object KruzSpaceReplayEngine {
         val maxDur = durationMs.coerceAtLeast(0L)
         val clamped = targetMs.coerceIn(0L, if (maxDur > 0L) maxDur else targetMs.coerceAtLeast(0L))
         positionMs = clamped
-        if (usingWebAudio) {
-            val sec = clamped / 1000.0
-            webPlayer?.evaluateJavascript("window.kruzReplay && window.kruzReplay.seek($sec)", null)
-        } else {
-            val mp = player
-            if (mp != null && prepared) {
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        mp.seekTo(clamped, MediaPlayer.SEEK_CLOSEST)
-                    } else {
-                        mp.seekTo(clamped.toInt())
-                    }
-                }
+        exoPlayer?.let { p ->
+            runCatching { p.seekTo(clamped) }
+        }
+        if (ctx != null) {
+            val sp = activeSpace
+            if (sp != null) {
+                KruzMediaSessionBridge.syncPosition(
+                    mediaId = "replay:${sp.id}",
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    isPlaying = isPlaying,
+                    speed = playbackSpeed,
+                )
             }
         }
-        if (ctx != null) syncMediaSession(ctx)
     }
 
     fun skipBy(context: Context? = appCtx, deltaMs: Long) {
@@ -472,12 +328,8 @@ object KruzSpaceReplayEngine {
         val curIdx = SPEEDS.indexOfFirst { abs(it - playbackSpeed) < 0.01f }
         val next = SPEEDS[(curIdx + 1) % SPEEDS.size]
         playbackSpeed = next
-        if (usingWebAudio) {
-            webPlayer?.evaluateJavascript("window.kruzReplay && window.kruzReplay.setRate($next)", null)
-        } else {
-            player?.let { mp ->
-                if (prepared) applySpeed(mp, next)
-            }
+        exoPlayer?.let { p ->
+            runCatching { p.playbackParameters = PlaybackParameters(next) }
         }
         if (ctx != null) syncMediaSession(ctx)
     }
@@ -493,15 +345,7 @@ object KruzSpaceReplayEngine {
     fun pauseIfPlaying(context: Context? = appCtx) {
         if (!isPlaying && !isBuffering) return
         val ctx = context?.applicationContext ?: appCtx
-        if (usingWebAudio) {
-            webPlayer?.evaluateJavascript("window.kruzReplay && window.kruzReplay.pause()", null)
-        } else {
-            runCatching {
-                player?.let { mp ->
-                    if (prepared && mp.isPlaying) mp.pause()
-                }
-            }
-        }
+        runCatching { exoPlayer?.pause() }
         isPlaying = false
         isBuffering = false
         stopTicker()
@@ -515,6 +359,8 @@ object KruzSpaceReplayEngine {
         stopTicker()
         releasePlayerOnly()
         activeSpace = null
+        activeUrl = null
+        triedLocalFallback = false
         sheetExpanded = false
         isPlaying = false
         isBuffering = false
@@ -530,32 +376,28 @@ object KruzSpaceReplayEngine {
         lastCapsuleKey = ""
     }
 
-    private var lastCapsuleKey: String = ""
-
-    private fun applySpeed(mp: MediaPlayer, speed: Float) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            runCatching {
-                val wasPlaying = mp.isPlaying
-                mp.playbackParams = mp.playbackParams.setSpeed(speed)
-                if (!wasPlaying && mp.isPlaying) mp.pause()
-            }
-        }
-    }
-
     private fun startTicker(ctx: Context) {
         tickJob?.cancel()
         tickJob = scope.launch {
-            while (isPlaying && !usingWebAudio) {
-                val mp = player
-                if (mp != null && prepared) {
+            while (isPlaying) {
+                val p = exoPlayer
+                val sp = activeSpace
+                if (p != null && sp != null) {
                     runCatching {
-                        positionMs = mp.currentPosition.toLong().coerceAtLeast(0L)
-                        val d = mp.duration.toLong()
-                        durationMs = resolveReplayDurationMs(d, activeSpace?.durationSec)
+                        positionMs = p.currentPosition.coerceAtLeast(0L)
+                        val rawDur = if (p.duration == C.TIME_UNSET) 0L else p.duration
+                        durationMs = resolveReplayDurationMs(maxOf(durationMs, rawDur), sp.durationSec)
                     }
-                    syncMediaSession(ctx)
+                    KruzMediaSessionBridge.syncPosition(
+                        mediaId = "replay:${sp.id}",
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        isPlaying = isPlaying,
+                        speed = playbackSpeed,
+                    )
+                    maybeUpdateLiveCapsule(ctx, sp)
                 }
-                delay(300L)
+                delay(400L)
             }
         }
     }
@@ -565,33 +407,18 @@ object KruzSpaceReplayEngine {
         tickJob = null
     }
 
-    private fun releasePlayerOnly(cancelLoad: Boolean = true) {
-        if (cancelLoad) {
-            loadJob?.cancel()
-            loadJob = null
+    private fun releasePlayerOnly(cancelFallback: Boolean = true) {
+        if (cancelFallback) {
+            fallbackJob?.cancel()
+            fallbackJob = null
         }
-        prepared = false
-        player?.let { mp ->
+        exoPlayer?.let { p ->
             runCatching {
-                if (mp.isPlaying) mp.stop()
-                mp.reset()
-                mp.release()
+                p.stop()
+                p.release()
             }
         }
-        player = null
-
-        webPlayer?.let { wv ->
-            runCatching {
-                wv.evaluateJavascript("window.kruzReplay && window.kruzReplay.destroy()", null)
-                wv.stopLoading()
-                wv.removeJavascriptInterface("KruzSpaceReplayBridge")
-                wv.loadUrl("about:blank")
-                wv.removeAllViews()
-                wv.destroy()
-            }
-        }
-        webPlayer = null
-        usingWebAudio = false
+        exoPlayer = null
     }
 
     private fun syncMediaSession(ctx: Context) {
@@ -615,6 +442,10 @@ object KruzSpaceReplayEngine {
             onSkipBy = { delta -> skipBy(ctx, delta) },
             onStop = { stop(ctx) },
         )
+        maybeUpdateLiveCapsule(ctx, sp)
+    }
+
+    private fun maybeUpdateLiveCapsule(ctx: Context, sp: SpaceItem) {
         val pct = if (durationMs > 0L) ((positionMs * 100L) / durationMs).toInt().coerceIn(0, 100) else 0
         val capKey = "${sp.id}|$isPlaying|$pct"
         if (capKey != lastCapsuleKey) {
@@ -683,16 +514,6 @@ object KruzSpaceReplayEngine {
                 if (tmp.exists()) tmp.delete()
             }
         }.getOrNull()
-    }
-
-    private fun readHeaderBytes(file: File, maxBytes: Int): ByteArray {
-        return runCatching {
-            FileInputStream(file).use { fis ->
-                val buf = ByteArray(maxBytes)
-                val read = fis.read(buf)
-                if (read <= 0) ByteArray(0) else buf.copyOf(read)
-            }
-        }.getOrDefault(ByteArray(0))
     }
 
     private fun pruneCache(cacheDir: File) {

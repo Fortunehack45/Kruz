@@ -64,7 +64,8 @@ object KruzAppMediaLifecycle {
         isAppBackgrounded = true
         KruzVideoPlayerPool.pauseAll()
         KruzVoicePlayer.stopAll()
-        com.kruz.app.media.KruzSpaceReplayEngine.pauseIfPlaying(context)
+        // Keep KruzSpaceReplayEngine playing in background via KruzMediaPlaybackService
+        // so it transitions smoothly into the OS Dynamic Island / Dynamic Port / Media Carousel.
         val active = com.kruz.app.media.KruzMediaSessionBridge.activeState.value
         if (active != null && (active.kind == "reel" || active.kind == "video")) {
             com.kruz.app.media.KruzMediaSessionBridge.clear(context, mediaId = active.mediaId)

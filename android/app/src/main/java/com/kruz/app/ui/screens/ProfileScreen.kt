@@ -51,13 +51,19 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kruz.app.ui.components.LocalKruzBlurEnabled
+import com.kruz.app.ui.components.LocalKruzHazeState
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import com.kruz.app.R
 import com.kruz.app.core.KruzRustEngine
 import com.kruz.app.data.KruzFastCache
@@ -1375,6 +1381,8 @@ fun ProfileScreen(
     }
 
     val listState = rememberLazyListState()
+    val profileHazeState = remember { HazeState() }
+    val isRobolectric = remember { android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -1439,7 +1447,7 @@ fun ProfileScreen(
         KruzPullToRefreshOverlay(
             topOffsetDp = 64.dp,
             onRefresh = { onToast("Profile refreshed") },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().haze(state = profileHazeState),
         ) {
         val isWideProfileLayout = LocalKruzLayoutInfo.current.isTabletOrWide
         KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize()) {
@@ -2750,9 +2758,14 @@ fun ProfileScreen(
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .onSizeChanged { if (it.height > 0) navBarHeightPx = it.height.toFloat() }
-                    .graphicsLayer { translationY = navBarHeightPx * navHideFraction.value },
+                    .offset { IntOffset(0, (navBarHeightPx * navHideFraction.value).roundToInt()) },
             ) {
-                bottomNavBar()
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalKruzHazeState provides profileHazeState,
+                    LocalKruzBlurEnabled provides !isRobolectric,
+                ) {
+                    bottomNavBar()
+                }
             }
         }
 

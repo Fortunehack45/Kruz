@@ -26,8 +26,8 @@ import dev.chrisbanes.haze.HazeState
 fun BottomTabBar(
     activeTab: KruzTab,
     unreadMessages: Int,
-    hazeState: HazeState? = null,
-    blurEnabled: Boolean = true,
+    hazeState: HazeState? = LocalKruzHazeState.current,
+    blurEnabled: Boolean = LocalKruzBlurEnabled.current,
     onSelectTab: (KruzTab) -> Unit,
 ) {
     val p = LocalKruzPalette.current

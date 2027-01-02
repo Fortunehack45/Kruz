@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import dev.chrisbanes.haze.HazeState
 import java.io.File
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -116,6 +117,8 @@ fun SpaceMiniPlayer(
     onStageRoleChange: (Boolean) -> Unit = {},
     onMicPermissionChange: (Boolean) -> Unit = {},
     manageRtcExternally: Boolean = false,
+    hazeState: HazeState? = LocalKruzHazeState.current,
+    blurEnabled: Boolean = LocalKruzBlurEnabled.current,
     onOpenProfile: (String) -> Unit = {},
     onToast: (String) -> Unit,
 ) {
@@ -1266,8 +1269,17 @@ fun SpaceMiniPlayer(
     }
 
     // MINIMIZED MINI-PLAYER
-    Column(modifier = Modifier.fillMaxWidth().background(p.bgSubtle)) {
-        HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+    KruzChromeTouchShield(
+        modifier = Modifier
+            .fillMaxWidth()
+            .kruzFrostedSurface(
+                hazeState = hazeState,
+                palette = p,
+                blurEnabled = blurEnabled,
+            ),
+    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(thickness = 0.5.dp, color = kruzGlassEdgeColor(p))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1327,6 +1339,7 @@ fun SpaceMiniPlayer(
                 }
             }
         }
+    }
     }
 }
 

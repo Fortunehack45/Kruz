@@ -52,9 +52,13 @@ struct SpaceMiniPlayer: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(palette.bgSubtle)
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.borderStrong, lineWidth: 1))
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16).fill(.regularMaterial)
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(palette.bgCanvas.opacity(palette.isDark ? 0.56 : 0.62))
+                    RoundedRectangle(cornerRadius: 16)
+                        .stroke(palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08), lineWidth: 0.5)
+                }
             )
             .padding(.horizontal, 12)
         }

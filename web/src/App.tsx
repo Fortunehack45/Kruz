@@ -3287,7 +3287,7 @@ export function App() {
         )}
 
         <main
-          className={`shell-main ${isFullBleed || isThreadOpen || (!profileViewUser && activeTab === 'chat') ? 'no-scroll' : ''} ${autoHideChrome ? 'has-floating-chrome' : ''}`}
+          className={`shell-main ${isFullBleed || isThreadOpen || (!profileViewUser && activeTab === 'chat') ? 'no-scroll' : ''} ${autoHideChrome ? 'has-floating-chrome' : ''} ${showBottomBar ? 'has-bottom-bar' : ''}`}
           onScroll={(e) => {
             if (!autoHideChrome) return;
             handleMainScroll(e.currentTarget, autoHideChrome);

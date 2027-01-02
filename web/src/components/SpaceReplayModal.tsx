@@ -33,10 +33,12 @@ export function SpaceReplayModal({
   const [posSec, setPosSec] = useState(0);
   const [durSec, setDurSec] = useState(space.durationSec || 0);
   const [speed, setSpeed] = useState(1);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     const a = audioRef.current;
     if (!a || !space.audioUrl) return;
+    setErrorMsg(null);
     a.src = space.audioUrl;
     a.playbackRate = 1;
     setSpeed(1);
@@ -53,7 +55,11 @@ export function SpaceReplayModal({
     const a = audioRef.current;
     if (!a) return;
     if (a.paused) {
-      a.play().then(() => setIsPlaying(true)).catch(() => {});
+      setErrorMsg(null);
+      a.play().then(() => setIsPlaying(true)).catch(() => {
+        setIsPlaying(false);
+        setErrorMsg('Tap play to start the recording');
+      });
     } else {
       a.pause();
       setIsPlaying(false);
@@ -97,15 +103,25 @@ export function SpaceReplayModal({
     <>
       <audio
         ref={audioRef}
+        playsInline
+        preload="auto"
         style={{ display: 'none' }}
         onLoadedMetadata={(e) => {
           const d = e.currentTarget.duration;
-          if (Number.isFinite(d) && d > 0) setDurSec(d);
+          if (Number.isFinite(d) && d > 0) setDurSec(Math.max(d, space.durationSec || 0));
+        }}
+        onDurationChange={(e) => {
+          const d = e.currentTarget.duration;
+          if (Number.isFinite(d) && d > 0) setDurSec(Math.max(d, space.durationSec || 0));
         }}
         onTimeUpdate={(e) => setPosSec(e.currentTarget.currentTime)}
         onEnded={() => setIsPlaying(false)}
-        onPlay={() => setIsPlaying(true)}
+        onPlay={() => { setErrorMsg(null); setIsPlaying(true); }}
         onPause={() => setIsPlaying(false)}
+        onError={() => {
+          setIsPlaying(false);
+          setErrorMsg('Could not play this Space recording');
+        }}
       />
 
       {expanded ? (
@@ -212,6 +228,9 @@ export function SpaceReplayModal({
                 </button>
               ) : <span style={{ width: 38 }} />}
             </div>
+            {errorMsg && (
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: '#FF5A36', textAlign: 'center' }}>{errorMsg}</div>
+            )}
           </div>
         </div>
       ) : (
@@ -220,13 +239,15 @@ export function SpaceReplayModal({
             position: 'fixed',
             left: 0,
             right: 0,
-            bottom: 60,
+            bottom: 'calc(var(--bottom-bar-h, 60px) + var(--safe-bottom, 0px))',
             zIndex: 45,
-            background: 'var(--bg-subtle)',
-            borderTop: '0.5px solid var(--border-hairline)',
+            background: 'var(--glass-bg)',
+            backdropFilter: 'saturate(185%) blur(24px)',
+            WebkitBackdropFilter: 'saturate(185%) blur(24px)',
+            borderTop: '0.5px solid var(--glass-edge)',
           }}
         >
-          <div style={{ height: 2, background: 'var(--border-hairline)' }}>
+          <div style={{ height: 2, background: 'var(--glass-edge)' }}>
             <div style={{ height: '100%', width: `${pct}%`, background: '#FF5A36' }} />
           </div>
           <div
@@ -236,7 +257,7 @@ export function SpaceReplayModal({
             <Avatar initials={space.hostInitials || 'H'} color={space.hostColor || '#2E323B'} src={space.hostAvatarUrl} shape={space.hostIsSquare ? 'square' : 'circle'} size={34} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{space.title}</div>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Replay · {fmtSec(posSec)}{durSec > 0 ? ` / ${fmtSec(durSec)}` : ''}</div>
+              <div style={{ fontSize: 11.5, color: errorMsg ? '#FF5A36' : 'var(--ink-muted)' }}>{errorMsg || `Replay · ${fmtSec(posSec)}${durSec > 0 ? ` / ${fmtSec(durSec)}` : ''}`}</div>
             </div>
             <button
               type="button"

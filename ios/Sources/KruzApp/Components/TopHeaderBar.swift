@@ -14,14 +14,6 @@ struct TopHeaderBar: View {
     var onSearch: (() -> Void)? = nil
     let onRightAction: () -> Void
 
-    private var glassButtonFill: Color {
-        palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)
-    }
-
-    private var glassEdgeColor: Color {
-        palette.isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.08)
-    }
-
     var body: some View {
         HStack {
             if activeTab == .pulse {
@@ -49,8 +41,7 @@ struct TopHeaderBar: View {
                                 .font(.system(size: 15, weight: .bold))
                                 .foregroundColor(palette.inkPrimary)
                                 .frame(width: 34, height: 34)
-                                .background(Circle().fill(glassButtonFill))
-                                .overlay(Circle().stroke(glassEdgeColor, lineWidth: 0.5))
+                                .background(Circle().fill(palette.bgCard))
                         }
                         .accessibilityLabel("Search Kruz")
                     }
@@ -60,8 +51,7 @@ struct TopHeaderBar: View {
                             .font(.system(size: 16, weight: .bold))
                             .foregroundColor(palette.inkPrimary)
                             .frame(width: 34, height: 34)
-                            .background(Circle().fill(glassButtonFill))
-                            .overlay(Circle().stroke(glassEdgeColor, lineWidth: 0.5))
+                            .background(Circle().fill(palette.bgCard))
                     }
                     .accessibilityLabel(activeTab == .squads ? "Create thread" : "Create post")
 
@@ -75,14 +65,13 @@ struct TopHeaderBar: View {
                                         Circle()
                                             .fill(palette.brand)
                                             .frame(width: 8, height: 8)
-                                            .overlay(Circle().stroke(palette.bgCanvas, lineWidth: 1.5))
+                                            .overlay(Circle().stroke(palette.bgCard, lineWidth: 1.5))
                                             .offset(x: 2, y: -1)
                                     }
                                 }
                         }
                         .frame(width: 34, height: 34)
-                        .background(Circle().fill(glassButtonFill))
-                        .overlay(Circle().stroke(glassEdgeColor, lineWidth: 0.5))
+                        .background(Circle().fill(palette.bgCard))
                     }
                     .accessibilityLabel(activeTab == .pulse ? "Notifications" : "Search")
                 }
@@ -101,17 +90,6 @@ struct TopHeaderBar: View {
         }
         .padding(.horizontal, 16)
         .frame(height: DesignTokens.topBarHeight)
-        .background {
-            ZStack {
-                Rectangle().fill(.regularMaterial)
-                palette.bgCanvas.opacity(palette.isDark ? 0.44 : 0.50)
-            }
-            .ignoresSafeArea(edges: .top)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(glassEdgeColor)
-                .frame(height: 0.5)
-        }
+        .background(palette.bgCanvas.ignoresSafeArea(edges: .top))
     }
 }
