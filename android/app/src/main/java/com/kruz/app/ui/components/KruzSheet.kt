@@ -641,6 +641,8 @@ fun KruzShareSheet(
     onToggleBookmark: () -> Unit = {},
     onToggleCrosspost: () -> Unit = {},
     onAddToStory: (() -> Unit)? = null,
+    downloadLabel: String? = null,
+    onDownloadMedia: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onSecondaryAction: () -> Unit = {},
     onSendToFriend: (KruzShareFriend) -> Unit,
@@ -756,10 +758,11 @@ fun KruzShareSheet(
             add(
                 ShareActionItem(
                     key = "repost",
-                    label = if (reposted) "Reposted" else "Repost",
+                    label = if (reposted) "Remove repost" else "Repost",
                     icon = KruzIcons.RepeatBold,
-                    bg = if (reposted) p.emerald else Color(0xFFF5B82E),
-                    fg = if (reposted) Color.White else Color(0xFF0C0C0E),
+                    bg = if (reposted) p.crimson.copy(alpha = 0.16f) else Color(0xFFF5B82E),
+                    fg = if (reposted) p.crimson else Color(0xFF0C0C0E),
+                    borderColor = if (reposted) p.crimson.copy(alpha = 0.35f) else null,
                     onClick = { onToggleRepost(); onDismiss() },
                 ),
             )
@@ -777,6 +780,19 @@ fun KruzShareSheet(
                     },
                 ),
             )
+            if (onDownloadMedia != null) {
+                add(
+                    ShareActionItem(
+                        key = "download",
+                        label = downloadLabel ?: "Save video",
+                        icon = KruzIcons.DownloadSimpleBold,
+                        bg = p.bgCard,
+                        fg = p.inkPrimary,
+                        borderColor = p.borderHairline,
+                        onClick = { onDownloadMedia(); onDismiss() },
+                    ),
+                )
+            }
             add(
                 ShareActionItem(
                     key = "copy",
@@ -795,7 +811,12 @@ fun KruzShareSheet(
             add(
                 ShareActionItem(
                     key = "save",
-                    label = if (bookmarked) "Saved" else "Save",
+                    label = when {
+                        onDownloadMedia != null && bookmarked -> "Bookmarked"
+                        onDownloadMedia != null -> "Bookmark"
+                        bookmarked -> "Saved"
+                        else -> "Save"
+                    },
                     icon = if (bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
                     bg = if (bookmarked) p.brand.copy(alpha = 0.16f) else p.bgCard,
                     fg = if (bookmarked) p.brand else p.inkPrimary,
@@ -838,6 +859,19 @@ fun KruzShareSheet(
                         fg = p.brand,
                         borderColor = p.brand.copy(alpha = 0.32f),
                         onClick = { onAddToStory(); onDismiss() },
+                    ),
+                )
+            }
+            if (onDownloadMedia != null) {
+                add(
+                    ShareActionItem(
+                        key = "download",
+                        label = downloadLabel ?: "Save media",
+                        icon = KruzIcons.DownloadSimpleBold,
+                        bg = p.bgCard,
+                        fg = p.inkPrimary,
+                        borderColor = p.borderHairline,
+                        onClick = { onDownloadMedia(); onDismiss() },
                     ),
                 )
             }
@@ -905,6 +939,19 @@ fun KruzShareSheet(
                         fg = p.brand,
                         borderColor = p.brand.copy(alpha = 0.32f),
                         onClick = { onAddToStory(); onDismiss() },
+                    ),
+                )
+            }
+            if (onDownloadMedia != null) {
+                add(
+                    ShareActionItem(
+                        key = "download",
+                        label = downloadLabel ?: "Save media",
+                        icon = KruzIcons.DownloadSimpleBold,
+                        bg = p.bgCard,
+                        fg = p.inkPrimary,
+                        borderColor = p.borderHairline,
+                        onClick = { onDownloadMedia(); onDismiss() },
                     ),
                 )
             }

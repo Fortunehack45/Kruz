@@ -149,6 +149,7 @@ fun ProfileScreen(
     squads: List<SquadThreadItem> = emptyList(),
     communities: List<CommunityItem> = emptyList(),
     reels: List<ReelCardItem> = emptyList(),
+    repostedReelNotes: Map<String, String> = emptyMap(),
     marketAssets: List<PostMarketAssetItem> = emptyList(),
     kzBalance: Double = 0.0,
     pinnedPostId: String? = null,
@@ -301,6 +302,7 @@ fun ProfileScreen(
     var liveConnections by remember(handle, connectionsTab) { mutableStateOf<List<ProfileConnectionEntry>>(emptyList()) }
     var connectionsLoading by remember(handle, connectionsTab) { mutableStateOf(false) }
     var profileRepostedComments by remember(handle) { mutableStateOf<List<com.kruz.app.model.RepostedCommentItem>>(emptyList()) }
+    var profileRepostedReels by remember(handle) { mutableStateOf<List<Pair<ReelCardItem, String>>>(emptyList()) }
     var liveSpaceObj by remember(handle, isSelf) { mutableStateOf<org.json.JSONObject?>(null) }
     var profileHighlights by remember(handle, isSelf) { mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
 
@@ -353,6 +355,7 @@ fun ProfileScreen(
             val dProf = if (!isSelf) async { runCatching { KruzSupabaseClient.fetchProfileByHandle(handle) }.getOrNull() } else null
             val dMon = if (!isSelf) async { runCatching { KruzSupabaseClient.getCreatorMonetizationPublic(handle).getOrNull() }.getOrNull() } else null
             val dRepComments = async { runCatching { KruzSupabaseClient.listProfileRepostedComments(handle, 40) }.getOrNull() }
+            val dRepReels = async { runCatching { KruzSupabaseClient.listProfileRepostedReels(handle, 40) }.getOrNull() }
 
             dRepComments.await()?.let { arr ->
                 profileRepostedComments = buildList {
@@ -397,6 +400,66 @@ fun ProfileScreen(
                                 reposted = o.optBoolean("viewer_reposted", false),
                                 bookmarked = o.optBoolean("viewer_bookmarked", false),
                             ),
+                        )
+                    }
+                }
+            }
+
+            dRepReels.await()?.let { arr ->
+                profileRepostedReels = buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val pid = o.optString("post_id")
+                        if (pid.isBlank()) continue
+                        val aHandle = KruzSupabaseClient.optClean(o, "author_handle") ?: "creator"
+                        val aName = KruzSupabaseClient.optClean(o, "author_name") ?: aHandle
+                        val tierRaw = KruzSupabaseClient.optClean(o, "author_tier")
+                        val tier = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
+                        val mediaArr = o.optJSONArray("media_json")
+                        var videoUrl: String? = null
+                        var thumbUrl: String? = null
+                        if (mediaArr != null) {
+                            for (mi in 0 until mediaArr.length()) {
+                                val mo = mediaArr.optJSONObject(mi) ?: continue
+                                val u = KruzSupabaseClient.optClean(mo, "url")
+                                val th = KruzSupabaseClient.optClean(mo, "thumbnail_url")
+                                    ?: KruzSupabaseClient.optClean(mo, "poster_url")
+                                    ?: KruzSupabaseClient.optClean(mo, "cover_url")
+                                val isVid = mo.optString("type") == "video" || (u != null && Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(u))
+                                if (isVid && videoUrl == null) videoUrl = u
+                                if (!th.isNullOrBlank() && thumbUrl == null) thumbUrl = th
+                                if (thumbUrl == null && u != null) thumbUrl = u
+                            }
+                        }
+                        val note = KruzSupabaseClient.optClean(o, "repost_note").orEmpty()
+                        add(
+                            ReelCardItem(
+                                id = pid,
+                                creatorName = aName,
+                                creatorHandle = aHandle,
+                                creatorInitials = aName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
+                                creatorColor = 0xFF2E323B,
+                                creatorAvatarUrl = KruzSupabaseClient.optClean(o, "author_avatar_url"),
+                                creatorVerified = tier != SubscriptionTier.FREE,
+                                creatorIsOrg = tier.isOrg,
+                                creatorIsGov = tier.isGov,
+                                creatorIsSquare = tier.isOrg && KruzSupabaseClient.optClean(o, "author_avatar_shape") == "square",
+                                affiliatedOrg = KruzSupabaseClient.optClean(o, "affiliated_org"),
+                                affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(o, "affiliated_org_avatar_url"),
+                                campus = KruzSupabaseClient.optClean(o, "campus") ?: campus,
+                                badge = if (o.optBoolean("is_live_pk", false)) "LIVE PK" else "REEL",
+                                caption = KruzSupabaseClient.optClean(o, "caption").orEmpty(),
+                                soundTitle = KruzSupabaseClient.optClean(o, "sound_title") ?: "Original audio",
+                                backdropHex = 0xFF141418,
+                                posterUrl = thumbUrl ?: videoUrl,
+                                videoUrl = videoUrl ?: thumbUrl,
+                                thumbnailUrl = thumbUrl,
+                                isLivePk = o.optBoolean("is_live_pk", false),
+                                likes = o.optInt("likes_count", 0),
+                                shares = o.optInt("reposts_count", 0),
+                                commentCount = o.optInt("replies_count", 0),
+                                views = o.optInt("views_count", 0),
+                            ) to note,
                         )
                     }
                 }
@@ -2249,6 +2312,21 @@ fun ProfileScreen(
                         }
                     }
                     "Reposts" -> {
+                        val mergedRepostedReels = buildList {
+                            val seenR = mutableSetOf<String>()
+                            profileRepostedReels.forEach { (rl, note) ->
+                                if (isSelf && !repostedReelNotes.containsKey(rl.id)) return@forEach
+                                val liveNote = if (isSelf) repostedReelNotes[rl.id].orEmpty() else note
+                                if (seenR.add(rl.id)) add(rl to liveNote)
+                            }
+                            if (isSelf) {
+                                reels.forEach { rl ->
+                                    if (repostedReelNotes.containsKey(rl.id) && seenR.add(rl.id)) {
+                                        add(rl to repostedReelNotes[rl.id].orEmpty())
+                                    }
+                                }
+                            }
+                        }
                         val repostedIds = if (isSelf) allPosts.filter { it.reposted }.map { it.id }.toSet() else emptySet()
                         val repostEntries = buildList {
                             val seen = mutableSetOf<String>()
@@ -2261,13 +2339,92 @@ fun ProfileScreen(
                                 if (seen.add(it.id)) add(it)
                             }
                         }
-                        if (repostEntries.isEmpty() && profileRepostedComments.isEmpty()) {
+                        if (repostEntries.isEmpty() && profileRepostedComments.isEmpty() && mergedRepostedReels.isEmpty()) {
                             item {
                                 Box(modifier = Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
                                     Text("Reposts & quotes appear here.", color = p.inkMuted, fontSize = 14.sp)
                                 }
                             }
                         } else {
+                            if (mergedRepostedReels.isNotEmpty()) {
+                                val rCols = 3
+                                item(key = "prp-reels-hdr") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(KruzIcons.RepeatBold, contentDescription = null, tint = Color(0xFFF5B82E), modifier = Modifier.size(14.dp))
+                                        Text("Reposted reels", color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("${mergedRepostedReels.size}", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                items(mergedRepostedReels.chunked(rCols), key = { row -> "prp-rr-${row.first().first.id}" }) { row ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        row.forEach { (rl, note) ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .aspectRatio(9f / 14f)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(Color(rl.backdropHex))
+                                                    .clickable { onOpenReel(rl.id) },
+                                            ) {
+                                                com.kruz.app.ui.components.KruzMediaImage(
+                                                    resId = rl.posterRes,
+                                                    url = rl.thumbnailUrl ?: rl.posterUrl ?: rl.videoUrl,
+                                                    contentDescription = rl.caption,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(64.dp)
+                                                        .align(Alignment.BottomCenter)
+                                                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))),
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(6.dp)
+                                                        .size(20.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFFF5B82E)),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(KruzIcons.RepeatBold, contentDescription = null, tint = Color(0xFF0C0C0E), modifier = Modifier.size(11.dp))
+                                                }
+                                                Column(
+                                                    modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    if (note.isNotBlank()) {
+                                                        Text(
+                                                            note,
+                                                            color = Color(0xFFF5B82E),
+                                                            fontSize = 9.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        Icon(KruzIcons.PlayFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(9.dp))
+                                                        Text(com.kruz.app.ui.components.fmtCardCount(rl.views), color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        repeat((rCols - row.size).coerceAtLeast(0)) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
                             if (profileRepostedComments.isNotEmpty()) {
                                 items(profileRepostedComments, key = { "prc-${it.repostKey}" }) { rc ->
                                     com.kruz.app.ui.components.KruzRepostedCommentCard(

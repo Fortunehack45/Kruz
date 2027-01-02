@@ -206,6 +206,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
   posts: PulsePost[];
   squadPosts: SquadPost[];
   reels: ReelItem[];
+  repostedReelNotes: Record<string, string>;
   stories: StoryGroup[];
   spaces: AudioSpace[];
   threads: ChatThread[];
@@ -416,10 +417,14 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
   const likedPosts = new Set<string>();
   const repostedPosts = new Set<string>();
   const bookmarkedPosts = new Set<string>();
+  const repostedReelNotes: Record<string, string> = {};
   for (const e of engRes.data || []) {
     const pid = String(e.post_id);
     if (e.kind === 'like') likedPosts.add(pid);
-    else if (e.kind === 'repost') repostedPosts.add(pid);
+    else if (e.kind === 'repost') {
+      repostedPosts.add(pid);
+      repostedReelNotes[pid] = typeof (e as any).note === 'string' ? String((e as any).note) : '';
+    }
     else if (e.kind === 'bookmark') bookmarkedPosts.add(pid);
   }
   const squadVoteMap = new Map<string, 1 | -1>();
@@ -776,7 +781,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         comments: rlComments,
         commentCount: Math.max(Number(r.replies_count || 0), rawComments.length),
         reposts: Number(r.reposts_count || 0),
-        shares: 0,
+        shares: Number(r.reposts_count || 0),
         editedAt: r.edited_at || undefined,
         editCount: Number(r.edit_count || 0),
         isLivePk: Boolean(r.is_live_pk),
@@ -1254,6 +1259,35 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
   }
 
   const storiesList = Array.from(storyMap.values());
+  if (reels.length > 0) {
+    const reelIds = reels.map((rl) => rl.id).filter((id) => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 100);
+    if (reelIds.length > 0) {
+      const { data: frRows } = await supabase.rpc('list_reel_friend_reposts', { p_post_ids: reelIds });
+      if (Array.isArray(frRows) && frRows.length > 0) {
+        const frMap = new Map<string, any>();
+        for (const fr of frRows) {
+          if (fr?.post_id) frMap.set(String(fr.post_id), fr);
+        }
+        for (let i = 0; i < reels.length; i += 1) {
+          const fr = frMap.get(reels[i].id);
+          if (!fr) continue;
+          const dn = String(fr.display_name || fr.handle || 'User');
+          const tier = String(fr.account_tier || 'free').toLowerCase();
+          reels[i] = {
+            ...reels[i],
+            friendRepost: {
+              author: dn,
+              initials: dn.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || 'K',
+              color: '#2E323B',
+              avatarUrl: fr.avatar_url || undefined,
+              avatarShape: resolveAvatarShape(tier, fr.avatar_shape),
+              note: fr.note ? String(fr.note) : undefined,
+            },
+          };
+        }
+      }
+    }
+  }
   seedProfilesFromFeeds(posts, squadPosts, reels, threads);
 
   const assembledPosts = assemblePulseThreads(posts);
@@ -1262,6 +1296,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     posts: assembledPosts,
     squadPosts,
     reels,
+    repostedReelNotes,
     stories: storiesList,
     spaces,
     threads,
@@ -2024,6 +2059,109 @@ export async function togglePostEngagementDetailed(
 
 export async function togglePostEngagement(postId: string, kind: 'like' | 'repost' | 'bookmark'): Promise<boolean> {
   return (await togglePostEngagementDetailed(postId, kind)).ok;
+}
+
+export interface ReelRepostResult {
+  ok: boolean;
+  active?: boolean;
+  note?: string;
+  repostsCount?: number;
+  code?: string;
+  message?: string;
+}
+
+export async function setPostRepost(
+  postId: string,
+  active: boolean,
+  note?: string | null,
+): Promise<ReelRepostResult> {
+  const { data, error } = await supabase.rpc('set_post_repost', {
+    p_post_id: postId,
+    p_active: active,
+    p_note: note === undefined ? null : note,
+  });
+  if (error) return { ok: false, code: 'NETWORK', message: error.message };
+  if (!data || typeof data !== 'object') return { ok: false, code: 'UNKNOWN' };
+  const d = data as any;
+  return {
+    ok: Boolean(d.ok),
+    active: d.active != null ? Boolean(d.active) : active,
+    note: typeof d.note === 'string' ? d.note : '',
+    repostsCount: typeof d.reposts_count === 'number' ? d.reposts_count : undefined,
+    code: d.code ? String(d.code) : undefined,
+    message: d.message ? String(d.message) : undefined,
+  };
+}
+
+export interface ProfileRepostedReelRow {
+  reel: import('../types').ReelItem;
+  repostNote: string;
+  repostedAt: string;
+}
+
+export async function listProfileRepostedReels(handle: string, limit = 40): Promise<ProfileRepostedReelRow[]> {
+  const clean = String(handle || '').trim().replace(/^@+/, '');
+  if (!clean) return [];
+  const { data, error } = await supabase.rpc('list_profile_reposted_reels', {
+    p_handle: clean,
+    p_limit: Math.max(1, Math.min(100, limit)),
+  });
+  if (error || !Array.isArray(data)) return [];
+  return data.map((r: any) => {
+    const mediaArr: any[] = Array.isArray(r.media_json) ? r.media_json : [];
+    const videoItem = mediaArr.find((m) => m?.type === 'video' || /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(String(m?.url || '')));
+    const firstMedia = videoItem || mediaArr[0];
+    const thumbUrl = firstMedia?.thumbnail_url || firstMedia?.poster_url || firstMedia?.cover_url || firstMedia?.url || '';
+    const tier = String(r.author_tier || 'free').toLowerCase();
+    const dn = String(r.author_name || r.author_handle || 'User');
+    return {
+      repostNote: typeof r.repost_note === 'string' ? r.repost_note : '',
+      repostedAt: String(r.reposted_at || ''),
+      reel: {
+        id: String(r.post_id),
+        creator: {
+          id: String(r.author_id || ''),
+          name: dn,
+          handle: String(r.author_handle || 'creator'),
+          initials: dn.split(/\s+/).map((w: string) => w[0]).join('').slice(0, 2).toUpperCase() || 'K',
+          accentColor: '#2E323B',
+          avatarUrl: r.author_avatar_url || undefined,
+          avatarShape: resolveAvatarShape(tier, r.author_avatar_shape),
+          campus: String(r.campus || 'ALL'),
+          department: '',
+          level: '',
+          bio: '',
+          verified: tier !== 'free' && tier !== '',
+          kycVerified: false,
+          isOrg: tier.startsWith('org_'),
+          isGov: tier === 'gov' || tier === 'gov_school',
+          affiliatedOrg: r.affiliated_org || undefined,
+          affiliatedOrgAvatarUrl: r.affiliated_org_avatar_url || undefined,
+          following: 0,
+          followers: 0,
+          karma: 0,
+          subscriptionTier: tier as any,
+        },
+        caption: String(r.caption || ''),
+        soundTitle: String(r.sound_title || 'Original audio'),
+        videoPosterUrl: String(thumbUrl || ''),
+        videoUrl: String(videoItem?.url || firstMedia?.url || ''),
+        thumbnailUrl: thumbUrl ? String(thumbUrl) : undefined,
+        badgeText: r.is_live_pk ? 'LIVE PK' : 'REEL',
+        category: r.is_live_pk ? 'live' : 'for-you',
+        durationSec: 15,
+        timeAgo: relativeTime(r.created_at),
+        createdAt: r.created_at || undefined,
+        likes: Number(r.likes_count || 0),
+        comments: [],
+        commentCount: Number(r.replies_count || 0),
+        reposts: Number(r.reposts_count || 0),
+        shares: Number(r.reposts_count || 0),
+        isLivePk: Boolean(r.is_live_pk),
+        views: Number(r.views_count || 0),
+      },
+    };
+  });
 }
 
 /** Account ID registered with fortunedomination@gmail.com — always pinned #1 in Who to Follow. */

@@ -103,6 +103,7 @@ import {
   sendPasswordResetEmailWeb,
   setGroupJoinNotifications,
   setGroupSlowMode,
+  setPostRepost,
   setSquadVote,
   startScheduledSpace,
   submitAccountAppeal,
@@ -120,6 +121,7 @@ import {
 } from './services/kruzApi';
 import { friendlyError, sanitizeToastMessage } from './utils/friendlyError';
 import { postShareUrl } from './services/shareLinks';
+import { downloadMediaBatch } from './services/mediaDownload';
 import type { CallRecordWeb, MutualFriendWeb } from './components/CallsHubPage';
 import {
   listSavedWebAccounts,
@@ -1117,6 +1119,7 @@ export function App() {
       setSquadPosts(visibleSquads);
       setCommunities(commList);
       setReels(visibleReels);
+      if (data.repostedReelNotes) setRepostedReelNotes(data.repostedReelNotes);
       const nextSelf = data.stories.find((s) => s.isSelf) || null;
       const nextOthers = data.stories.filter((s) => !s.isSelf);
       setSelfStory(nextSelf);
@@ -1860,6 +1863,82 @@ export function App() {
       toastTimerRef.current = null;
       setToastMsg(null);
     }, 3000);
+  };
+
+  const handleSetReelRepost = (
+    reelId: string,
+    active: boolean,
+    note?: string | null,
+    openNoteSheetOnRepost = false,
+  ) => {
+    const wasActive = Object.prototype.hasOwnProperty.call(repostedReelNotes, reelId);
+    const prevNote = repostedReelNotes[reelId];
+    const target = reels.find((r) => r.id === reelId);
+    const prevReposts = target?.reposts ?? 0;
+    const prevShares = target?.shares ?? 0;
+    const countDelta = active && !wasActive ? 1 : !active && wasActive ? -1 : 0;
+
+    setRepostedReelNotes((prev) => {
+      const next = { ...prev };
+      if (active) {
+        next[reelId] = note !== undefined ? (note ?? '') : (prev[reelId] ?? '');
+      } else {
+        delete next[reelId];
+      }
+      return next;
+    });
+    if (countDelta !== 0) {
+      setReels((prev) =>
+        prev.map((r) =>
+          r.id === reelId
+            ? {
+                ...r,
+                reposts: Math.max(0, r.reposts + countDelta),
+                shares: Math.max(0, r.shares + countDelta),
+              }
+            : r,
+        ),
+      );
+    }
+    if (active && openNoteSheetOnRepost) {
+      setRepostNoteReelId(reelId);
+    }
+    if (!isUuid(reelId)) return;
+    void setPostRepost(reelId, active, note).then((res) => {
+      if (res.ok) {
+        setRepostedReelNotes((prev) => {
+          const next = { ...prev };
+          if (res.active) {
+            next[reelId] = res.note ?? '';
+          } else {
+            delete next[reelId];
+          }
+          return next;
+        });
+        if (typeof res.repostsCount === 'number') {
+          const exactCount = Math.max(0, res.repostsCount);
+          setReels((prev) =>
+            prev.map((r) => (r.id === reelId ? { ...r, reposts: exactCount, shares: exactCount } : r)),
+          );
+        }
+      } else {
+        setRepostedReelNotes((prev) => {
+          const next = { ...prev };
+          if (wasActive) {
+            next[reelId] = prevNote ?? '';
+          } else {
+            delete next[reelId];
+          }
+          return next;
+        });
+        setReels((prev) =>
+          prev.map((r) =>
+            r.id === reelId ? { ...r, reposts: prevReposts, shares: prevShares } : r,
+          ),
+        );
+        showToast(res.message || 'Could not update repost');
+      }
+    });
   };
 
   const shareFriends: ShareFriendContact[] = threads.slice(0, 20).map((t) => ({
@@ -3567,6 +3646,7 @@ export function App() {
               squads={squadPosts}
               communities={communities}
               reels={reels}
+              repostedReelNotes={repostedReelNotes}
               marketAssets={marketAssets}
               kzBalance={kzBalance}
               initialTab={profileInitialTab === 'saved' ? 'likes' : profileInitialTab}
@@ -3749,8 +3829,9 @@ export function App() {
                 setProfileViewUser(null);
                 setActiveTab('reels');
               }}
-              onOpenReel={() => {
+              onOpenReel={(reelId) => {
                 setProfileViewUser(null);
+                setOpenReelId(reelId);
                 setActiveTab('reels');
               }}
               onOpenProfile={openProfileByHandle}
@@ -4678,6 +4759,11 @@ export function App() {
                     setReels((prev) => prev.map((r) => (r.id === id ? { ...r, bookmarked: nextActive } : r)));
                     if (isUuid(id)) syncEngagement(id, 'bookmark', nextActive);
                     showToast(target?.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
+                  }}
+                  onToggleReelRepost={(r) => {
+                    const isRep = Object.prototype.hasOwnProperty.call(repostedReelNotes, r.id);
+                    handleSetReelRepost(r.id, !isRep, undefined, false);
+                    showToast(isRep ? 'Removed repost' : 'Reposted · Tap pill to add a thought');
                   }}
                   onToggleCommentLike={(reelId, commentId) => {
                     setReels((prev) =>
@@ -6152,6 +6238,12 @@ export function App() {
         {shareSheetPulseId && (() => {
           const sp = posts.find((p) => p.id === shareSheetPulseId);
           if (!sp) return null;
+          const dlItems =
+            sp.mediaItems && sp.mediaItems.length > 0
+              ? sp.mediaItems.filter((m) => m.url).map((m) => ({ url: m.url, isVideo: m.type === 'video' }))
+              : sp.imageUrl
+                ? [{ url: sp.imageUrl, isVideo: false }]
+                : [];
           return (
             <ShareSheet
               mode="x"
@@ -6161,6 +6253,8 @@ export function App() {
               shareText={sp.body.slice(0, 140)}
               reposted={Boolean(sp.reposted)}
               bookmarked={Boolean(sp.bookmarked)}
+              downloadLabel={dlItems.length > 0 ? (dlItems.length > 1 ? `Save all (${dlItems.length})` : dlItems[0].isVideo ? 'Save video' : 'Save photo') : undefined}
+              onDownloadMedia={dlItems.length > 0 ? () => { void downloadMediaBatch(dlItems, sp.author.handle || 'kruz', showToast); } : undefined}
               onToggleRepost={() => {
                 const nextRep = !sp.reposted;
                 setPosts((prev) => prev.map((p) => (p.id === sp.id ? { ...p, reposted: nextRep, reposts: Math.max(0, p.reposts + (nextRep ? 1 : -1)) } : p)));
@@ -6233,6 +6327,12 @@ export function App() {
           const sp = squadPosts.find((s) => s.id === shareSheetSquadId);
           if (!sp) return null;
           const isCrossposted = Boolean(sp.crosspostedTo || sp.crosspostSourceId);
+          const dlItems =
+            sp.mediaItems && sp.mediaItems.length > 0
+              ? sp.mediaItems.filter((m) => m.url).map((m) => ({ url: m.url, isVideo: m.type === 'video' }))
+              : sp.imageUrl
+                ? [{ url: sp.imageUrl, isVideo: false }]
+                : [];
           return (
             <ShareSheet
               mode="reddit"
@@ -6243,6 +6343,8 @@ export function App() {
               reposted={Boolean(sp.reposted)}
               bookmarked={Boolean(sp.bookmarked)}
               crossposted={isCrossposted}
+              downloadLabel={dlItems.length > 0 ? (dlItems.length > 1 ? `Save all (${dlItems.length})` : dlItems[0].isVideo ? 'Save video' : 'Save photo') : undefined}
+              onDownloadMedia={dlItems.length > 0 ? () => { void downloadMediaBatch(dlItems, sp.author || 'kruz', showToast); } : undefined}
               onToggleRepost={() => {
                 const nextRep = !sp.reposted;
                 setSquadPosts((prev) => prev.map((s) => (s.id === sp.id ? { ...s, reposted: nextRep, reposts: Math.max(0, (s.reposts ?? 0) + (nextRep ? 1 : -1)) } : s)));
@@ -6327,6 +6429,7 @@ export function App() {
           const sr = reels.find((r) => r.id === shareSheetReelId);
           if (!sr) return null;
           const isRep = Object.prototype.hasOwnProperty.call(repostedReelNotes, sr.id);
+          const reelMediaUrl = sr.videoUrl || sr.thumbnailUrl || sr.videoPosterUrl;
           return (
             <ShareSheet
               mode="tiktok"
@@ -6336,19 +6439,14 @@ export function App() {
               shareText={sr.caption.slice(0, 140)}
               reposted={isRep}
               bookmarked={Boolean(sr.bookmarked)}
+              downloadLabel={reelMediaUrl ? (sr.videoUrl ? 'Save video' : 'Save photo') : undefined}
+              onDownloadMedia={reelMediaUrl ? () => { void downloadMediaBatch([{ url: reelMediaUrl, isVideo: Boolean(sr.videoUrl) }], sr.creator.handle || 'kruz', showToast); } : undefined}
               onToggleRepost={() => {
                 if (isRep) {
-                  setRepostedReelNotes((prev) => {
-                    const next = { ...prev };
-                    delete next[sr.id];
-                    return next;
-                  });
-                  if (isUuid(sr.id)) syncEngagement(sr.id, 'repost', false);
+                  handleSetReelRepost(sr.id, false);
                   showToast('Removed repost');
                 } else {
-                  setRepostedReelNotes((prev) => ({ ...prev, [sr.id]: '' }));
-                  if (isUuid(sr.id)) syncEngagement(sr.id, 'repost', true);
-                  setRepostNoteReelId(sr.id);
+                  handleSetReelRepost(sr.id, true, undefined, true);
                 }
               }}
               onToggleBookmark={() => {
@@ -6451,17 +6549,12 @@ export function App() {
               userAvatarUrl={user.avatarUrl}
               userAvatarShape={user.avatarShape}
               onSaveNote={(text) => {
-                setRepostedReelNotes((prev) => ({ ...prev, [nr.id]: text }));
+                handleSetReelRepost(nr.id, true, text);
                 setRepostNoteReelId(null);
                 showToast(text ? 'Repost note saved' : 'Reposted to followers');
               }}
               onRemoveRepost={() => {
-                setRepostedReelNotes((prev) => {
-                  const next = { ...prev };
-                  delete next[nr.id];
-                  return next;
-                });
-                if (isUuid(nr.id)) syncEngagement(nr.id, 'repost', false);
+                handleSetReelRepost(nr.id, false);
                 setRepostNoteReelId(null);
                 showToast('Removed repost');
               }}

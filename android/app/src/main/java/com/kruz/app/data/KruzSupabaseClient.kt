@@ -2338,6 +2338,64 @@ object KruzSupabaseClient {
         bearerOverride: String? = null,
     ): Boolean = togglePostEngagementDetailed(postId, kind, note, bearerOverride = bearerOverride).ok
 
+    data class ReelRepostResult(
+        val ok: Boolean,
+        val active: Boolean = false,
+        val note: String = "",
+        val repostsCount: Int = -1,
+        val code: String? = null,
+        val message: String? = null,
+    )
+
+    suspend fun setPostRepost(
+        postId: String,
+        active: Boolean,
+        note: String? = null,
+        bearerOverride: String? = null,
+    ): ReelRepostResult = withContext(Dispatchers.IO) {
+        val token = bearerOverride ?: accessToken
+        if (token.isNullOrBlank() || !Regex("^[0-9a-fA-F-]{36}$").matches(postId)) {
+            return@withContext ReelRepostResult(ok = false, code = "INVALID")
+        }
+        val body = JSONObject()
+            .put("p_post_id", postId)
+            .put("p_active", active)
+            .put("p_note", if (note != null) note.trim().take(120) else JSONObject.NULL)
+        val obj = rpc("set_post_repost", body, bearerOverride = token)
+            .mapCatching { JSONObject(it) }
+            .getOrNull() ?: return@withContext ReelRepostResult(ok = false, code = "NETWORK")
+        ReelRepostResult(
+            ok = obj.optBoolean("ok", false),
+            active = obj.optBoolean("active", active),
+            note = optClean(obj, "note").orEmpty(),
+            repostsCount = if (obj.has("reposts_count") && !obj.isNull("reposts_count")) obj.optInt("reposts_count", -1) else -1,
+            code = optClean(obj, "code"),
+            message = optClean(obj, "message"),
+        )
+    }
+
+    suspend fun listReelFriendReposts(postIds: List<String>): JSONArray = withContext(Dispatchers.IO) {
+        val valid = postIds.filter { Regex("^[0-9a-fA-F-]{36}$").matches(it) }.distinct().take(100)
+        if (valid.isEmpty()) return@withContext JSONArray()
+        val arr = JSONArray()
+        valid.forEach { arr.put(it) }
+        rpc("list_reel_friend_reposts", JSONObject().put("p_post_ids", arr))
+            .mapCatching { JSONArray(it) }
+            .getOrDefault(JSONArray())
+    }
+
+    suspend fun listProfileRepostedReels(handle: String, limit: Int = 40): JSONArray = withContext(Dispatchers.IO) {
+        val clean = handle.trim().removePrefix("@")
+        if (clean.isBlank()) return@withContext JSONArray()
+        rpc(
+            "list_profile_reposted_reels",
+            JSONObject()
+                .put("p_handle", clean)
+                .put("p_limit", limit.coerceIn(1, 100)),
+        ).mapCatching { JSONArray(it) }
+            .getOrDefault(JSONArray())
+    }
+
     suspend fun setSquadVoteRpc(postId: String, vote: Int): Result<JSONObject> =
         if (!Regex("^[0-9a-fA-F-]{36}$").matches(postId)) {
             Result.failure(IllegalArgumentException("Invalid post id"))

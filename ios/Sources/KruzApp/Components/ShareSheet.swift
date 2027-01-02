@@ -23,6 +23,8 @@ struct KruzShareSheet: View {
     var chats: [ChatThreadItem] = []
     var onSendToChat: ((String) -> Void)? = nil
     var onShareToStory: (() -> Void)? = nil
+    var downloadLabel: String? = nil
+    var onDownloadMedia: (() -> Void)? = nil
     var onToast: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var showOsSheet = false
@@ -90,6 +92,12 @@ struct KruzShareSheet: View {
                         actionRow(icon: "plus.circle", label: "Add to Story") {
                             dismiss()
                             onShareToStory()
+                        }
+                    }
+                    if let dlLabel = downloadLabel, let onDownloadMedia {
+                        actionRow(icon: "arrow.down.to.line", label: dlLabel) {
+                            dismiss()
+                            onDownloadMedia()
                         }
                     }
                     actionRow(icon: "square.and.arrow.up", label: "Share via...") {

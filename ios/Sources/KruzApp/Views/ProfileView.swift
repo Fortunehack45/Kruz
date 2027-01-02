@@ -141,6 +141,8 @@ struct ProfileView: View {
     var isSelf: Bool = true
     let posts: [PulsePostItem]
     var reels: [ReelCardItem] = []
+    var allReels: [ReelCardItem] = []
+    var repostedReelNotes: [String: String] = [:]
     var marketAssets: [PostMarketAssetItem] = []
     var onBack: (() -> Void)? = nil
     var onOpenPremium: () -> Void = {}
@@ -161,6 +163,7 @@ struct ProfileView: View {
     @State private var remoteProfile: KruzUserProfile? = nil
     @State private var achievementsSummary: KruzProfileAchievementsSummary? = nil
     @State private var profileRepostedComments: [RepostedCommentItem] = []
+    @State private var profileRepostedReels: [[String: Any]] = []
     @State private var profileReplies: [ProfileReplyThreadItem] = []
     @State private var repliesLoading = false
     @State private var showRulesSheet = false
@@ -627,6 +630,7 @@ struct ProfileView: View {
                             }
                             let rcRows = await KruzBackendClient.shared.listProfileRepostedComments(handle: prof.handle, limit: 40)
                             profileRepostedComments = rcRows.compactMap { KruzSupabaseDataService.parseRepostedComment($0) }
+                            profileRepostedReels = await KruzBackendClient.shared.listProfileRepostedReels(handle: prof.handle, limit: 40)
                             if prof.tier.isOrg {
                                 let affRows = await KruzBackendClient.shared.listProfileOrgAffiliates(orgHandle: prof.handle)
                                 liveOrgAffiliates = affRows.compactMap { row in
@@ -1272,9 +1276,51 @@ struct ProfileView: View {
     }
 
     private func repostsTab(prof: KruzUserProfile) -> some View {
+        struct RepostedReelTile: Identifiable {
+            let id: String
+            let thumbUrl: String?
+            let note: String
+            let views: Int
+        }
+        var seenReelIds = Set<String>()
+        var reelTiles: [RepostedReelTile] = []
+        let sourceReels = allReels.isEmpty ? reels : allReels
+        for row in profileRepostedReels {
+            guard let pid = row["post_id"] as? String, !pid.isEmpty, !seenReelIds.contains(pid) else { continue }
+            if isSelf && !repostedReelNotes.isEmpty && repostedReelNotes[pid] == nil && sourceReels.contains(where: { $0.id == pid }) {
+                continue
+            }
+            seenReelIds.insert(pid)
+            var thumb: String? = nil
+            if let mediaArr = row["media_json"] as? [[String: Any]] {
+                let vid = mediaArr.first { ($0["type"] as? String) == "video" }
+                let first = vid ?? mediaArr.first
+                thumb = (first?["thumbnail_url"] as? String) ?? (first?["poster_url"] as? String) ?? (first?["cover_url"] as? String) ?? (first?["url"] as? String)
+            }
+            let serverNote = (row["repost_note"] as? String) ?? ""
+            let note = (isSelf ? repostedReelNotes[pid] : nil) ?? serverNote
+            let views: Int
+            if let n = row["views_count"] as? Int { views = n }
+            else if let n = row["views_count"] as? Int64 { views = Int(n) }
+            else if let n = row["views_count"] as? Double { views = Int(n) }
+            else { views = 0 }
+            reelTiles.append(RepostedReelTile(id: pid, thumbUrl: thumb, note: note, views: views))
+        }
+        if isSelf {
+            for rl in sourceReels {
+                if let myNote = repostedReelNotes[rl.id], !seenReelIds.contains(rl.id) {
+                    seenReelIds.insert(rl.id)
+                    reelTiles.insert(
+                        RepostedReelTile(id: rl.id, thumbUrl: rl.thumbnailUrl ?? rl.posterUrl ?? rl.videoUrl, note: myNote, views: rl.views),
+                        at: 0
+                    )
+                }
+            }
+        }
         let quotedPosts = posts.filter { $0.quotedPost != nil }
+        let gridCols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
         return Group {
-            if profileRepostedComments.isEmpty && quotedPosts.isEmpty {
+            if reelTiles.isEmpty && profileRepostedComments.isEmpty && quotedPosts.isEmpty {
                 Text("Reposts & quotes appear here.")
                     .font(.system(size: 13.5))
                     .foregroundColor(palette.inkMuted)
@@ -1282,6 +1328,82 @@ struct ProfileView: View {
                     .padding(32)
             } else {
                 VStack(spacing: 12) {
+                    if !reelTiles.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.2.squarepath")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(Color(hex: 0xF5B82E))
+                                Text("Reposted reels")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundColor(palette.inkSecondary)
+                            }
+                            .padding(.horizontal, 14)
+
+                            LazyVGrid(columns: gridCols, spacing: 8) {
+                                ForEach(reelTiles) { tile in
+                                    Button {
+                                        onOpenReel?(tile.id)
+                                    } label: {
+                                        GeometryReader { geo in
+                                            ZStack(alignment: .bottomLeading) {
+                                                Color(hex: 0x141418)
+                                                if let tUrl = tile.thumbUrl, !tUrl.isEmpty {
+                                                    KruzBannerImage(name: nil, urlString: tUrl)
+                                                        .frame(width: geo.size.width, height: geo.size.height)
+                                                        .clipped()
+                                                }
+                                                LinearGradient(
+                                                    colors: [.black.opacity(0.26), .clear, .black.opacity(0.84)],
+                                                    startPoint: .top, endPoint: .bottom
+                                                )
+                                                VStack {
+                                                    HStack {
+                                                        Image(systemName: "arrow.2.squarepath")
+                                                            .font(.system(size: 9.5, weight: .bold))
+                                                            .foregroundColor(Color(hex: 0x0C0C0E))
+                                                            .frame(width: 20, height: 20)
+                                                            .background(Circle().fill(Color(hex: 0xF5B82E)))
+                                                        Spacer()
+                                                    }
+                                                    Spacer()
+                                                }
+                                                .padding(6)
+
+                                                VStack(alignment: .leading, spacing: 3) {
+                                                    if !tile.note.isEmpty {
+                                                        Text(tile.note)
+                                                            .font(.system(size: 10, weight: .semibold))
+                                                            .foregroundColor(.white)
+                                                            .lineLimit(2)
+                                                            .padding(.horizontal, 5)
+                                                            .padding(.vertical, 2)
+                                                            .background(RoundedRectangle(cornerRadius: 6).fill(Color(hex: 0x121216).opacity(0.82)))
+                                                    }
+                                                    HStack(spacing: 3) {
+                                                        Image(systemName: "play.fill")
+                                                            .font(.system(size: 9))
+                                                        Text(fmtReelCount(tile.views))
+                                                            .font(.system(size: 10.5, weight: .bold))
+                                                    }
+                                                    .foregroundColor(.white)
+                                                }
+                                                .padding(6)
+                                            }
+                                            .frame(width: geo.size.width, height: geo.size.height)
+                                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.borderHairline, lineWidth: 1))
+                                        }
+                                        .aspectRatio(9.0 / 16.0, contentMode: .fit)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                        }
+                        .padding(.bottom, 6)
+                        Divider().overlay(palette.borderHairline)
+                    }
                     ForEach(profileRepostedComments) { rc in
                         KruzRepostedCommentCard(
                             palette: palette,

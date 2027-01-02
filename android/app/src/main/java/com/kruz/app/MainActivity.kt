@@ -1522,6 +1522,63 @@ fun KruzAppRoot(
         toastMsg = clean
         toastNonce += 1
     }
+    fun setReelRepostState(
+        reelId: String,
+        active: Boolean,
+        note: String? = null,
+        openNoteSheetOnRepost: Boolean = false,
+    ) {
+        val prevNotes = repostedReelNotes
+        val prevShares = reels.find { it.id == reelId }?.shares ?: 0
+        val wasReposted = prevNotes.containsKey(reelId)
+        val nextNotes = if (active) {
+            val nextNote = if (note != null) note.trim().take(120) else prevNotes[reelId].orEmpty()
+            prevNotes + (reelId to nextNote)
+        } else {
+            prevNotes - reelId
+        }
+        val delta = when {
+            active && !wasReposted -> 1
+            !active && wasReposted -> -1
+            else -> 0
+        }
+        repostedReelNotes = nextNotes
+        if (delta != 0) {
+            reels = reels.map {
+                if (it.id == reelId) it.copy(shares = (it.shares + delta).coerceAtLeast(0)) else it
+            }
+        }
+        if (active && openNoteSheetOnRepost) {
+            repostNoteReelId = reelId
+        }
+        if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+            scope.launch {
+                val res = KruzSupabaseClient.setPostRepost(reelId, active, note)
+                if (res.ok) {
+                    if (res.active) {
+                        repostedReelNotes = repostedReelNotes + (reelId to res.note)
+                    } else {
+                        repostedReelNotes = repostedReelNotes - reelId
+                    }
+                    if (res.repostsCount >= 0) {
+                        reels = reels.map {
+                            if (it.id == reelId) it.copy(shares = res.repostsCount) else it
+                        }
+                    }
+                } else if (res.code == "POST_DELETED" || res.code == "POST_NOT_FOUND") {
+                    repostedReelNotes = repostedReelNotes - reelId
+                    reels = reels.filterNot { it.id == reelId }
+                    showToast(res.message ?: "This reel is no longer available.")
+                } else {
+                    repostedReelNotes = prevNotes
+                    reels = reels.map {
+                        if (it.id == reelId) it.copy(shares = prevShares) else it
+                    }
+                    showToast(res.message ?: "Could not update repost. Please try again.")
+                }
+            }
+        }
+    }
     LaunchedEffect(toastMsg, toastNonce) {
         val cur = toastMsg
         if (cur.isNullOrBlank()) {
@@ -2682,12 +2739,12 @@ fun KruzAppRoot(
                 "like" -> myLikedPosts.add(pid)
                 "repost" -> {
                     myRepostedPosts.add(pid)
-                    KruzSupabaseClient.optClean(e, "note")?.let { myReelNotes[pid] = it }
+                    myReelNotes[pid] = KruzSupabaseClient.optClean(e, "note").orEmpty()
                 }
                 "bookmark" -> myBookmarkedPosts.add(pid)
             }
         }
-        if (myReelNotes.isNotEmpty()) repostedReelNotes = myReelNotes
+        repostedReelNotes = myReelNotes
 
         val mySquadVotes = mutableMapOf<String, Int>()
         for (si in 0 until svJson.length()) {
@@ -3202,6 +3259,7 @@ fun KruzAppRoot(
                             likes = r.optInt("likes_count", 0),
                             liked = postId in myLikedPosts,
                             bookmarked = postId in myBookmarkedPosts,
+                            shares = r.optInt("reposts_count", 0),
                             commentCount = maxOf(r.optInt("replies_count", 0), rawComments.size),
                             timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(r, "created_at")),
                             comments = rlComments,
@@ -3219,7 +3277,35 @@ fun KruzAppRoot(
         }
         posts = assemblePulseThreads(loadedPulse).filterNot { it.id in rankingSignals.hiddenPostIds }
         threads = loadedSquad.filterNot { it.id in rankingSignals.hiddenPostIds }
-        if (loadedReels.isNotEmpty()) reels = loadedReels.filterNot { it.id in rankingSignals.hiddenPostIds }
+        if (loadedReels.isNotEmpty()) {
+            val filteredReels = loadedReels.filterNot { it.id in rankingSignals.hiddenPostIds }
+            reels = filteredReels
+            scope.launch {
+                val frArr = runCatching { KruzSupabaseClient.listReelFriendReposts(filteredReels.map { it.id }) }.getOrNull()
+                if (frArr != null && frArr.length() > 0) {
+                    val frMap = mutableMapOf<String, org.json.JSONObject>()
+                    for (fi in 0 until frArr.length()) {
+                        val fo = frArr.optJSONObject(fi) ?: continue
+                        val fpid = fo.optString("post_id")
+                        if (fpid.isNotBlank()) frMap[fpid] = fo
+                    }
+                    if (frMap.isNotEmpty()) {
+                        reels = reels.map { rl ->
+                            val fo = frMap[rl.id] ?: return@map rl
+                            val fn = KruzSupabaseClient.optClean(fo, "display_name") ?: KruzSupabaseClient.optClean(fo, "handle") ?: return@map rl
+                            val ftier = parseTier(KruzSupabaseClient.optClean(fo, "account_tier"))
+                            rl.copy(
+                                friendRepostAuthor = fn,
+                                friendRepostInitials = fn.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
+                                friendRepostAvatarUrl = KruzSupabaseClient.optClean(fo, "avatar_url"),
+                                friendRepostIsSquare = ftier.isOrg && KruzSupabaseClient.optClean(fo, "avatar_shape") == "square",
+                                friendRepostNote = KruzSupabaseClient.optClean(fo, "note"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         scope.launch {
             val rcArr = runCatching { KruzSupabaseClient.listFeedRepostedComments(20) }.getOrNull()
             if (rcArr != null) {
@@ -7280,6 +7366,11 @@ fun KruzAppRoot(
                                         },
                                         onOpenPostMarket = ::openMarketForReel,
                                         onOpenShareSheet = { r -> shareSheetReelId = r.id },
+                                        onToggleReelRepost = { r ->
+                                            val isRep = repostedReelNotes.containsKey(r.id)
+                                            setReelRepostState(r.id, !isRep)
+                                            showToast(if (isRep) "Removed repost" else "Reposted · Tap pill to add a thought")
+                                        },
                                         onOpenRepostNote = { r -> repostNoteReelId = r.id },
                                         onToast = ::showToast,
                                     )
@@ -8240,6 +8331,7 @@ fun KruzAppRoot(
                             campus = if (viewingSelf) campus else (authorSample?.campus ?: vibePeerSample?.campus ?: ""),
                             posts = posts.filter { it.handle.equals(profileHandle, ignoreCase = true) },
                             savedPosts = posts.filter { it.bookmarked },
+                            repostedReelNotes = repostedReelNotes,
                             userName = if (viewingSelf) userName else (authorSample?.authorName ?: chatPeerSample?.name ?: vibePeerSample?.name ?: profileHandle),
                             handle = if (viewingSelf && selfHandle.isNotBlank()) selfHandle else profileHandle,
                             currentUserHandle = selfHandle,
@@ -10782,6 +10874,10 @@ fun KruzAppRoot(
                     ) {
                         val spPulse = posts.find { it.id == (shareSheetPulseId ?: lastShareSheetPulseId) }
                         if (spPulse != null) {
+                            val pulseDownloadItems = spPulse.mediaItems.mapNotNull { m ->
+                                val u = m.url?.trim()?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                                if (u != null) (u to m.isVideo) else null
+                            }
                             KruzShareSheet(
                                 mode = "x",
                                 title = "Share post",
@@ -10791,6 +10887,22 @@ fun KruzAppRoot(
                                 friends = shareFriends,
                                 reposted = spPulse.reposted,
                                 bookmarked = spPulse.bookmarked,
+                                downloadLabel = when {
+                                    pulseDownloadItems.size > 1 -> "Save all (${pulseDownloadItems.size})"
+                                    pulseDownloadItems.firstOrNull()?.second == true -> "Save video"
+                                    pulseDownloadItems.isNotEmpty() -> "Save photo"
+                                    else -> null
+                                },
+                                onDownloadMedia = if (pulseDownloadItems.isNotEmpty()) {
+                                    {
+                                        showToast(if (pulseDownloadItems.size > 1) "Saving ${pulseDownloadItems.size} items..." else if (pulseDownloadItems[0].second) "Saving video..." else "Saving photo...")
+                                        scope.launch {
+                                            com.kruz.app.util.KruzMediaDownloader.saveMediaBatch(ctx, pulseDownloadItems, spPulse.handle)
+                                                .onSuccess { showToast(it) }
+                                                .onFailure { showToast(it.message ?: "Could not save media") }
+                                        }
+                                    }
+                                } else null,
                                 panelModifier = Modifier.animateEnterExit(
                                     enter = slideInVertically(tween(220)) { it / 2 },
                                     exit = slideOutVertically(tween(140)) { it / 2 },
@@ -10873,6 +10985,10 @@ fun KruzAppRoot(
                         val spSquad = threads.find { it.id == (shareSheetSquadId ?: lastShareSheetSquadId) }
                         if (spSquad != null) {
                             val isCrossposted = spSquad.crosspostedTo != null || spSquad.crosspostSourceId != null
+                            val squadDownloadItems = spSquad.mediaItems.mapNotNull { m ->
+                                val u = m.url?.trim()?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                                if (u != null) (u to m.isVideo) else null
+                            }
                             KruzShareSheet(
                                 mode = "reddit",
                                 title = "Share thread",
@@ -10882,6 +10998,22 @@ fun KruzAppRoot(
                                 reposted = spSquad.reposted,
                                 bookmarked = spSquad.bookmarked,
                                 crossposted = isCrossposted,
+                                downloadLabel = when {
+                                    squadDownloadItems.size > 1 -> "Save all (${squadDownloadItems.size})"
+                                    squadDownloadItems.firstOrNull()?.second == true -> "Save video"
+                                    squadDownloadItems.isNotEmpty() -> "Save photo"
+                                    else -> null
+                                },
+                                onDownloadMedia = if (squadDownloadItems.isNotEmpty()) {
+                                    {
+                                        showToast(if (squadDownloadItems.size > 1) "Saving ${squadDownloadItems.size} items..." else if (squadDownloadItems[0].second) "Saving video..." else "Saving photo...")
+                                        scope.launch {
+                                            com.kruz.app.util.KruzMediaDownloader.saveMediaBatch(ctx, squadDownloadItems, spSquad.author.removePrefix("u/"))
+                                                .onSuccess { showToast(it) }
+                                                .onFailure { showToast(it.message ?: "Could not save media") }
+                                        }
+                                    }
+                                } else null,
                                 friends = shareFriends,
                                 panelModifier = Modifier.animateEnterExit(
                                     enter = slideInVertically(tween(220)) { it / 2 },
@@ -10993,6 +11125,8 @@ fun KruzAppRoot(
                         if (spReel != null) {
                             val isRep = repostedReelNotes.containsKey(spReel.id)
                             val isMyReel = selfHandle.isNotBlank() && spReel.creatorHandle.equals(selfHandle, ignoreCase = true)
+                            val reelDownloadUrl = (spReel.videoUrl ?: spReel.posterUrl)?.trim()?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                            val reelDownloadIsVideo = !spReel.videoUrl.isNullOrBlank()
                             KruzShareSheet(
                                 mode = "tiktok",
                                 title = "Send to",
@@ -11002,6 +11136,17 @@ fun KruzAppRoot(
                                 friends = shareFriends,
                                 reposted = isRep,
                                 bookmarked = spReel.bookmarked,
+                                downloadLabel = if (reelDownloadIsVideo) "Save video" else "Save photo",
+                                onDownloadMedia = if (reelDownloadUrl != null) {
+                                    {
+                                        showToast(if (reelDownloadIsVideo) "Saving video..." else "Saving photo...")
+                                        scope.launch {
+                                            com.kruz.app.util.KruzMediaDownloader.saveMediaToDevice(ctx, reelDownloadUrl, reelDownloadIsVideo, spReel.creatorHandle)
+                                                .onSuccess { showToast(it) }
+                                                .onFailure { showToast(it.message ?: "Could not save video") }
+                                        }
+                                    }
+                                } else null,
                                 canDelete = isMyReel,
                                 onDelete = { deletePostEverywhere(spReel.id) },
                                 panelModifier = Modifier.animateEnterExit(
@@ -11010,17 +11155,10 @@ fun KruzAppRoot(
                                 ),
                                 onToggleRepost = {
                                     if (isRep) {
-                                        repostedReelNotes = repostedReelNotes - spReel.id
-                                        if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
-                                            scope.launch { KruzSupabaseClient.togglePostEngagement(spReel.id, "repost", false) }
-                                        }
+                                        setReelRepostState(spReel.id, active = false)
                                         showToast("Removed repost")
                                     } else {
-                                        repostedReelNotes = repostedReelNotes + (spReel.id to "")
-                                        repostNoteReelId = spReel.id
-                                        if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
-                                            scope.launch { KruzSupabaseClient.togglePostEngagement(spReel.id, "repost", true) }
-                                        }
+                                        setReelRepostState(spReel.id, active = true, openNoteSheetOnRepost = true)
                                     }
                                 },
                                 onToggleBookmark = {
@@ -11130,23 +11268,13 @@ fun KruzAppRoot(
                                 initialNote = repostedReelNotes[noteReel.id].orEmpty(),
                                 userAvatarRes = userAvatarRes,
                                 onSaveNote = { text ->
-                                    repostedReelNotes = repostedReelNotes + (noteReel.id to text)
                                     repostNoteReelId = null
-                                    if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
-                                        scope.launch {
-                                            KruzSupabaseClient.togglePostEngagement(noteReel.id, "repost", true, note = text)
-                                        }
-                                    }
+                                    setReelRepostState(noteReel.id, active = true, note = text)
                                     showToast(if (text.isBlank()) "Reposted to followers" else "Repost note saved")
                                 },
                                 onRemoveRepost = {
-                                    repostedReelNotes = repostedReelNotes - noteReel.id
                                     repostNoteReelId = null
-                                    if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
-                                        scope.launch {
-                                            KruzSupabaseClient.togglePostEngagement(noteReel.id, "repost", false)
-                                        }
-                                    }
+                                    setReelRepostState(noteReel.id, active = false)
                                     showToast("Removed repost")
                                 },
                                 onDismiss = { repostNoteReelId = null },

@@ -114,6 +114,7 @@ fun ReelsScreen(
     onOpenPostMarket: (ReelCardItem) -> Unit = {},
     onTipCreator: (ReelCardItem) -> Unit = {},
     onOpenShareSheet: (ReelCardItem) -> Unit = {},
+    onToggleReelRepost: (ReelCardItem) -> Unit = {},
     onOpenRepostNote: (ReelCardItem) -> Unit = {},
     onOpenProfile: (String) -> Unit = {},
     onSearchHashtag: (String) -> Unit = {},
@@ -723,9 +724,23 @@ fun ReelsScreen(
                                             KzCoinMark(size = 22.dp)
                                             Text("KZ", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                         }
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onToggleReelRepost(reel) }) {
+                                            Icon(
+                                                KruzIcons.RepeatBold,
+                                                contentDescription = if (rReposted) "Remove repost" else "Repost",
+                                                tint = if (rReposted) Color(0xFFF5B82E) else Color.White,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                            Text(
+                                                if (reel.shares > 0) fmtReel(reel.shares) else "Repost",
+                                                color = if (rReposted) Color(0xFFF5B82E) else Color.White,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
                                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenShareSheet(reel) }) {
-                                            Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = if (rReposted) Color(0xFFFF4F04) else Color.White, modifier = Modifier.size(22.dp))
-                                            Text(fmtReel(reel.shares + if (rReposted) 1 else 0), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                            Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = Color.White, modifier = Modifier.size(22.dp))
+                                            Text("Share", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                         val reelViewsDisplay = liveViewCounts[reel.id] ?: reel.views
                                         if (reelViewsDisplay > 0 || isSelfReel) {
@@ -775,7 +790,7 @@ fun ReelsScreen(
                                 .background(Color(0xD4121216))
                                 .border(
                                     1.dp,
-                                    if (hasNote) Color(0x66FF4F04) else Color(0x33FFFFFF),
+                                    if (hasNote) Color(0x73F5B82E) else Color(0x33FFFFFF),
                                     RoundedCornerShape(18.dp),
                                 )
                                 .clickable { onOpenRepostNote(reel) }
@@ -790,10 +805,10 @@ fun ReelsScreen(
                                         .align(Alignment.BottomEnd)
                                         .size(10.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFFFF4F04)),
+                                        .background(Color(0xFFF5B82E)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(KruzIcons.RepeatBold, contentDescription = null, tint = Color.White, modifier = Modifier.size(6.5.dp))
+                                    Icon(KruzIcons.RepeatBold, contentDescription = null, tint = Color(0xFF0C0C0E), modifier = Modifier.size(6.5.dp))
                                 }
                             }
                             if (hasNote) {
@@ -806,12 +821,12 @@ fun ReelsScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
-                                Icon(KruzIcons.PencilSimpleLine, contentDescription = "Edit thought", tint = Color(0xDDFF4F04), modifier = Modifier.size(11.dp))
+                                Icon(KruzIcons.PencilSimpleLine, contentDescription = "Edit thought", tint = Color(0xDDF5B82E), modifier = Modifier.size(11.dp))
                             } else {
                                 Text("You reposted", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                 Text("·", color = Color(0x88FFFFFF), fontSize = 11.sp)
-                                Text("Add a thought", color = Color(0xFFFF4F04), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                Icon(KruzIcons.PencilSimpleLine, contentDescription = null, tint = Color(0xFFFF4F04), modifier = Modifier.size(11.dp))
+                                Text("Add a thought", color = Color(0xFFF5B82E), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Icon(KruzIcons.PencilSimpleLine, contentDescription = null, tint = Color(0xFFF5B82E), modifier = Modifier.size(11.dp))
                             }
                         }
                     } else if (reel.friendRepostAuthor != null) {
@@ -840,10 +855,10 @@ fun ReelsScreen(
                                         .align(Alignment.BottomEnd)
                                         .size(10.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFFFF4F04)),
+                                        .background(Color(0xFFF5B82E)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(KruzIcons.RepeatBold, contentDescription = null, tint = Color.White, modifier = Modifier.size(6.5.dp))
+                                    Icon(KruzIcons.RepeatBold, contentDescription = null, tint = Color(0xFF0C0C0E), modifier = Modifier.size(6.5.dp))
                                 }
                             }
                             Text(
@@ -996,9 +1011,23 @@ fun ReelsScreen(
                         KzCoinMark(size = 26.dp)
                         Text("KZ", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onToggleReelRepost(reel) }) {
+                        Icon(
+                            KruzIcons.RepeatBold,
+                            contentDescription = if (rReposted) "Remove repost" else "Repost",
+                            tint = if (rReposted) Color(0xFFF5B82E) else Color.White,
+                            modifier = Modifier.size(27.dp),
+                        )
+                        Text(
+                            if (reel.shares > 0) fmtReel(reel.shares) else "Repost",
+                            color = if (rReposted) Color(0xFFF5B82E) else Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenShareSheet(reel) }) {
-                        Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = if (rReposted) Color(0xFFFF4F04) else Color.White, modifier = Modifier.size(26.dp))
-                        Text(fmtReel(reel.shares + if (rReposted) 1 else 0), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = Color.White, modifier = Modifier.size(26.dp))
+                        Text("Share", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                     val reelViewsDisplayFull = liveViewCounts[reel.id] ?: reel.views
                     if (reelViewsDisplayFull > 0 || isSelfReel) {

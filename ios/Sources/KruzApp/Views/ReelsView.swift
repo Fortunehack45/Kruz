@@ -197,6 +197,7 @@ struct KruzVideoSurface: View {
 struct ReelsView: View {
     let palette: KruzPalette
     @Binding var reels: [ReelCardItem]
+    @Binding var repostedNotes: [String: String]
     let dataSaver: Bool
     var initialReelId: String? = nil
     var initialOpenComments: Bool = false
@@ -208,6 +209,7 @@ struct ReelsView: View {
     var rankingSignals: KruzRankingSignals = KruzRankingSignals()
     var rankingEpoch: Int = 0
     var onOpenProfile: (String) -> Void = { _ in }
+    var onSetReelRepost: ((String, Bool, String?) -> Void)? = nil
     var onOpenPostMarket: (ReelCardItem) -> Void = { _ in }
     var onOpenPostAnalytics: ((String) -> Void)? = nil
     var onTipCreator: (ReelCardItem) -> Void = { _ in }
@@ -222,7 +224,6 @@ struct ReelsView: View {
     @State private var highlightedCommentId: String? = nil
     @State private var expandedReplies: Set<String> = []
     @State private var likedComments: Set<String> = []
-    @State private var repostedNotes: [String: String] = [:]
     @State private var noteSheetReelId: String? = nil
     @State private var shareReelId: String? = nil
     @State private var noteDraft = ""
@@ -449,20 +450,41 @@ struct ReelsView: View {
                 let isRep = repostedNotes[sid] != nil
                 Button(isRep ? "Remove repost" : "Repost & add thought") {
                     if isRep {
-                        repostedNotes.removeValue(forKey: sid)
-                        Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: sid, kind: "repost", active: false) }
+                        if let onSetReelRepost {
+                            onSetReelRepost(sid, false, nil)
+                        } else {
+                            repostedNotes.removeValue(forKey: sid)
+                            Task { _ = await KruzBackendClient.shared.setPostRepost(postId: sid, active: false) }
+                        }
+                        onToast?("Removed repost")
                     } else {
-                        repostedNotes[sid] = ""
+                        if let onSetReelRepost {
+                            onSetReelRepost(sid, true, nil)
+                        } else {
+                            repostedNotes[sid] = ""
+                            Task { _ = await KruzBackendClient.shared.setPostRepost(postId: sid, active: true) }
+                        }
                         noteDraft = ""
                         noteSheetReelId = sid
                     }
                 }
+                if let dlUrl = reel.videoUrl ?? reel.posterUrl ?? reel.thumbnailUrl, !dlUrl.isEmpty {
+                    let isVid = reel.videoUrl != nil && !reel.videoUrl!.isEmpty
+                    Button(isVid ? "Save video" : "Save photo") {
+                        onToast?(isVid ? "Saving video..." : "Saving photo...")
+                        Task {
+                            let res = await KruzMediaDownloader.saveMediaToPhotos(urlString: dlUrl, isVideo: isVid)
+                            await MainActor.run { onToast?(res.message) }
+                        }
+                    }
+                }
                 Button("Share externally") { onShareReel(reel) }
-                Button(reel.bookmarked ? "Remove bookmark" : "Save") {
+                Button(reel.bookmarked ? "Remove bookmark" : "Bookmark") {
                     if let idx = reels.firstIndex(where: { $0.id == sid }) {
                         reels[idx].bookmarked.toggle()
                         let bm = reels[idx].bookmarked
                         Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: sid, kind: "bookmark", active: bm) }
+                        onToast?(bm ? "Added to Bookmarks" : "Removed from Bookmarks")
                     }
                 }
                 Button("Cancel", role: .cancel) {}
@@ -483,16 +505,26 @@ struct ReelsView: View {
                         .foregroundColor(palette.inkPrimary)
                     HStack {
                         Button("Remove repost", role: .destructive) {
-                            repostedNotes.removeValue(forKey: nid)
+                            if let onSetReelRepost {
+                                onSetReelRepost(nid, false, nil)
+                            } else {
+                                repostedNotes.removeValue(forKey: nid)
+                                Task { _ = await KruzBackendClient.shared.setPostRepost(postId: nid, active: false) }
+                            }
                             noteSheetReelId = nil
-                            Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: nid, kind: "repost", active: false) }
+                            onToast?("Removed repost")
                         }
                         Spacer()
                         Button("Post note") {
                             let note = String(noteDraft.trimmingCharacters(in: .whitespaces).prefix(80))
-                            repostedNotes[nid] = note
+                            if let onSetReelRepost {
+                                onSetReelRepost(nid, true, note)
+                            } else {
+                                repostedNotes[nid] = note
+                                Task { _ = await KruzBackendClient.shared.setPostRepost(postId: nid, active: true, note: note) }
+                            }
                             noteSheetReelId = nil
-                            Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: nid, kind: "repost", active: true, note: note) }
+                            onToast?(note.isEmpty ? "Reposted to followers" : "Repost note saved")
                         }
                         .fontWeight(.bold)
                         .foregroundColor(.white)
@@ -592,6 +624,21 @@ struct ReelsView: View {
                         .background(RoundedRectangle(cornerRadius: 18).fill(Color(hex: 0x121216).opacity(0.84)))
                     }
                     .buttonStyle(.plain)
+                } else if let fAuthor = reel.friendRepostAuthor, !fAuthor.isEmpty {
+                    let fNote = (reel.friendRepostNote ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.2.squarepath")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(Color(hex: 0x0C0C0E))
+                            .frame(width: 17, height: 17)
+                            .background(Circle().fill(Color(hex: 0xF5B82E)))
+                        Text(fNote.isEmpty ? "\(fAuthor) reposted" : "\(fAuthor): \(fNote)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.white)
+                            .lineLimit(2)
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 18).fill(Color(hex: 0x121216).opacity(0.84)))
                 }
 
                 HStack(spacing: 8) {
@@ -719,12 +766,38 @@ struct ReelsView: View {
                     }
                 }
 
+                Button {
+                    let isRep = repostedNotes[reel.id] != nil
+                    if let onSetReelRepost {
+                        onSetReelRepost(reel.id, !isRep, nil)
+                    } else {
+                        if isRep {
+                            repostedNotes.removeValue(forKey: reel.id)
+                        } else {
+                            repostedNotes[reel.id] = ""
+                        }
+                        Task { _ = await KruzBackendClient.shared.setPostRepost(postId: reel.id, active: !isRep) }
+                    }
+                    onToast?(isRep ? "Removed repost" : "Reposted · Tap pill to add a thought")
+                } label: {
+                    let isRep = repostedNotes[reel.id] != nil
+                    VStack(spacing: 3) {
+                        Image(systemName: "arrow.2.squarepath")
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundColor(isRep ? Color(hex: 0xF5B82E) : .white)
+                        Text(reel.shares > 0 ? fmt(reel.shares) : "Repost")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(isRep ? Color(hex: 0xF5B82E) : .white)
+                    }
+                }
+                .buttonStyle(.plain)
+
                 Button { shareReelId = reel.id } label: {
                     VStack(spacing: 3) {
                         Image(systemName: "arrowshape.turn.up.right.fill")
                             .font(.system(size: 24))
-                            .foregroundColor(repostedNotes[reel.id] != nil ? Color(hex: 0xF5B82E) : .white)
-                        Text(fmt(reel.shares + (repostedNotes[reel.id] != nil ? 1 : 0)))
+                            .foregroundColor(.white)
+                        Text("Share")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundColor(.white)
                     }

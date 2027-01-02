@@ -41,6 +41,8 @@ import {
   GraduationCap,
   LinkSimple,
   MapPin,
+  Play,
+  Repeat,
   ShieldCheck,
   Sparkle,
   Broadcast,
@@ -62,11 +64,13 @@ import {
   listProfileOrgAffiliates,
   listProfileReplies,
   listProfileRepostedComments,
+  listProfileRepostedReels,
   recordProfileVisit,
   setPostNotificationMode,
   toggleFollow,
   uploadKruzMedia,
   type ActiveSpacePresence,
+  type ProfileRepostedReelRow,
 } from '../services/kruzApi';
 import type { AvatarShape, CommunityItem, PostMarketAsset, PostMediaItem, ProfileAchievementsSummary, ProfileReplyThread, PulsePost, ReelItem, RepostedCommentItem, SquadPost, UserProfile } from '../types';
 import { Avatar } from './Avatar';
@@ -94,6 +98,7 @@ interface ProfilePageProps {
   squads?: SquadPost[];
   communities?: CommunityItem[];
   reels: ReelItem[];
+  repostedReelNotes?: Record<string, string>;
   marketAssets?: PostMarketAsset[];
   kzBalance?: number;
   initialTab?: 'posts' | 'affiliates' | 'squads' | 'reels' | 'reposts' | 'replies' | 'likes' | 'kz';
@@ -157,6 +162,7 @@ export function ProfilePage({
   squads = [],
   communities = [],
   reels,
+  repostedReelNotes = {},
   marketAssets = [],
   kzBalance = 0,
   initialTab = 'posts',
@@ -233,6 +239,7 @@ export function ProfilePage({
     initialProfile.handle ? getCachedAchievementsSummary(initialProfile.handle) : null,
   );
   const [profileRepostedComments, setProfileRepostedComments] = useState<RepostedCommentItem[]>([]);
+  const [profileRepostedReels, setProfileRepostedReels] = useState<ProfileRepostedReelRow[]>([]);
   const [liveOrgAffiliates, setLiveOrgAffiliates] = useState<UserProfile[]>([]);
   const [remoteReplies, setRemoteReplies] = useState<ProfileReplyThread[] | null>(null);
   const [repliesLoading, setRepliesLoading] = useState(false);
@@ -297,6 +304,10 @@ export function ProfilePage({
     void listProfileRepostedComments(h, 40).then((items) => {
       if (!active) return;
       setProfileRepostedComments(items);
+    });
+    void listProfileRepostedReels(h, 40).then((items) => {
+      if (!active) return;
+      setProfileRepostedReels(items);
     });
     return () => {
       active = false;
@@ -2013,10 +2024,121 @@ export function ProfilePage({
               repostEntries.push({ post: p });
             }
           }
-          return repostEntries.length === 0 && profileRepostedComments.length === 0 ? (
+          const mergedRepostedReels: ProfileRepostedReelRow[] = [];
+          const seenReelIds = new Set<string>();
+          for (const rr of profileRepostedReels) {
+            const rid = rr.reel.id;
+            if (!rid || seenReelIds.has(rid)) continue;
+            if (isSelf && !Object.prototype.hasOwnProperty.call(repostedReelNotes, rid) && Object.keys(repostedReelNotes).length > 0 && reels.some((r) => r.id === rid)) {
+              continue;
+            }
+            seenReelIds.add(rid);
+            const liveNote = isSelf && Object.prototype.hasOwnProperty.call(repostedReelNotes, rid)
+              ? repostedReelNotes[rid]
+              : rr.repostNote;
+            mergedRepostedReels.push({ ...rr, repostNote: liveNote ?? '' });
+          }
+          if (isSelf) {
+            for (const rl of reels) {
+              if (Object.prototype.hasOwnProperty.call(repostedReelNotes, rl.id) && !seenReelIds.has(rl.id)) {
+                seenReelIds.add(rl.id);
+                mergedRepostedReels.unshift({
+                  reel: rl,
+                  repostNote: repostedReelNotes[rl.id] ?? '',
+                  repostedAt: '',
+                });
+              }
+            }
+          }
+          return repostEntries.length === 0 && profileRepostedComments.length === 0 && mergedRepostedReels.length === 0 ? (
             <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>Reposts and quote posts appear here.</div>
           ) : (
             <>
+              {mergedRepostedReels.length > 0 && (
+                <div style={{ padding: '8px 14px 12px', borderBottom: '1px solid var(--border-hairline)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, fontSize: 12.5, fontWeight: 700, color: 'var(--ink-secondary)' }}>
+                    <Repeat size={14} weight="bold" color="#F5B82E" />
+                    <span>Reposted reels</span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                    {mergedRepostedReels.map((rr) => {
+                      const rl = rr.reel;
+                      const cover = rl.thumbnailUrl || rl.videoPosterUrl || rl.videoUrl || '';
+                      const isVid = Boolean(cover && /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(cover));
+                      const views = Math.max(0, Number(rl.views || 0));
+                      const viewsLabel = views >= 1_000_000 ? `${(views / 1_000_000).toFixed(1)}M` : views >= 1_000 ? `${(views / 1_000).toFixed(1)}K` : String(views);
+                      return (
+                        <button
+                          key={`rr-${rl.id}`}
+                          type="button"
+                          onClick={() => (onOpenReel ? onOpenReel(rl.id) : onOpenReels?.())}
+                          style={{
+                            position: 'relative',
+                            aspectRatio: '9 / 16',
+                            borderRadius: 12,
+                            overflow: 'hidden',
+                            border: '1px solid var(--border-hairline)',
+                            background: '#141418',
+                            padding: 0,
+                            textAlign: 'left',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {cover ? (
+                            isVid ? (
+                              <video src={`${cover}#t=0.5`} muted playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }} />
+                            ) : (
+                              <img src={cover} alt={rl.caption || 'Reposted reel'} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                            )
+                          ) : null}
+                          <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(0,0,0,0.28) 0%, transparent 35%, rgba(0,0,0,0.82) 100%)', pointerEvents: 'none' }} />
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: 6,
+                              left: 6,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              width: 20,
+                              height: 20,
+                              borderRadius: 999,
+                              background: '#F5B82E',
+                              color: '#0C0C0E',
+                            }}
+                          >
+                            <Repeat size={11} weight="bold" />
+                          </div>
+                          <div style={{ position: 'absolute', left: 6, right: 6, bottom: 6, color: '#FFFFFF', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                            {rr.repostNote ? (
+                              <div
+                                style={{
+                                  fontSize: 10,
+                                  lineHeight: 1.25,
+                                  fontWeight: 600,
+                                  background: 'rgba(18,18,22,0.8)',
+                                  padding: '2px 5px',
+                                  borderRadius: 6,
+                                  display: '-webkit-box',
+                                  WebkitLineClamp: 2,
+                                  WebkitBoxOrient: 'vertical',
+                                  overflow: 'hidden',
+                                }}
+                              >
+                                {rr.repostNote}
+                              </div>
+                            ) : null}
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 10.5, fontWeight: 700 }}>
+                              <Play size={10} weight="fill" />
+                              <span>{viewsLabel}</span>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {profileRepostedComments.map((rc) => (
                 <RepostedCommentCard
                   key={`prc-${rc.repostKey}`}

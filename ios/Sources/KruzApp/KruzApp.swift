@@ -103,8 +103,9 @@ public struct KruzRootView: View {
 
     @State private var activeMarketAsset: PostMarketAssetItem? = nil
     @State private var activePostAnalyticsId: String? = nil
-    @State private var shareTarget: (title: String, url: String, preview: String)? = nil
+    @State private var shareTarget: (title: String, url: String, preview: String, mediaItems: [(url: String, isVideo: Bool)])? = nil
     @State private var tipTarget: (creatorId: String, handle: String, postId: String?)? = nil
+    @State private var repostedReelNotes: [String: String] = [:]
 
     @State private var activeCall: KruzCallItem? = nil
     @State private var activeCallMuted: Bool = false
@@ -139,6 +140,53 @@ public struct KruzRootView: View {
     }
     private var showTopBar: Bool { !showProfile && !isFullBleed && !isThreadOpen && activeTab != .chat }
     private var showBottomBar: Bool { !isThreadOpen && !(activeTab == .chat && chatRoomOpen) }
+
+    private func setReelRepostState(reelId: String, active: Bool, note: String? = nil) {
+        let wasActive = repostedReelNotes[reelId] != nil
+        let prevNote = repostedReelNotes[reelId]
+        let idxOpt = reels.firstIndex(where: { $0.id == reelId })
+        let prevShares = idxOpt.map { reels[$0].shares } ?? 0
+
+        if active {
+            repostedReelNotes[reelId] = note ?? prevNote ?? ""
+        } else {
+            repostedReelNotes.removeValue(forKey: reelId)
+        }
+        if let idx = idxOpt {
+            if active && !wasActive {
+                reels[idx].shares = prevShares + 1
+            } else if !active && wasActive {
+                reels[idx].shares = max(0, prevShares - 1)
+            }
+        }
+
+        guard reelId.count == 36 else { return }
+        Task {
+            let res = await KruzBackendClient.shared.setPostRepost(postId: reelId, active: active, note: note)
+            await MainActor.run {
+                if res.ok {
+                    if res.active {
+                        repostedReelNotes[reelId] = res.note
+                    } else {
+                        repostedReelNotes.removeValue(forKey: reelId)
+                    }
+                    if res.repostsCount >= 0, let i = reels.firstIndex(where: { $0.id == reelId }) {
+                        reels[i].shares = max(0, res.repostsCount)
+                    }
+                } else {
+                    if wasActive {
+                        repostedReelNotes[reelId] = prevNote ?? ""
+                    } else {
+                        repostedReelNotes.removeValue(forKey: reelId)
+                    }
+                    if let i = reels.firstIndex(where: { $0.id == reelId }) {
+                        reels[i].shares = prevShares
+                    }
+                    showToast("Could not update repost")
+                }
+            }
+        }
+    }
 
     private func showToast(_ msg: String) {
         let trimmed = msg.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -611,7 +659,7 @@ public struct KruzRootView: View {
                             let text = badge.unlocked
                                 ? "Earned \"\(badge.name)\" on Kruz! \(url)"
                                 : "Check out the \"\(badge.name)\" achievement on Kruz: \(url)"
-                            shareTarget = (badge.name, url, text)
+                            shareTarget = (badge.name, url, text, [])
                         },
                         onBack: { showAchievements = false }
                     )
@@ -945,6 +993,11 @@ public struct KruzRootView: View {
                 }
                 .sheet(isPresented: Binding(get: { shareTarget != nil }, set: { if !$0 { shareTarget = nil } })) {
                     if let st = shareTarget {
+                        let dlLabel: String? = st.mediaItems.isEmpty
+                            ? nil
+                            : (st.mediaItems.count > 1
+                                ? "Save all (\(st.mediaItems.count))"
+                                : (st.mediaItems[0].isVideo ? "Save video" : "Save photo"))
                         KruzShareSheet(
                             palette: palette,
                             title: st.title,
@@ -953,6 +1006,15 @@ public struct KruzRootView: View {
                             chats: chats,
                             onSendToChat: { cid in
                                 Task { _ = await KruzBackendClient.shared.sendMessage(conversationId: cid, body: "\(st.preview)\n\(st.url)") }
+                            },
+                            downloadLabel: dlLabel,
+                            onDownloadMedia: st.mediaItems.isEmpty ? nil : {
+                                let items = st.mediaItems
+                                showToast(items.count > 1 ? "Saving \(items.count) items..." : (items[0].isVideo ? "Saving video..." : "Saving photo..."))
+                                Task {
+                                    let res = await KruzMediaDownloader.saveMediaBatch(items)
+                                    await MainActor.run { showToast(res.message) }
+                                }
                             },
                             onToast: showToast
                         )
@@ -1031,6 +1093,8 @@ public struct KruzRootView: View {
                 isSelf: viewingProfileHandle == nil || viewingProfileHandle?.caseInsensitiveCompare(profile.handle) == .orderedSame,
                 posts: posts.filter { !target.isEmpty && $0.handle.caseInsensitiveCompare(target) == .orderedSame },
                 reels: reels.filter { !target.isEmpty && $0.creatorHandle.caseInsensitiveCompare(target) == .orderedSame },
+                allReels: reels,
+                repostedReelNotes: repostedReelNotes,
                 marketAssets: marketAssets,
                 onBack: {
                     navBarHidden = false
@@ -1173,7 +1237,11 @@ public struct KruzRootView: View {
                         showCompose = true
                     },
                     onSharePost: { p in
-                        shareTarget = ("Share Post", KruzBackendClient.shared.postShareURL(p.id), "\(p.authorName): \(p.body)")
+                        let dlItems = p.effectiveMedia.compactMap { m -> (url: String, isVideo: Bool)? in
+                            guard let u = m.url, !u.isEmpty else { return nil }
+                            return (u, m.isVideo)
+                        }
+                        shareTarget = ("Share Post", KruzBackendClient.shared.postShareURL(p.id), "\(p.authorName): \(p.body)", dlItems)
                     },
                     onUnlockSubscriber: { p in openProfileFor(handle: p.handle) },
                     onRefreshFeed: { Task { await refreshHydration() } },
@@ -1243,7 +1311,11 @@ public struct KruzRootView: View {
                     onOpenPostAnalytics: { activePostAnalyticsId = $0 },
                     currentUserHandle: profile.handle,
                     onShareThread: { sq in
-                        shareTarget = ("Share Thread", KruzBackendClient.shared.postShareURL(sq.id), sq.title)
+                        let dlItems = sq.effectiveMedia.compactMap { m -> (url: String, isVideo: Bool)? in
+                            guard let u = m.url, !u.isEmpty else { return nil }
+                            return (u, m.isVideo)
+                        }
+                        shareTarget = ("Share Thread", KruzBackendClient.shared.postShareURL(sq.id), sq.title, dlItems)
                     },
                     onRefresh: { Task { await refreshHydration() } },
                     onToast: showToast
@@ -1277,6 +1349,7 @@ public struct KruzRootView: View {
                 ReelsView(
                     palette: palette,
                     reels: $reels,
+                    repostedNotes: $repostedReelNotes,
                     dataSaver: dataSaver,
                     initialReelId: openReelId,
                     initialOpenComments: openReelComments,
@@ -1288,6 +1361,9 @@ public struct KruzRootView: View {
                     rankingSignals: rankingSignals,
                     rankingEpoch: rankingEpoch,
                     onOpenProfile: { openProfileFor(handle: $0) },
+                    onSetReelRepost: { id, active, note in
+                        setReelRepostState(reelId: id, active: active, note: note)
+                    },
                     onOpenPostAnalytics: { activePostAnalyticsId = $0 },
                     onOpenPostMarket: { r in
                         let resolvedTier: SubscriptionTier = r.creatorIsGov ? .govSchool : r.creatorIsOrg ? .orgStarter : r.creatorVerified ? .premium : .free
@@ -1340,7 +1416,12 @@ public struct KruzRootView: View {
                         }
                     },
                     onShareReel: { r in
-                        shareTarget = ("Share Reel", KruzBackendClient.shared.postShareURL(r.id), "@\(r.creatorHandle): \(r.caption)")
+                        let dlItems: [(url: String, isVideo: Bool)] = {
+                            if let v = r.videoUrl, !v.isEmpty { return [(v, true)] }
+                            if let p = r.posterUrl ?? r.thumbnailUrl, !p.isEmpty { return [(p, false)] }
+                            return []
+                        }()
+                        shareTarget = ("Share Reel", KruzBackendClient.shared.postShareURL(r.id), "@\(r.creatorHandle): \(r.caption)", dlItems)
                     },
                     onToast: showToast
                 )
@@ -1799,6 +1880,7 @@ public struct KruzRootView: View {
             posts = bundle.posts
             threads = bundle.threads
             reels = bundle.reels
+            repostedReelNotes = bundle.repostedReelNotes
             stories = bundle.stories
             selfStory = bundle.selfStory
             spaces = bundle.spaces

@@ -39,8 +39,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.model.PostMediaItem
+import com.kruz.app.util.KruzMediaDownloader
 import com.kruz.app.util.KruzShareHelper
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 
@@ -96,6 +98,8 @@ fun KruzMediaLightbox(
     onToast: (String) -> Unit = {},
 ) {
     val ctx = LocalContext.current
+    val downloadScope = rememberCoroutineScope()
+    var downloading by remember { mutableStateOf(false) }
     val items = payload.items
     if (items.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
@@ -462,6 +466,46 @@ fun KruzMediaLightbox(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val curMediaUrl = activeItem?.url?.trim().orEmpty()
+                    if (curMediaUrl.startsWith("http://", ignoreCase = true) || curMediaUrl.startsWith("https://", ignoreCase = true)) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x88202228))
+                                .clickable(enabled = !downloading) {
+                                    downloading = true
+                                    onToast(if (activeIsVideo) "Saving video..." else "Saving photo...")
+                                    downloadScope.launch {
+                                        val res = KruzMediaDownloader.saveMediaToDevice(
+                                            context = ctx,
+                                            url = curMediaUrl,
+                                            isVideo = activeIsVideo,
+                                            creatorHandle = payload.authorHandle.ifBlank { "kruz" },
+                                        )
+                                        downloading = false
+                                        res.onSuccess { msg -> onToast(msg) }
+                                            .onFailure { err -> onToast(err.message ?: "Could not save media") }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (downloading) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            } else {
+                                Icon(
+                                    KruzIcons.DownloadSimpleBold,
+                                    contentDescription = if (activeIsVideo) "Save video" else "Save photo",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .size(36.dp)

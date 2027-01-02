@@ -4,6 +4,7 @@ import {
   BookmarkSimple,
   CaretLeft,
   CaretRight,
+  DownloadSimple,
   Export,
   Heart,
   Pause,
@@ -15,6 +16,7 @@ import {
 } from '@phosphor-icons/react';
 import type { AvatarShape, PostMediaItem } from '../types';
 import { nativeShareUrl, postShareUrl } from '../services/shareLinks';
+import { downloadMediaItem } from '../services/mediaDownload';
 import { clearWebMediaSession, toggleElementPip, updateWebMediaSession } from '../services/mediaSession';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
@@ -86,6 +88,7 @@ export function MediaLightbox({
   const [speed, setSpeed] = useState(1);
   const [scrubbing, setScrubbing] = useState(false);
   const [seekBadge, setSeekBadge] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
     setLiked(Boolean(payload.liked));
@@ -253,37 +256,60 @@ export function MediaLightbox({
               {idx + 1} / {total}
             </span>
           ) : <span />}
-          {!payload.isChatMedia && (
           <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              type="button"
-              style={{ ...iconCircleStyle, color: bookmarked ? '#FF4F04' : '#FFFFFF' }}
-              onClick={() => {
-                setBookmarked((v) => !v);
-                if (payload.postId) onToggleBookmark?.(payload.postId);
-              }}
-              aria-label="Save"
-            >
-              <BookmarkSimple size={17} weight={bookmarked ? 'fill' : 'regular'} />
-            </button>
-            <button
-              type="button"
-              style={iconCircleStyle}
-              onClick={() => {
-                const shareUrl = payload.postId ? postShareUrl(payload.postId) : cur.url;
-                void nativeShareUrl({
-                  title: payload.authorName || 'Kruz',
-                  text: payload.caption || '',
-                  url: shareUrl,
-                  onToast,
-                });
-              }}
-              aria-label="Share"
-            >
-              <Export size={17} />
-            </button>
+            {cur?.url && /^https?:\/\//i.test(cur.url) && (
+              <button
+                type="button"
+                style={{ ...iconCircleStyle, opacity: downloading ? 0.65 : 1 }}
+                disabled={downloading}
+                onClick={async () => {
+                  setDownloading(true);
+                  onToast(isVideo ? 'Saving video...' : 'Saving photo...');
+                  const r = await downloadMediaItem(cur.url!, {
+                    isVideo,
+                    creatorHandle: payload.authorHandle || 'kruz',
+                  });
+                  setDownloading(false);
+                  onToast(r.message);
+                }}
+                aria-label={isVideo ? 'Save video' : 'Save photo'}
+                title={isVideo ? 'Save video' : 'Save photo'}
+              >
+                <DownloadSimple size={17} weight="bold" />
+              </button>
+            )}
+            {!payload.isChatMedia && (
+              <>
+                <button
+                  type="button"
+                  style={{ ...iconCircleStyle, color: bookmarked ? '#FF4F04' : '#FFFFFF' }}
+                  onClick={() => {
+                    setBookmarked((v) => !v);
+                    if (payload.postId) onToggleBookmark?.(payload.postId);
+                  }}
+                  aria-label="Save"
+                >
+                  <BookmarkSimple size={17} weight={bookmarked ? 'fill' : 'regular'} />
+                </button>
+                <button
+                  type="button"
+                  style={iconCircleStyle}
+                  onClick={() => {
+                    const shareUrl = payload.postId ? postShareUrl(payload.postId) : cur.url;
+                    void nativeShareUrl({
+                      title: payload.authorName || 'Kruz',
+                      text: payload.caption || '',
+                      url: shareUrl,
+                      onToast,
+                    });
+                  }}
+                  aria-label="Share"
+                >
+                  <Export size={17} />
+                </button>
+              </>
+            )}
           </div>
-          )}
         </div>
       )}
 

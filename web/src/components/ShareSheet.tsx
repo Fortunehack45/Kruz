@@ -4,6 +4,7 @@ import {
   CaretRight,
   Check,
   Copy,
+  DownloadSimple,
   Export,
   Flag,
   LinkSimple,
@@ -47,6 +48,8 @@ interface ShareSheetProps {
   bookmarked?: boolean;
   crossposted?: boolean;
   canDelete?: boolean;
+  downloadLabel?: string;
+  onDownloadMedia?: () => void;
   onToggleRepost?: () => void;
   onToggleBookmark?: () => void;
   onToggleCrosspost?: () => void;
@@ -70,6 +73,8 @@ export function ShareSheet({
   bookmarked = false,
   crossposted = false,
   canDelete = false,
+  downloadLabel,
+  onDownloadMedia,
   onToggleRepost,
   onToggleBookmark,
   onToggleCrosspost,
@@ -185,9 +190,10 @@ export function ShareSheet({
         ? [
           {
             key: 'repost',
-            label: reposted ? 'Reposted' : 'Repost',
-            bg: reposted ? '#22C55E' : '#F5B82E',
-            fg: '#0C0C0E',
+            label: reposted ? 'Remove repost' : 'Repost',
+            bg: reposted ? 'rgba(239,68,68,0.16)' : '#F5B82E',
+            fg: reposted ? 'var(--crimson)' : '#0C0C0E',
+            border: reposted ? '1px solid rgba(239,68,68,0.35)' : undefined,
             icon: <Repeat size={21} weight="bold" />,
             onClick: () => { onToggleRepost?.(); onDismiss(); },
           },
@@ -200,6 +206,15 @@ export function ShareSheet({
             icon: <PlusCircle size={20} weight="bold" />,
             onClick: () => { (onAddToStory ?? onSecondaryAction)?.(); onDismiss(); },
           },
+          ...(onDownloadMedia ? [{
+            key: 'download',
+            label: downloadLabel || 'Save video',
+            bg: 'var(--bg-input)',
+            fg: 'var(--ink-primary)',
+            border: '1px solid var(--border-hairline)',
+            icon: <DownloadSimple size={20} weight="bold" />,
+            onClick: () => { onDownloadMedia(); onDismiss(); },
+          }] : []),
           {
             key: 'copy',
             label: 'Copy link',
@@ -214,7 +229,7 @@ export function ShareSheet({
           },
           {
             key: 'save',
-            label: bookmarked ? 'Saved' : 'Save',
+            label: onDownloadMedia ? (bookmarked ? 'Bookmarked' : 'Bookmark') : (bookmarked ? 'Saved' : 'Save'),
             bg: bookmarked ? 'rgba(255,90,54,0.16)' : 'var(--bg-input)',
             fg: bookmarked ? 'var(--brand)' : 'var(--ink-primary)',
             border: bookmarked ? '1px solid rgba(255,90,54,0.32)' : '1px solid var(--border-hairline)',
@@ -249,6 +264,15 @@ export function ShareSheet({
               border: '1px solid rgba(255,90,54,0.32)',
               icon: <PlusCircle size={20} weight="bold" />,
               onClick: () => { onAddToStory(); onDismiss(); },
+            }] : []),
+            ...(onDownloadMedia ? [{
+              key: 'download',
+              label: downloadLabel || 'Save media',
+              bg: 'var(--bg-input)',
+              fg: 'var(--ink-primary)',
+              border: '1px solid var(--border-hairline)',
+              icon: <DownloadSimple size={20} weight="bold" />,
+              onClick: () => { onDownloadMedia(); onDismiss(); },
             }] : []),
             {
               key: 'crosspost',
@@ -304,6 +328,15 @@ export function ShareSheet({
               border: '1px solid rgba(255,90,54,0.32)',
               icon: <PlusCircle size={20} weight="bold" />,
               onClick: () => { onAddToStory(); onDismiss(); },
+            }] : []),
+            ...(onDownloadMedia ? [{
+              key: 'download',
+              label: downloadLabel || 'Save media',
+              bg: 'var(--bg-input)',
+              fg: 'var(--ink-primary)',
+              border: '1px solid var(--border-hairline)',
+              icon: <DownloadSimple size={20} weight="bold" />,
+              onClick: () => { onDownloadMedia(); onDismiss(); },
             }] : []),
             {
               key: 'quote',

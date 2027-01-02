@@ -1558,6 +1558,42 @@ public final class KruzBackendClient {
         await callRPCArray("list_feed_reposted_comments", body: ["p_limit": limit])
     }
 
+    public func setPostRepost(postId: String, active: Bool, note: String? = nil) async -> (ok: Bool, active: Bool, note: String, repostsCount: Int) {
+        var body: [String: Any] = ["p_post_id": postId, "p_active": active]
+        if let note {
+            body["p_note"] = note
+        }
+        guard let res = await callRPC("set_post_repost", body: body) else {
+            return (false, !active, note ?? "", -1)
+        }
+        let ok = (res["ok"] as? Bool) ?? false
+        let resActive = (res["active"] as? Bool) ?? active
+        let resNote = (res["note"] as? String) ?? ""
+        let count: Int
+        if let n = res["reposts_count"] as? Int {
+            count = n
+        } else if let n = res["reposts_count"] as? Int64 {
+            count = Int(n)
+        } else if let n = res["reposts_count"] as? Double {
+            count = Int(n)
+        } else {
+            count = -1
+        }
+        return (ok, resActive, resNote, count)
+    }
+
+    public func listReelFriendReposts(postIds: [String]) async -> [[String: Any]] {
+        let validIds = postIds.filter { $0.count == 36 }
+        guard !validIds.isEmpty else { return [] }
+        return await callRPCArray("list_reel_friend_reposts", body: ["p_post_ids": validIds])
+    }
+
+    public func listProfileRepostedReels(handle: String, limit: Int = 40) async -> [[String: Any]] {
+        let clean = handle.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "@", with: "")
+        guard !clean.isEmpty else { return [] }
+        return await callRPCArray("list_profile_reposted_reels", body: ["p_handle": clean, "p_limit": max(1, min(100, limit))])
+    }
+
     public func fetchSinglePostRowWithComments(postId: String) async -> ([String: Any]?, [[String: Any]]) {
         guard postId.count == 36 else { return (nil, []) }
         async let pRows = fetchTable("posts", query: "select=*,author:profiles!posts_author_id_fkey(*)&id=eq.\(postId)&status=eq.published&deleted_at=is.null&limit=1")

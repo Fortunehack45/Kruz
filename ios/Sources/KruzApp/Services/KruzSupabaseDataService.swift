@@ -23,6 +23,7 @@ public struct KruzHydrationBundle {
     public var moderationStatus: KruzAccountModerationModel? = nil
     public var drafts: [PostDraftItem] = []
     public var scheduledPosts: [ScheduledPostItem] = []
+    public var repostedReelNotes: [String: String] = [:]
 }
 
 public enum KruzSupabaseDataService {
@@ -156,12 +157,16 @@ public enum KruzSupabaseDataService {
         // Engagement maps
         var likedIds = Set<String>()
         var repostedIds = Set<String>()
+        var repostNotesByPostId: [String: String] = [:]
         var bookmarkedIds = Set<String>()
         var hiddenIds = Set<String>()
         for row in engArr {
             guard let pid = optStr(row, "post_id"), let kind = optStr(row, "kind")?.lowercased() else { continue }
             if kind == "like" { likedIds.insert(pid) }
-            else if kind == "repost" { repostedIds.insert(pid) }
+            else if kind == "repost" {
+                repostedIds.insert(pid)
+                repostNotesByPostId[pid] = optStr(row, "note") ?? ""
+            }
             else if kind == "bookmark" { bookmarkedIds.insert(pid) }
             else if kind == "hide" { hiddenIds.insert(pid) }
         }
@@ -270,6 +275,27 @@ public enum KruzSupabaseDataService {
         }
         bundle.posts = Self.assemblePulseThreads(pulseList)
         bundle.threads = squadList
+        let reelIds = Set(reelList.map { $0.id })
+        bundle.repostedReelNotes = repostNotesByPostId.filter { reelIds.contains($0.key) }
+        if !reelList.isEmpty {
+            let friendRepostRows = await client.listReelFriendReposts(postIds: reelList.map { $0.id })
+            var friendRepostByPostId: [String: [String: Any]] = [:]
+            for fr in friendRepostRows {
+                if let pid = optStr(fr, "post_id"), friendRepostByPostId[pid] == nil {
+                    friendRepostByPostId[pid] = fr
+                }
+            }
+            for i in reelList.indices {
+                if let fr = friendRepostByPostId[reelList[i].id] {
+                    let fHandle = optStr(fr, "reposter_handle") ?? optStr(fr, "handle") ?? ""
+                    let fName = optStr(fr, "reposter_name") ?? optStr(fr, "display_name") ?? (fHandle.isEmpty ? "" : "@\(fHandle)")
+                    if !fName.isEmpty {
+                        reelList[i].friendRepostAuthor = fName
+                        reelList[i].friendRepostNote = optStr(fr, "note") ?? optStr(fr, "repost_note")
+                    }
+                }
+            }
+        }
         bundle.reels = reelList
 
         let (otherStories, myStory) = parseStories(stArr, viewRows: stViewArr, myUserId: uid, myProfile: bundle.profile)
