@@ -140,15 +140,23 @@ struct PostMarketSheet: View {
                         .pickerStyle(.segmented)
 
                         if tradeMode == "buy" {
-                            HStack(spacing: 8) {
-                                ForEach([10.0, 25.0, 50.0, 100.0], id: \.self) { amt in
-                                    Button("\(Int(amt)) KZ") { amountKz = amt }
+                            let maxAmt = floor(kzBalance * 100.0) / 100.0
+                            HStack(spacing: 6) {
+                                ForEach([1.0, 5.0, 10.0, 25.0], id: \.self) { amt in
+                                    Button("\(Int(amt))") { amountKz = amt }
                                         .font(.system(size: 12.5, weight: amountKz == amt ? .bold : .medium))
                                         .foregroundColor(amountKz == amt ? palette.btnSolidInk : palette.inkPrimary)
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 8)
                                         .background(Capsule().fill(amountKz == amt ? palette.btnSolidBg : palette.bgCard))
                                 }
+                                let isMax = maxAmt > 0 && abs(amountKz - maxAmt) < 0.005
+                                Button("MAX") { amountKz = maxAmt }
+                                    .font(.system(size: 11.5, weight: .heavy))
+                                    .foregroundColor(isMax ? palette.btnSolidInk : palette.inkPrimary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(Capsule().fill(isMax ? palette.btnSolidBg : palette.bgCard))
                             }
                         } else {
                             HStack(spacing: 8) {
@@ -165,7 +173,7 @@ struct PostMarketSheet: View {
 
                         Button { executeTrade() } label: {
                             let label = tradeMode == "buy"
-                                ? String(format: "Buy %@ · %.0f KZ (~%.2f sh)", displayMarketName, amountKz, estBuyShares)
+                                ? String(format: "Buy %@ · %.2f KZ (~%.2f sh)", displayMarketName, amountKz, estBuyShares)
                                 : String(format: "Sell %.0f%% (~%.2f KZ)", sellPct, estSellNet)
                             Text(trading ? "Executing..." : label)
                                 .font(.system(size: 14.5, weight: .heavy))
@@ -174,7 +182,7 @@ struct PostMarketSheet: View {
                                 .frame(height: 46)
                                 .background(Capsule().fill(tradeMode == "buy" ? palette.emerald : palette.coral))
                         }
-                        .disabled(trading || (tradeMode == "sell" && asset.ownedShares <= 0.0001))
+                        .disabled(trading || (tradeMode == "buy" ? (amountKz < 0.10 || kzBalance < amountKz) : asset.ownedShares <= 0.0001))
                         Text(
                             liveCreatorRoyaltiesKz > 0
                                 ? String(format: "Fee 3%% (1%% creator · 2%% platform) · Creator earned %.2f KZ", liveCreatorRoyaltiesKz)

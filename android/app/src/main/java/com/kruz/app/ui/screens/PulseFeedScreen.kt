@@ -203,6 +203,7 @@ fun PulseFeedScreen(
         if (fetched != null) replyLinkPreview = fetched
     }
     var replyImageUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var replyGifEmojiTab by remember { mutableStateOf<String?>(null) }
     val replyPhotoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
     ) { uri -> if (uri != null) replyImageUri = uri }
@@ -505,6 +506,14 @@ fun PulseFeedScreen(
                             timeAgo = activePost.timeAgo,
                             body = activePost.body,
                             imageRes = activePost.imageRes,
+                            mediaItems = activePost.effectiveMedia,
+                            linkPreview = activePost.linkPreview,
+                            poll = activePost.poll,
+                            space = activePost.space,
+                            quotedPost = activePost.quotedPost,
+                            postId = activePost.id,
+                            currentUserId = currentUserId,
+                            activeSpaceId = activeSpaceId,
                             likes = activePost.likes,
                             liked = activePost.liked,
                             reposts = activePost.reposts,
@@ -514,6 +523,14 @@ fun PulseFeedScreen(
                             onLike = { onToggleLike(activePost.id) },
                             onRepost = { onToggleRepost(activePost.id) },
                             onReply = { replyTarget = null },
+                            onVotePoll = { optId -> onVotePoll(activePost.id, optId) },
+                            onOpenQuotedPost = { q -> onOpenQuotedPost(q) },
+                            onJoinSpace = onJoinSpace,
+                            onStartScheduledSpace = onStartScheduledSpace,
+                            onToggleSpaceReminder = onToggleSpaceReminder,
+                            onOpenProfile = onOpenProfile,
+                            onSearchHashtag = onSearchHashtag,
+                            onOpenCommunity = onOpenCommunity,
                         )
                     }
                     val collapseAncestors = ancestorReplies.size >= 2 && expandedAncestorsForId != focalReply.id
@@ -577,6 +594,9 @@ fun PulseFeedScreen(
                                 timeAgo = immediateAnc.timeAgo,
                                 body = immediateAnc.body,
                                 imageRes = immediateAnc.imageRes,
+                                mediaItems = immediateAnc.mediaItems,
+                                linkPreview = immediateAnc.linkPreview,
+                                postId = activePost.id,
                                 likes = immediateAnc.likes,
                                 liked = immediateAnc.liked,
                                 reposts = immediateAnc.reposts,
@@ -586,6 +606,9 @@ fun PulseFeedScreen(
                                 onLike = { onToggleReplyLike(activePost.id, immediateAnc.id) },
                                 onRepost = { onToggleReplyRepost(activePost.id, immediateAnc.id) },
                                 onReply = { replyTarget = immediateAnc.id to immediateAnc.handle },
+                                onOpenProfile = onOpenProfile,
+                                onSearchHashtag = onSearchHashtag,
+                                onOpenCommunity = onOpenCommunity,
                             )
                         }
                     } else {
@@ -619,6 +642,9 @@ fun PulseFeedScreen(
                                 timeAgo = anc.timeAgo,
                                 body = anc.body,
                                 imageRes = anc.imageRes,
+                                mediaItems = anc.mediaItems,
+                                linkPreview = anc.linkPreview,
+                                postId = activePost.id,
                                 likes = anc.likes,
                                 liked = anc.liked,
                                 reposts = anc.reposts,
@@ -628,6 +654,9 @@ fun PulseFeedScreen(
                                 onLike = { onToggleReplyLike(activePost.id, anc.id) },
                                 onRepost = { onToggleReplyRepost(activePost.id, anc.id) },
                                 onReply = { replyTarget = anc.id to anc.handle },
+                                onOpenProfile = onOpenProfile,
+                                onSearchHashtag = onSearchHashtag,
+                                onOpenCommunity = onOpenCommunity,
                             )
                         }
                     }
@@ -1374,6 +1403,23 @@ fun PulseFeedScreen(
                                 )
                             },
                         )
+                        Text(
+                            "GIF",
+                            color = if (replyGifEmojiTab == "gif") p.brand else p.inkSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .border(1.dp, if (replyGifEmojiTab == "gif") p.brand else p.inkSecondary, RoundedCornerShape(4.dp))
+                                .clickable { replyGifEmojiTab = "gif" }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                        Icon(
+                            KruzIcons.Smiley,
+                            contentDescription = "Custom emojis",
+                            tint = if (replyGifEmojiTab == "custom") p.brand else p.inkSecondary,
+                            modifier = Modifier.size(18.dp).clickable { replyGifEmojiTab = "custom" },
+                        )
                         Icon(
                             if (replyImageUri != null) KruzIcons.ImageFill else KruzIcons.Image,
                             contentDescription = "Attach photo",
@@ -1403,6 +1449,7 @@ fun PulseFeedScreen(
                                     val ancestorChainIds = findReplyChain(activePost.replies, targetPid)?.map { it.id }.orEmpty()
                                     expandedReplyIds = expandedReplyIds + ancestorChainIds + targetPid
                                 }
+                                com.kruz.app.ui.components.KruzCustomEmojiRegistry.trackUsageInText(replyDraft)
                                 onAddReply(activePost.id, replyDraft.trim(), targetPid ?: focalReply?.id, replyImageUri?.toString(), replyLinkPreview, replyAnon)
                                 replyDraftField = androidx.compose.ui.text.input.TextFieldValue("")
                                 replyImageUri = null
@@ -1420,8 +1467,35 @@ fun PulseFeedScreen(
                         )
                     }
                 }
+                val rScq = com.kruz.app.ui.components.activeEmojiShortcodeQuery(replyDraftField.text)
+                if (rScq != null) {
+                    com.kruz.app.ui.components.KruzEmojiShortcodeSuggestions(
+                        query = rScq,
+                        onSelect = { em ->
+                            val next = com.kruz.app.ui.components.insertCustomEmojiTokenAtTail(replyDraftField.text, em)
+                            replyDraftField = androidx.compose.ui.text.input.TextFieldValue(next, androidx.compose.ui.text.TextRange(next.length))
+                        },
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
             }
             }
+            }
+            replyGifEmojiTab?.let { tab ->
+                com.kruz.app.ui.components.KruzGifEmojiSheet(
+                    initialTab = tab,
+                    allowGif = true,
+                    onSelectGif = { gif ->
+                        replyImageUri = android.net.Uri.parse(gif.url)
+                        replyGifEmojiTab = null
+                    },
+                    onSelectEmoji = { token ->
+                        val next = replyDraftField.text + token
+                        replyDraftField = androidx.compose.ui.text.input.TextFieldValue(next, androidx.compose.ui.text.TextRange(next.length))
+                        replyGifEmojiTab = null
+                    },
+                    onDismiss = { replyGifEmojiTab = null },
+                )
             }
             repostSheetReply?.let { targetReply ->
                 RepostActionSheet(
@@ -1863,6 +1937,14 @@ private fun AncestorRow(
     timeAgo: String,
     body: String,
     @DrawableRes imageRes: Int?,
+    mediaItems: List<com.kruz.app.model.PostMediaItem> = emptyList(),
+    linkPreview: com.kruz.app.ui.components.KruzLinkPreview? = null,
+    poll: com.kruz.app.model.PollData? = null,
+    space: com.kruz.app.model.SpaceItem? = null,
+    quotedPost: com.kruz.app.model.QuotedPostSnapshot? = null,
+    postId: String = "",
+    currentUserId: String = "",
+    activeSpaceId: String? = null,
     likes: Int,
     liked: Boolean,
     reposts: Int,
@@ -1872,8 +1954,20 @@ private fun AncestorRow(
     onLike: () -> Unit,
     onRepost: () -> Unit,
     onReply: () -> Unit,
+    onVotePoll: ((String) -> Unit)? = null,
+    onOpenQuotedPost: ((com.kruz.app.model.QuotedPostSnapshot) -> Unit)? = null,
+    onJoinSpace: ((com.kruz.app.model.SpaceItem) -> Unit)? = null,
+    onStartScheduledSpace: ((com.kruz.app.model.SpaceItem) -> Unit)? = null,
+    onToggleSpaceReminder: ((com.kruz.app.model.SpaceItem) -> Unit)? = null,
+    onOpenProfile: (String) -> Unit = {},
+    onSearchHashtag: (String) -> Unit = {},
+    onOpenCommunity: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
+    val effectiveMedia = mediaItems.ifEmpty { imageRes?.let { listOf(com.kruz.app.model.PostMediaItem(it)) } ?: emptyList() }
+    val displayBody = if (linkPreview != null && quotedPost == null) {
+        com.kruz.app.ui.components.kruzStripPreviewUrl(body, linkPreview)
+    } else body
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1915,9 +2009,57 @@ private fun AncestorRow(
                 }
                 Text("@$handle · $timeAgo", color = p.inkMuted, fontSize = 12.5.sp)
             }
-            KruzRichText(text = body, color = p.inkPrimary, fontSize = 15.sp, lineHeight = 21.sp)
-            if (imageRes != null) {
-                MediaFrame(imageRes)
+            if (displayBody.isNotBlank()) {
+                KruzRichText(
+                    text = displayBody,
+                    color = p.inkPrimary,
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp,
+                    onMentionClick = onOpenProfile,
+                    onHashtagClick = { onSearchHashtag("#$it") },
+                    onCommunityClick = onOpenCommunity,
+                )
+            }
+            if (linkPreview != null && quotedPost == null) {
+                com.kruz.app.ui.components.KruzLinkPreviewCard(preview = linkPreview, compact = true)
+            }
+            if (effectiveMedia.isNotEmpty()) {
+                KruzMediaGrid(
+                    media = effectiveMedia,
+                    maxHeightDp = 220.dp,
+                    postId = postId,
+                    authorName = name,
+                    authorHandle = handle,
+                    authorAvatarUrl = avatarUrl,
+                    authorIsSquare = isSquare,
+                    authorVerified = verified,
+                    authorIsOrg = isSquare,
+                    authorIsGov = isGov,
+                    authorAffiliatedOrg = affiliatedOrg,
+                    authorAffiliatedOrgAvatarUrl = affiliatedOrgAvatarUrl,
+                    caption = body,
+                    likes = likes,
+                    reposts = reposts,
+                    replies = replyCount,
+                    liked = liked,
+                    reposted = reposted,
+                )
+            } else if (poll != null) {
+                KruzPollCard(poll) { optId -> onVotePoll?.invoke(optId) }
+            }
+            if (space != null && onJoinSpace != null) {
+                com.kruz.app.ui.components.KruzEmbeddedSpaceCard(
+                    space = space,
+                    currentUserId = currentUserId,
+                    activeSpaceId = activeSpaceId,
+                    onJoin = onJoinSpace,
+                    onStartScheduled = onStartScheduledSpace ?: {},
+                    onToggleReminder = onToggleSpaceReminder ?: {},
+                    onOpenHost = onOpenProfile,
+                )
+            }
+            if (quotedPost != null) {
+                EmbeddedQuoteCard(quotedPost) { q -> onOpenQuotedPost?.invoke(q) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
                 Row(modifier = Modifier.clickable(onClick = onReply), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {

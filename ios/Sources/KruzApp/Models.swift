@@ -516,6 +516,7 @@ public struct SquadCommentItem: Identifiable, Hashable {
     public let campus: String
     public let timeAgo: String
     public var body: String
+    public var mediaUrl: String? = nil
     public var linkPreview: KruzLinkPreviewData? = nil
     public var score: Int
     public var userVote: Int = 0
@@ -844,6 +845,7 @@ public struct ReelCommentItem: Identifiable, Hashable {
     public var isSquareAvatar: Bool = false
     public let accentHex: UInt32
     public let text: String
+    public var mediaUrl: String? = nil
     public let timeAgo: String
     public var likes: Int
     public var liked: Bool = false
@@ -1781,4 +1783,33 @@ public enum KruzConfig {
     ]
     public static let vibeTopics: [String] = ["Any", "Late Night", "Music", "Tech", "Study", "Banter"]
     public static let vibeRegions: [String] = ["All Regions", "Lagos", "Abuja", "UNILAG", "OAU", "UI", "Port Harcourt"]
+}
+
+// MARK: - v109: Custom Emojis, GIFs & Typing Indicator
+
+public struct CustomEmojiItem: Identifiable, Hashable {
+    public let id: String
+    public let shortcode: String
+    public let imageUrl: String
+    public var isAnimated: Bool = false
+    public var creatorId: String? = nil
+    public var isGlobal: Bool = false
+    public var usageCount: Int = 0
+}
+
+public struct KruzGifItem: Identifiable, Hashable {
+    public let id: String
+    public let title: String
+    public let url: String
+    public var previewUrl: String? = nil
+    public var width: Int = 240
+    public var height: Int = 180
+    public var category: String = "trending"
+}
+
+public struct TypingUserInfo: Identifiable, Hashable {
+    public let id: String
+    public let userId: String
+    public let displayName: String
+    public let startedAt: TimeInterval
 }

@@ -1,6 +1,14 @@
 import { type CSSProperties, useEffect, useState } from 'react';
 import { searchProfiles } from '../services/kruzApi';
+import {
+  getCachedEmojiById,
+  isEmojiOnlyText,
+  requestEmojiById,
+  useCustomEmojis,
+  type CustomEmojiItem,
+} from '../services/customEmojiStore';
 import { Avatar } from './Avatar';
+import { EmojiInspectorModal } from './CustomEmojiStudioModal';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 
 export interface MentionUser {
@@ -35,93 +43,148 @@ interface RichTextProps {
   text: string;
   style?: CSSProperties;
   className?: string;
+  jumboIfEmojiOnly?: boolean;
   onMentionClick?: (handle: string) => void;
   onHashtagClick?: (tag: string) => void;
   onCommunityClick?: (slug: string) => void;
   onUrlClick?: (url: string) => void;
 }
 
-/** Highlights `#hashtags`, `@mentions`, `k/communities`, and `https://` URLs in Kruz orange (`var(--brand)`). */
-export function RichText({ text, style, className, onMentionClick, onHashtagClick, onCommunityClick, onUrlClick }: RichTextProps) {
-  const parts = text.split(/(https?:\/\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+|[@#][A-Za-z0-9_]{1,32}|k\/[A-Za-z0-9_-]{2,32})/g);
+const TOKEN_SPLIT_RE = /(<a?:[a-z0-9_]{2,32}:[0-9a-f-]{36}>|https?:\/\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+|[@#][A-Za-z0-9_]{1,32}|k\/[A-Za-z0-9_-]{2,32})/gi;
+const EMOJI_PART_RE = /^<(a?):([a-z0-9_]{2,32}):([0-9a-f-]{36})>$/i;
+
+/** Highlights `#hashtags`, `@mentions`, `k/communities`, URLs, and Discord-style custom static/animated emojis. */
+export function RichText({
+  text,
+  style,
+  className,
+  jumboIfEmojiOnly = false,
+  onMentionClick,
+  onHashtagClick,
+  onCommunityClick,
+  onUrlClick,
+}: RichTextProps) {
+  useCustomEmojis();
+  const [inspectEmoji, setInspectEmoji] = useState<CustomEmojiItem | null>(null);
+  const parts = (text || '').split(TOKEN_SPLIT_RE);
+  const jumbo = jumboIfEmojiOnly && isEmojiOnlyText(text || '');
+
   return (
-    <span className={className} style={style}>
-      {parts.map((part, i) => {
-        if (/^https?:\/\//i.test(part)) {
-          return (
-            <span
-              key={i}
-              style={{ color: 'var(--brand)', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline', textDecorationColor: 'rgba(255,79,4,0.35)' }}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (onUrlClick) onUrlClick(part);
-                else window.open(part, '_blank', 'noopener,noreferrer');
-              }}
-            >
-              {part}
-            </span>
-          );
-        }
-        if (part.startsWith('@') && part.length > 1) {
-          const handle = part.slice(1);
-          return (
-            <span
-              key={i}
-              style={{ color: 'var(--brand)', fontWeight: 600, cursor: onMentionClick ? 'pointer' : 'inherit' }}
-              onClick={
-                onMentionClick
-                  ? (e) => {
-                      e.stopPropagation();
-                      onMentionClick(handle);
-                    }
-                  : undefined
-              }
-            >
-              {part}
-            </span>
-          );
-        }
-        if (/^k\/[A-Za-z0-9_-]{2,32}$/i.test(part)) {
-          const slug = part.toLowerCase();
-          return (
-            <span
-              key={i}
-              style={{ color: 'var(--brand)', fontWeight: 600, cursor: onCommunityClick ? 'pointer' : 'inherit' }}
-              onClick={
-                onCommunityClick
-                  ? (e) => {
-                      e.stopPropagation();
-                      onCommunityClick(slug);
-                    }
-                  : undefined
-              }
-            >
-              {part}
-            </span>
-          );
-        }
-        if (part.startsWith('#') && part.length > 1) {
-          const tag = part.slice(1);
-          return (
-            <span
-              key={i}
-              style={{ color: 'var(--brand)', fontWeight: 600, cursor: onHashtagClick ? 'pointer' : 'inherit' }}
-              onClick={
-                onHashtagClick
-                  ? (e) => {
-                      e.stopPropagation();
-                      onHashtagClick(tag);
-                    }
-                  : undefined
-              }
-            >
-              {part}
-            </span>
-          );
-        }
-        return <span key={i}>{part}</span>;
-      })}
-    </span>
+    <>
+      <span className={className} style={style}>
+        {parts.map((part, i) => {
+          const emMatch = part.match(EMOJI_PART_RE);
+          if (emMatch) {
+            const isAnim = emMatch[1].toLowerCase() === 'a';
+            const code = emMatch[2];
+            const id = emMatch[3];
+            const found = getCachedEmojiById(id);
+            if (!found) requestEmojiById(id);
+            const sz = jumbo ? 44 : 22;
+            if (!found?.imageUrl) {
+              return <span key={i} style={{ color: 'var(--ink-muted)', fontSize: jumbo ? 16 : 'inherit' }}>:{code}:</span>;
+            }
+            return (
+              <img
+                key={i}
+                src={found.imageUrl}
+                alt={`:${code}:`}
+                title={`:${code}:${isAnim ? ' (GIF)' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setInspectEmoji(found);
+                }}
+                style={{
+                  width: sz,
+                  height: sz,
+                  objectFit: 'contain',
+                  display: 'inline-block',
+                  verticalAlign: jumbo ? 'middle' : '-5px',
+                  margin: jumbo ? '0 3px' : '0 1px',
+                  cursor: 'pointer',
+                }}
+              />
+            );
+          }
+          if (/^https?:\/\//i.test(part)) {
+            return (
+              <span
+                key={i}
+                style={{ color: 'var(--brand)', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline', textDecorationColor: 'rgba(255,79,4,0.35)' }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onUrlClick) onUrlClick(part);
+                  else window.open(part, '_blank', 'noopener,noreferrer');
+                }}
+              >
+                {part}
+              </span>
+            );
+          }
+          if (part.startsWith('@') && part.length > 1) {
+            const handle = part.slice(1);
+            return (
+              <span
+                key={i}
+                style={{ color: 'var(--brand)', fontWeight: 600, cursor: onMentionClick ? 'pointer' : 'inherit' }}
+                onClick={
+                  onMentionClick
+                    ? (e) => {
+                        e.stopPropagation();
+                        onMentionClick(handle);
+                      }
+                    : undefined
+                }
+              >
+                {part}
+              </span>
+            );
+          }
+          if (/^k\/[A-Za-z0-9_-]{2,32}$/i.test(part)) {
+            const slug = part.toLowerCase();
+            return (
+              <span
+                key={i}
+                style={{ color: 'var(--brand)', fontWeight: 600, cursor: onCommunityClick ? 'pointer' : 'inherit' }}
+                onClick={
+                  onCommunityClick
+                    ? (e) => {
+                        e.stopPropagation();
+                        onCommunityClick(slug);
+                      }
+                    : undefined
+                }
+              >
+                {part}
+              </span>
+            );
+          }
+          if (part.startsWith('#') && part.length > 1) {
+            const tag = part.slice(1);
+            return (
+              <span
+                key={i}
+                style={{ color: 'var(--brand)', fontWeight: 600, cursor: onHashtagClick ? 'pointer' : 'inherit' }}
+                onClick={
+                  onHashtagClick
+                    ? (e) => {
+                        e.stopPropagation();
+                        onHashtagClick(tag);
+                      }
+                    : undefined
+                }
+              >
+                {part}
+              </span>
+            );
+          }
+          return <span key={i}>{part}</span>;
+        })}
+      </span>
+      {inspectEmoji && (
+        <EmojiInspectorModal emoji={inspectEmoji} onClose={() => setInspectEmoji(null)} />
+      )}
+    </>
   );
 }
 

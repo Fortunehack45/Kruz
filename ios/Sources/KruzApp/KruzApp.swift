@@ -113,6 +113,8 @@ public struct KruzRootView: View {
     @State private var activeVibeWhispers: [VibeMessageItem] = []
 
     @State private var realtimeService: KruzRealtimeService? = nil
+    @State private var typingByConversation: [String: [TypingUserInfo]] = [:]
+    @State private var lastTypingPushAt: [String: TimeInterval] = [:]
 
     public init() {}
 
@@ -1238,6 +1240,31 @@ public struct KruzRootView: View {
                         chatRoomOpen = open
                         if open { showDrawer = false }
                     },
+                    typingUsers: openChatThreadId.flatMap { typingByConversation[$0] } ?? [],
+                    onTypingSignal: { convId, isTyping in
+                        realtimeService?.sendTypingBroadcast(conversationId: convId, senderName: userName, isTyping: isTyping)
+                        if isTyping,
+                           let thread = chats.first(where: { $0.id == convId }),
+                           thread.type == "dm",
+                           !thread.isGlobalSquare {
+                            let now = Date().timeIntervalSince1970
+                            if now - (lastTypingPushAt[convId] ?? 0) >= 30 {
+                                lastTypingPushAt[convId] = now
+                                Task { await KruzBackendClient.shared.triggerDmTypingPush(conversationId: convId) }
+                            }
+                        }
+                    },
+                    onEnterRoom: { convId in
+                        KruzPushManager.shared.activeConversationId = convId
+                        KruzPushManager.shared.cancelTypingNotification(conversationId: convId)
+                        realtimeService?.joinTypingChannel(conversationId: convId)
+                    },
+                    onLeaveRoom: { convId in
+                        if KruzPushManager.shared.activeConversationId == convId {
+                            KruzPushManager.shared.activeConversationId = nil
+                        }
+                        realtimeService?.leaveTypingChannel(conversationId: convId)
+                    },
                     onRefreshChats: { Task { await refreshHydration() } },
                     onToast: showToast
                 )
@@ -1709,7 +1736,18 @@ public struct KruzRootView: View {
             userId: uid,
             accessToken: token,
             onNotificationInsert: { _ in Task { await refreshHydration() } },
-            onMessageInsert: { _ in
+            onMessageInsert: { record in
+                let convId = (record["conversation_id"] as? String) ?? ""
+                let senderId = (record["sender_id"] as? String) ?? ""
+                if !convId.isEmpty {
+                    KruzPushManager.shared.cancelTypingNotification(conversationId: convId)
+                    if !senderId.isEmpty {
+                        typingByConversation[convId]?.removeAll { $0.userId == senderId }
+                    }
+                    if openChatThreadId == convId {
+                        Task { _ = await KruzBackendClient.shared.markConversationRead(conversationId: convId) }
+                    }
+                }
                 Task {
                     let updatedChats = await KruzSupabaseDataService.hydrateChats(uid: uid)
                     await MainActor.run {
@@ -1717,6 +1755,14 @@ public struct KruzRootView: View {
                         realtimeService?.updateSubscriptions(conversationIds: Set(updatedChats.map(\.id)), vibeSessionId: activeVibeSession?.id)
                     }
                 }
+            },
+            onMessageUpdate: { record in
+                guard let convId = record["conversation_id"] as? String,
+                      let mid = record["id"] as? String,
+                      let newStatus = record["status"] as? String, !newStatus.isEmpty,
+                      let ti = chats.firstIndex(where: { $0.id == convId }),
+                      let mi = chats[ti].messages.firstIndex(where: { $0.id == mid }) else { return }
+                chats[ti].messages[mi].status = newStatus
             },
             onCallChange: { record in
                 let cid = (record["call_id"] as? String) ?? ""
@@ -1802,6 +1848,26 @@ public struct KruzRootView: View {
                     createdAt: "now"
                 )
                 activeVibeWhispers.append(msg)
+            },
+            onTypingEvent: { convId, senderId, senderName, isTyping in
+                var list = typingByConversation[convId] ?? []
+                list.removeAll { $0.userId == senderId }
+                if isTyping {
+                    let entry = TypingUserInfo(
+                        id: "\(convId):\(senderId)",
+                        userId: senderId,
+                        displayName: senderName,
+                        startedAt: Date().timeIntervalSince1970
+                    )
+                    list.append(entry)
+                    typingByConversation[convId] = list
+                    let capturedTs = entry.startedAt
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) {
+                        typingByConversation[convId]?.removeAll { $0.userId == senderId && $0.startedAt == capturedTs }
+                    }
+                } else {
+                    typingByConversation[convId] = list
+                }
             }
         )
         rt.updateSubscriptions(conversationIds: Set(chats.map(\.id)), vibeSessionId: activeVibeSession?.id)

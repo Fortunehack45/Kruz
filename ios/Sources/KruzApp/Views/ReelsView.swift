@@ -914,7 +914,20 @@ struct ReelsView: View {
                         Text("· Creator").font(.system(size: 11, weight: .semibold)).foregroundColor(palette.coral)
                     }
                 }
-                Text(c.text).font(.system(size: 14)).foregroundColor(palette.inkPrimary)
+                if !c.text.isEmpty {
+                    KruzRichEmojiText(text: c.text, fontSize: 14, color: palette.inkPrimary)
+                }
+                if let mUrl = c.mediaUrl, !mUrl.isEmpty {
+                    #if canImport(UIKit)
+                    KruzAnimatedGifView(urlString: mUrl, contentMode: .scaleAspectFill)
+                        .frame(maxWidth: 210, maxHeight: 160)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    #else
+                    AsyncImage(url: URL(string: mUrl)) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.06) }
+                        .frame(maxWidth: 210, maxHeight: 160)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    #endif
+                }
                 HStack(spacing: 12) {
                     Text(c.timeAgo).foregroundColor(palette.inkMuted)
                     Button("Reply") {

@@ -1276,10 +1276,10 @@ fun CreatorStudioScreen(
                     "market" -> {
                         val ownedAssets = marketAssets.filter { it.ownedShares > 0.0 }
                         val portfolioValKz = ownedAssets.sumOf {
-                            KruzRustEngine.kzSpotPrice(it.sharesSupply, it.heatScore, it.ageHours) * it.ownedShares
+                            (1.0 + 0.04 * it.sharesSupply) * it.ownedShares
                         }
                         val portfolioPnlKz = ownedAssets.sumOf {
-                            (KruzRustEngine.kzSpotPrice(it.sharesSupply, it.heatScore, it.ageHours) - it.avgEntryKz) * it.ownedShares
+                            ((1.0 + 0.04 * it.sharesSupply) - it.avgEntryKz) * it.ownedShares
                         }
                         val filtered = marketAssets.filter { a ->
                             val matchesCat = when (marketFilter) {
@@ -1405,7 +1405,7 @@ fun CreatorStudioScreen(
 
                         // Spacious Post Market Cards
                         items(filtered, key = { it.id }) { asset ->
-                            val spot = KruzRustEngine.kzSpotPrice(asset.sharesSupply, asset.heatScore, asset.ageHours)
+                            val spot = 1.0 + 0.04 * asset.sharesSupply
                             val up = asset.change24hPct >= 0
                             Column(
                                 modifier = Modifier
@@ -1425,7 +1425,7 @@ fun CreatorStudioScreen(
                                     KruzAvatar(asset.authorInitials, asset.authorColorHex, asset.authorAvatarRes, avatarUrl = asset.authorAvatarUrl, size = 38.dp, isSquare = asset.authorIsSquare || asset.authorTier.isOrg)
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(
-                                            asset.postSnippet,
+                                            asset.postSnippet.ifBlank { "Media post" },
                                             color = p.inkPrimary,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold,
@@ -1435,7 +1435,9 @@ fun CreatorStudioScreen(
                                         )
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Text("@${asset.authorHandle} · ${asset.campus}", color = p.inkMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            VerifiedBadge(size = 11.5.dp, isOrg = asset.authorTier.isOrg)
+                                            if (asset.authorTier != SubscriptionTier.FREE) {
+                                                VerifiedBadge(size = 11.5.dp, isOrg = asset.authorTier.isOrg, isGov = asset.authorTier.isGov)
+                                            }
                                         }
                                     }
                                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {

@@ -23,6 +23,7 @@ import {
   rustEngagementRatePct,
 } from '../engine/rustCore';
 import { supabase } from '../services/supabase';
+import { fetchPostMarketsHub } from '../services/kruzApi';
 import { formatNgn, listMyCreatorSubscribers, upsertMyCreatorSubPlan } from '../services/monetizationApi';
 import type {
   CommunityItem,
@@ -335,6 +336,8 @@ export function CreatorStudioPage({
   const [marketFilter, setMarketFilter] = useState<'all' | 'trending' | 'early' | 'campus' | 'owned'>('all');
   const [marketQuery, setMarketQuery] = useState('');
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [showMarketGuide, setShowMarketGuide] = useState(false);
+  const [liveHubAssets, setLiveHubAssets] = useState<PostMarketAsset[] | null>(null);
   const [completedLessons, setCompletedLessons] = useState<string[]>([]);
   const existingPlan = monetizationStatus?.subscription_plan;
   const [subEnabled, setSubEnabled] = useState<boolean>(Boolean(existingPlan?.enabled));
@@ -349,23 +352,36 @@ export function CreatorStudioPage({
     if (view === 'subscriptions') {
       void listMyCreatorSubscribers().then(setSubscribers);
     }
+    if (view === 'market') {
+      let alive = true;
+      void fetchPostMarketsHub(40).then((res) => {
+        if (alive && res?.assets?.length) setLiveHubAssets(res.assets);
+      });
+      return () => { alive = false; };
+    }
   }, [view]);
 
+  const effectiveMarketAssets = liveHubAssets && liveHubAssets.length > 0 ? liveHubAssets : marketAssets;
   const verified = currentTier !== 'free';
-  const selectedAsset = marketAssets.find((a) => a.id === selectedAssetId) || null;
-  const ownedAssets = marketAssets.filter((a) => a.ownedShares > 0);
+  const selectedAsset = effectiveMarketAssets.find((a) => a.id === selectedAssetId) || marketAssets.find((a) => a.id === selectedAssetId) || null;
+  const ownedAssets = effectiveMarketAssets.filter((a) => a.ownedShares > 0);
   const portfolioValKz = ownedAssets.reduce(
-    (sum, a) => sum + kzSpotPrice(a.sharesSupply, a.heatScore, a.ageHours) * a.ownedShares,
+    (sum, a) => sum + (1.0 + 0.04 * Math.max(0, a.sharesSupply)) * a.ownedShares,
     0,
   );
   const portfolioPnlKz = ownedAssets.reduce(
-    (sum, a) => sum + (kzSpotPrice(a.sharesSupply, a.heatScore, a.ageHours) - a.avgEntryKz) * a.ownedShares,
+    (sum, a) => sum + ((1.0 + 0.04 * Math.max(0, a.sharesSupply)) - a.avgEntryKz) * a.ownedShares,
     0,
   );
-  const filteredMarket = marketAssets.filter((a) => {
-    const catOk = marketFilter === 'all' ? true : marketFilter === 'owned' ? a.ownedShares > 0 : a.category === marketFilter;
+  const filteredMarket = effectiveMarketAssets.filter((a) => {
+    const catOk =
+      marketFilter === 'all' ? true
+        : marketFilter === 'owned' ? a.ownedShares > 0
+          : marketFilter === 'trending' ? (a.volumeKz > 0 || a.holders > 0 || a.heatScore > 0)
+            : marketFilter === 'early' ? (a.holders <= 2)
+              : true;
     const q = marketQuery.trim().toLowerCase();
-    const qOk = !q || a.ticker.toLowerCase().includes(q) || a.authorHandle.toLowerCase().includes(q) || a.postSnippet.toLowerCase().includes(q);
+    const qOk = !q || a.ticker.toLowerCase().includes(q) || a.authorHandle.toLowerCase().includes(q) || a.authorName.toLowerCase().includes(q) || a.postSnippet.toLowerCase().includes(q);
     return catOk && qOk;
   });
 
@@ -1242,7 +1258,7 @@ export function CreatorStudioPage({
           </>
         )}
 
-        {/* AIRY CARD-BASED POST MARKET */}
+        {/* CLEAN EDITORIAL POST MARKET HUB */}
         {view === 'market' && (
           <>
             <div
@@ -1252,39 +1268,70 @@ export function CreatorStudioPage({
                 border: '1px solid var(--border-hairline)',
                 padding: 16,
                 display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
+                flexDirection: 'column',
+                gap: 12,
               }}
             >
-              <div>
-                <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>Your portfolio</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                  <strong style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em' }}>{formatKz(portfolioValKz)} KZ</strong>
-                  <span
-                    style={{
-                      fontSize: 11.5,
-                      fontWeight: 700,
-                      color: portfolioPnlKz >= 0 ? 'var(--emerald)' : 'var(--crimson)',
-                      background: portfolioPnlKz >= 0 ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)',
-                      borderRadius: 99,
-                      padding: '2px 7px',
-                    }}
-                  >
-                    {portfolioPnlKz >= 0 ? '+' : ''}{formatKz(portfolioPnlKz)}
-                  </span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>Portfolio value</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                    <strong style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>
+                      {formatKz(portfolioValKz)} KZ
+                    </strong>
+                    {ownedAssets.length > 0 && (
+                      <span
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          color: portfolioPnlKz >= 0 ? 'var(--emerald)' : 'var(--crimson)',
+                          background: portfolioPnlKz >= 0 ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)',
+                          borderRadius: 99,
+                          padding: '2px 7px',
+                        }}
+                      >
+                        {portfolioPnlKz >= 0 ? '+' : ''}{formatKz(portfolioPnlKz)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-end' }}>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600 }}>Available</div>
+                  <strong style={{ fontSize: 15, fontWeight: 800, color: 'var(--ink-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                    {formatKz(kzBalance)} KZ
+                  </strong>
+                  <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{ownedAssets.length} backed</span>
                 </div>
               </div>
-              <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-end' }}>
-                <strong style={{ fontSize: 13 }}>{ownedAssets.length} held</strong>
-                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{marketAssets.length} listed</span>
-                <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--ink-muted)', background: 'var(--bg-card)', borderRadius: 99, padding: '2px 7px' }}>Non-cash KZ</span>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowMarketGuide((v) => !v)}
+                style={{
+                  alignSelf: 'flex-start',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: 'var(--brand)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  padding: 0,
+                }}
+              >
+                {showMarketGuide ? 'Hide guide' : 'How Post Market works'}
+              </button>
+              {showMarketGuide && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.4, paddingTop: 4, borderTop: '1px solid var(--border-hairline)' }}>
+                  <div><strong style={{ color: 'var(--ink-primary)' }}>1. Back posts you love</strong> — start from 0.10 KZ (non-cash Kruz Points).</div>
+                  <div><strong style={{ color: 'var(--ink-primary)' }}>2. Price moves with demand</strong> — each buy raises the share price; sell anytime.</div>
+                  <div><strong style={{ color: 'var(--ink-primary)' }}>3. Creators earn 1%</strong> — every trade sends a 1% KZ royalty to the author.</div>
+                </div>
+              )}
             </div>
 
             <div className="search-pill" style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', height: 40 }}>
               <MagnifyingGlass size={15} weight="bold" />
               <input
-                placeholder="Search posts, creators, or codes..."
+                placeholder="Search posts or @creators..."
                 value={marketQuery}
                 onChange={(e) => setMarketQuery(e.target.value)}
                 style={{ fontSize: 13.5 }}
@@ -1315,15 +1362,18 @@ export function CreatorStudioPage({
                       textTransform: 'capitalize',
                     }}
                   >
-                    {f === 'owned' ? `Owned (${ownedAssets.length})` : f}
+                    {f === 'owned' ? `Backed (${ownedAssets.length})` : f}
                   </button>
                 );
               })}
             </div>
 
             {filteredMarket.map((asset) => {
-              const spot = kzSpotPrice(asset.sharesSupply, asset.heatScore, asset.ageHours);
+              const spot = 1.0 + 0.04 * Math.max(0, asset.sharesSupply);
               const up = asset.change24hPct >= 0;
+              const isNew = asset.holders === 0 && asset.volumeKz <= 0;
+              const snippetText = (asset.postSnippet || '').trim() || (asset.isVideo ? 'Video post' : asset.mediaUrl ? 'Photo post' : 'Campus post');
+              const isVerified = asset.authorTier !== 'free';
               return (
                 <button
                   key={asset.id}
@@ -1340,57 +1390,97 @@ export function CreatorStudioPage({
                     gap: 10,
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 11 }}>
-                    <Avatar
-                      initials={asset.authorInitials}
-                      color={asset.authorColor}
-                      src={asset.authorAvatarUrl}
-                      size={38}
-                      shape={asset.authorTier.startsWith('org_') ? 'square' : 'circle'}
-                    />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-primary)', lineHeight: 1.35 }}>
-                        {asset.postSnippet}
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 3 }}>
-                        <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>@{asset.authorHandle} · {asset.campus}</span>
-                        <VerifiedSeal size={11.5} variant={asset.authorTier.startsWith('org_') ? 'org' : 'premium'} />
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+                      <Avatar
+                        initials={asset.authorInitials}
+                        color={asset.authorColor}
+                        src={asset.authorAvatarUrl}
+                        size={36}
+                        shape={asset.authorTier.startsWith('org_') && asset.authorIsSquare ? 'square' : 'circle'}
+                      />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                          <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {asset.authorName || `@${asset.authorHandle}`}
+                          </strong>
+                          {isVerified && (
+                            <VerifiedSeal size={12} variant={asset.authorTier.startsWith('org_') ? 'org' : asset.authorTier === 'gov_school' ? 'gov' : 'premium'} />
+                          )}
+                          {asset.affiliatedOrg && (
+                            <AffiliateBadge orgName={asset.affiliatedOrg} avatarUrl={asset.affiliatedOrgAvatarUrl} size={12} />
+                          )}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          @{asset.authorHandle}{asset.campus && asset.campus !== 'ALL' ? ` · ${asset.campus}` : ''}
+                        </div>
                       </div>
                     </div>
                     <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div style={{ fontSize: 14.5, fontWeight: 800, color: 'var(--ink-primary)' }}>{formatKz(spot)} KZ</div>
+                      <div style={{ fontSize: 14.5, fontWeight: 800, color: 'var(--ink-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                        {formatKz(spot)} KZ
+                      </div>
                       <span
                         style={{
                           display: 'inline-block',
-                          marginTop: 3,
-                          fontSize: 11,
+                          marginTop: 2,
+                          fontSize: 10.5,
                           fontWeight: 700,
-                          color: up ? 'var(--emerald)' : 'var(--crimson)',
-                          background: up ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)',
+                          color: isNew ? 'var(--brand)' : up ? 'var(--emerald)' : 'var(--crimson)',
+                          background: isNew ? 'rgba(255,79,4,0.12)' : up ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)',
                           borderRadius: 99,
                           padding: '2px 7px',
                         }}
                       >
-                        {up ? '+' : ''}{asset.change24hPct.toFixed(1)}%
+                        {isNew ? 'New' : `${up ? '+' : ''}${asset.change24hPct.toFixed(1)}%`}
                       </span>
                     </div>
                   </div>
-                  <div style={{ height: 1, background: 'var(--border-hairline)' }} />
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontSize: 10.5, fontWeight: 800, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', borderRadius: 6, padding: '2px 7px' }}>
-                        {asset.authorName || asset.authorHandle}
-                      </span>
-                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{asset.holders} holders</span>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        fontSize: 13.5,
+                        fontWeight: 500,
+                        color: 'var(--ink-primary)',
+                        lineHeight: 1.38,
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {snippetText}
+                    </div>
+                    {(asset.thumbnailUrl || asset.mediaUrl) && !asset.isVideo && (
+                      <img
+                        src={asset.thumbnailUrl || asset.mediaUrl}
+                        alt=""
+                        style={{ width: 48, height: 48, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }}
+                      />
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6, borderTop: '1px solid var(--border-hairline)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                      <span>{asset.holders} {asset.holders === 1 ? 'backer' : 'backers'}</span>
+                      {asset.volumeKz > 0 && <span>· Vol {formatKz(asset.volumeKz)}</span>}
                       {asset.ownedShares > 0 && (
-                        <span style={{ fontSize: 11.5, color: 'var(--ink-primary)', fontWeight: 700 }}>· {asset.ownedShares.toFixed(1)} sh</span>
+                        <span style={{ color: 'var(--emerald)', fontWeight: 700 }}>· You hold {asset.ownedShares.toFixed(2)} sh</span>
                       )}
                     </div>
-                    <MiniSparkline points={asset.sparkline} positive={up} />
+                    <MiniSparkline points={asset.sparkline.length >= 2 ? asset.sparkline : [spot, spot]} positive={up} />
                   </div>
                 </button>
               );
             })}
+            {filteredMarket.length === 0 && (
+              <div style={{ padding: 28, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13.5 }}>
+                No matching posts yet.
+              </div>
+            )}
           </>
         )}
 

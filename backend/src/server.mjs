@@ -79,10 +79,105 @@ import {
   renderProfileOgPng,
   shutdownOgWorkers,
 } from './ogRenderer.mjs';
-import { drainPushOutboxNow, getPushHealth, sendTestPushForUser, startExpiredStoriesCleanupWorker, startPushOutboxWorker } from './fcmPush.mjs';
+import { drainPushOutboxNow, getPushHealth, sendDmTypingPush, sendTestPushForUser, startExpiredStoriesCleanupWorker, startPushOutboxWorker } from './fcmPush.mjs';
 import { startSchedulerWorker } from './schedulerWorker.mjs';
 import { detectNotableHandle } from './notabilityDetector.mjs';
 import { validateKruzHandle } from './handleValidator.mjs';
+import { GIF_CATEGORIES, searchCuratedGifs } from './gifCatalog.mjs';
+
+const gifSearchCache = new Map();
+const GIF_CACHE_TTL_MS = 5 * 60 * 1000;
+
+async function fetchLiveGifs({ mode, q = '', category = '', limit = 24, pos = '' }) {
+  const safeLim = Math.min(48, Math.max(1, Number(limit) || 24));
+  const cleanQ = String(q || '').trim();
+  const cleanCat = String(category || '').trim().toLowerCase();
+  const cacheKey = `${mode}:${cleanQ.toLowerCase()}:${cleanCat}:${safeLim}:${pos}`;
+  const cached = gifSearchCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < GIF_CACHE_TTL_MS) return cached.payload;
+
+  const klipyKey = String(process.env.KLIPY_API_KEY || '').trim();
+  const giphyKey = String(process.env.GIPHY_API_KEY || '').trim();
+
+  if (klipyKey) {
+    try {
+      const page = Math.max(1, parseInt(pos, 10) || 1);
+      const queryTerm = cleanQ || (cleanCat && cleanCat !== 'trending' && cleanCat !== 'all' ? cleanCat : '');
+      const endpoint = mode === 'search' || queryTerm
+        ? `https://api.klipy.com/api/v1/${encodeURIComponent(klipyKey)}/gifs/search?q=${encodeURIComponent(queryTerm || 'reaction')}&page=${page}&per_page=${safeLim}`
+        : `https://api.klipy.com/api/v1/${encodeURIComponent(klipyKey)}/gifs/trending?page=${page}&per_page=${safeLim}`;
+      const r = await fetch(endpoint, { signal: AbortSignal.timeout(5500) });
+      if (r.ok) {
+        const json = await r.json();
+        const rows = json?.data?.data || json?.data || [];
+        const items = Array.isArray(rows) ? rows.map((it) => {
+          const gifObj = it?.file?.hd?.gif || it?.file?.md?.gif || it?.file?.sm?.gif || it?.file?.gif || null;
+          const prevObj = it?.file?.sm?.gif || it?.file?.xs?.gif || gifObj;
+          const url = gifObj?.url || it?.url || '';
+          if (!url) return null;
+          return {
+            id: String(it.id || it.slug || url),
+            title: String(it.title || cleanQ || 'GIF'),
+            url,
+            previewUrl: prevObj?.url || url,
+            width: Number(gifObj?.width || 480),
+            height: Number(gifObj?.height || 270),
+            category: cleanCat || 'trending',
+            tags: Array.isArray(it.tags) ? it.tags.map(String) : [],
+          };
+        }).filter(Boolean) : [];
+        if (items.length > 0) {
+          const payload = { ok: true, provider: 'klipy', items, nextPos: json?.data?.has_next ? String(page + 1) : '' };
+          gifSearchCache.set(cacheKey, { ts: Date.now(), payload });
+          return payload;
+        }
+      }
+    } catch {}
+  }
+
+  if (giphyKey) {
+    try {
+      const offset = Math.max(0, parseInt(pos, 10) || 0);
+      const queryTerm = cleanQ || (cleanCat && cleanCat !== 'trending' && cleanCat !== 'all' ? cleanCat : '');
+      const endpoint = mode === 'search' || queryTerm
+        ? `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(giphyKey)}&q=${encodeURIComponent(queryTerm || 'reaction')}&limit=${safeLim}&offset=${offset}&rating=pg-13`
+        : `https://api.giphy.com/v1/gifs/trending?api_key=${encodeURIComponent(giphyKey)}&limit=${safeLim}&offset=${offset}&rating=pg-13`;
+      const r = await fetch(endpoint, { signal: AbortSignal.timeout(5500) });
+      if (r.ok) {
+        const json = await r.json();
+        const rows = Array.isArray(json?.data) ? json.data : [];
+        const items = rows.map((it) => {
+          const orig = it?.images?.downsized_medium || it?.images?.original;
+          const prev = it?.images?.fixed_width_small || it?.images?.fixed_width || orig;
+          const url = orig?.url || '';
+          if (!url) return null;
+          return {
+            id: String(it.id || url),
+            title: String(it.title || cleanQ || 'GIF'),
+            url,
+            previewUrl: prev?.url || url,
+            width: Number(orig?.width || 480),
+            height: Number(orig?.height || 270),
+            category: cleanCat || 'trending',
+            tags: [],
+          };
+        }).filter(Boolean);
+        if (items.length > 0) {
+          const total = Number(json?.pagination?.total_count || 0);
+          const nextOff = offset + items.length;
+          const payload = { ok: true, provider: 'giphy', items, nextPos: nextOff < total ? String(nextOff) : '' };
+          gifSearchCache.set(cacheKey, { ts: Date.now(), payload });
+          return payload;
+        }
+      }
+    } catch {}
+  }
+
+  const curated = searchCuratedGifs(cleanQ, cleanCat || (mode === 'trending' ? 'trending' : ''), safeLim);
+  const payload = { ok: true, provider: 'kruz', items: curated, nextPos: '' };
+  gifSearchCache.set(cacheKey, { ts: Date.now(), payload });
+  return payload;
+}
 
 async function checkHandleWithDynamicNotability(rawHandle, emailParam = null, phoneParam = null) {
   const localCheck = validateKruzHandle(rawHandle);
@@ -3546,6 +3641,19 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (req.method === 'POST' && url.pathname === '/v1/chat/typing-push') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const conversationId = String(body.conversationId || body.conversation_id || '').trim();
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!uuidRe.test(conversationId)) {
+        return sendJson(req, res, 400, { ok: false, error: 'Invalid conversationId' });
+      }
+      const result = await sendDmTypingPush({ senderId: auth.user.id, conversationId });
+      return sendJson(req, res, 200, result);
+    }
+
     if (req.method === 'POST' && url.pathname === '/v1/payments/paystack/initialize') {
       const auth = await requireUser(req, res);
       if (!auth) return;
@@ -4396,6 +4504,82 @@ const server = http.createServer(async (req, res) => {
         p_pool_kobo: poolKobo,
       }, auth.token);
       return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    // ─── v109 GIFs & Discord-style Custom Static/Animated Emojis ─────────────
+    if (req.method === 'GET' && url.pathname === '/v1/gifs/categories') {
+      return sendJson(req, res, 200, { ok: true, categories: GIF_CATEGORIES }, {
+        'Cache-Control': 'public, max-age=3600',
+      });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/gifs/trending') {
+      const limit = Math.min(48, Math.max(1, Number(url.searchParams.get('limit') || 24)));
+      const pos = String(url.searchParams.get('pos') || '').trim();
+      const category = String(url.searchParams.get('category') || 'trending').trim();
+      const result = await fetchLiveGifs({ mode: 'trending', category, limit, pos });
+      return sendJson(req, res, 200, result, { 'Cache-Control': 'public, max-age=120' });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/gifs/search') {
+      const q = String(url.searchParams.get('q') || '').trim();
+      const category = String(url.searchParams.get('category') || '').trim();
+      const limit = Math.min(48, Math.max(1, Number(url.searchParams.get('limit') || 24)));
+      const pos = String(url.searchParams.get('pos') || '').trim();
+      const result = await fetchLiveGifs({ mode: q ? 'search' : 'trending', q, category, limit, pos });
+      return sendJson(req, res, 200, result, { 'Cache-Control': 'public, max-age=60' });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/emojis/upload') {
+      const authHeader = String(req.headers.authorization || '');
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token) return sendJson(req, res, 401, { ok: false, error: 'Authentication required.' });
+      const user = await verifyBearerUser(token);
+      if (!user?.id) return sendJson(req, res, 401, { ok: false, error: 'Invalid or expired session.' });
+      const body = await readJsonBody(req, 4 * 1024 * 1024);
+      const rawData = String(body.dataUrl || body.data || '').trim();
+      const rawCode = String(body.shortcode || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 32);
+      if (rawCode.length < 2) {
+        return sendJson(req, res, 400, { ok: false, error: 'Emoji name must be at least 2 letters, numbers, or underscores.' });
+      }
+      if (!rawData) {
+        return sendJson(req, res, 400, { ok: false, error: 'No emoji image provided.' });
+      }
+      const match = rawData.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+      const contentType = match
+        ? match[1].toLowerCase().replace('image/jpg', 'image/jpeg')
+        : String(body.contentType || 'image/png').toLowerCase().replace('image/jpg', 'image/jpeg');
+      const base64Payload = match ? match[2] : rawData;
+      if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(contentType)) {
+        return sendJson(req, res, 400, { ok: false, error: 'Only PNG, JPEG, WebP, or GIF emojis are allowed.' });
+      }
+      const buffer = Buffer.from(base64Payload, 'base64');
+      if (!buffer.length || buffer.length > 2 * 1024 * 1024) {
+        return sendJson(req, res, 400, { ok: false, error: 'Emoji file must be under 2 MB.' });
+      }
+      const extMap = { 'image/png': 'png', 'image/jpeg': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+      const ext = extMap[contentType] || 'png';
+      const isAnimated = Boolean(body.isAnimated) || contentType === 'image/gif' || (contentType === 'image/webp' && buffer.includes(Buffer.from('ANIM')));
+      const visibility = body.visibility === 'private' ? 'private' : 'public';
+      const emojiId = isUuid(body.emojiId) ? String(body.emojiId) : crypto.randomUUID();
+      const objectPath = `${user.id}/custom-emojis/${emojiId}.${ext}`;
+      const upload = await uploadStorageObjectAdmin({ bucket: 'kruz-media', objectPath, buffer, contentType });
+      if (!upload.ok) {
+        return sendJson(req, res, upload.status || 500, { ok: false, error: sanitizeUserError(upload.error, 'Could not upload emoji image.') });
+      }
+      const rpc = await callSupabaseRpc('create_custom_emoji', {
+        p_id: emojiId,
+        p_shortcode: rawCode,
+        p_image_url: upload.publicUrl,
+        p_format: ext,
+        p_is_animated: isAnimated,
+        p_visibility: visibility,
+        p_community_slug: body.communitySlug || null,
+      }, token);
+      if (!rpc.ok) {
+        return sendJson(req, res, rpc.status || 400, { ok: false, error: sanitizeUserError(rpc.error, 'Could not save emoji.') });
+      }
+      return sendJson(req, res, 200, { ok: true, emoji: rpc.data });
     }
 
     return sendJson(req, res, 404, { ok: false, error: 'Not found' });

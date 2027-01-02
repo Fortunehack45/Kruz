@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -287,6 +288,155 @@ private fun downloadUrlToFile(url: String, target: java.io.File): Boolean {
     }
 }
 
+private fun isAnimatedGifUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    val lower = url.lowercase()
+    return lower.substringBefore('?').substringBefore('#').endsWith(".gif") ||
+        lower.contains(".gif?") ||
+        lower.contains("media.giphy.com/") ||
+        lower.contains("giphy.gif") ||
+        lower.contains("klipy.com/") && lower.contains("gif")
+}
+
+private val KRUZ_GIF_BYTES_CACHE = object : LruCache<String, ByteArray>(12 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: ByteArray): Int = value.size.coerceAtLeast(1)
+}
+
+@Composable
+fun KruzAnimatedImage(
+    url: String,
+    contentDescription: String?,
+    contentScale: ContentScale = ContentScale.Crop,
+    modifier: Modifier = Modifier,
+) {
+    val ctx = LocalContext.current
+    val p = LocalKruzPalette.current
+    var gifBytes by remember(url) { mutableStateOf<ByteArray?>(KRUZ_GIF_BYTES_CACHE.get(url)) }
+
+    LaunchedEffect(url) {
+        if (gifBytes != null || url.isBlank()) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val diskFile = runCatching { kruzImgCacheFile(ctx, url) }.getOrNull()
+                if (diskFile != null && diskFile.exists() && diskFile.length() > 0L) {
+                    val b = diskFile.readBytes()
+                    if (b.isNotEmpty()) {
+                        KRUZ_GIF_BYTES_CACHE.put(url, b)
+                        return@runCatching b
+                    }
+                }
+                val req = Request.Builder().url(url).build()
+                val bytes = sharedKruzMediaOkHttp.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    resp.body?.bytes()
+                }
+                if (bytes != null && bytes.isNotEmpty()) {
+                    if (diskFile != null) runCatching { diskFile.writeBytes(bytes) }
+                    KRUZ_GIF_BYTES_CACHE.put(url, bytes)
+                }
+                bytes
+            }.getOrNull()
+        }
+        gifBytes = loaded
+    }
+
+    val bytes = gifBytes
+    if (bytes == null || bytes.isEmpty()) {
+        Box(modifier = modifier.background(p.bgSubtle))
+        return
+    }
+
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        val drawable = remember(bytes) {
+            runCatching {
+                val src = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+                android.graphics.ImageDecoder.decodeDrawable(src)
+            }.getOrNull()
+        }
+        if (drawable != null) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                modifier = modifier,
+                factory = { viewCtx ->
+                    android.widget.ImageView(viewCtx).apply {
+                        this.contentDescription = contentDescription
+                        this.scaleType = when (contentScale) {
+                            ContentScale.Fit -> android.widget.ImageView.ScaleType.FIT_CENTER
+                            ContentScale.Inside -> android.widget.ImageView.ScaleType.CENTER_INSIDE
+                            ContentScale.FillBounds -> android.widget.ImageView.ScaleType.FIT_XY
+                            else -> android.widget.ImageView.ScaleType.CENTER_CROP
+                        }
+                    }
+                },
+                update = { iv ->
+                    iv.setImageDrawable(drawable)
+                    if (drawable is android.graphics.drawable.AnimatedImageDrawable) {
+                        drawable.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+                        drawable.start()
+                    }
+                },
+                onRelease = { iv ->
+                    val d = iv.drawable
+                    if (d is android.graphics.drawable.AnimatedImageDrawable) {
+                        runCatching { d.stop() }
+                    }
+                    iv.setImageDrawable(null)
+                },
+            )
+            return
+        }
+    }
+
+    // API 24-27 fallback: android.graphics.Movie frame loop (or static Bitmap fallback)
+    @Suppress("DEPRECATION")
+    val movie = remember(bytes) {
+        runCatching { android.graphics.Movie.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+    }
+    if (movie != null && movie.width() > 0 && movie.height() > 0) {
+        var tick by remember(bytes) { mutableStateOf(0L) }
+        val startMs = remember(bytes) { System.currentTimeMillis() }
+        LaunchedEffect(bytes) {
+            while (true) {
+                tick = System.currentTimeMillis() - startMs
+                delay(33L)
+            }
+        }
+        Canvas(modifier = modifier) {
+            val dur = movie.duration().takeIf { it > 0 } ?: 1000
+            movie.setTime((tick % dur).toInt())
+            val mw = movie.width().toFloat()
+            val mh = movie.height().toFloat()
+            val scale = if (contentScale == ContentScale.Fit || contentScale == ContentScale.Inside) {
+                minOf(size.width / mw, size.height / mh)
+            } else {
+                maxOf(size.width / mw, size.height / mh)
+            }
+            val dx = (size.width - mw * scale) / 2f
+            val dy = (size.height - mh * scale) / 2f
+            val nc = drawContext.canvas.nativeCanvas
+            nc.save()
+            nc.clipRect(0f, 0f, size.width, size.height)
+            nc.translate(dx, dy)
+            nc.scale(scale, scale)
+            movie.draw(nc, 0f, 0f)
+            nc.restore()
+        }
+    } else {
+        val fallbackBmp = remember(bytes) {
+            runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+        }
+        if (fallbackBmp != null) {
+            Image(
+                bitmap = fallbackBmp,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier,
+            )
+        } else {
+            Box(modifier = modifier.background(p.bgSubtle))
+        }
+    }
+}
+
 @Composable
 fun KruzMediaImage(
     @DrawableRes resId: Int?,
@@ -298,6 +448,15 @@ fun KruzMediaImage(
     showPlaceholderBackground: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    if (colorFilter == null && isAnimatedGifUrl(url) && !url.isNullOrBlank()) {
+        KruzAnimatedImage(
+            url = url,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier,
+        )
+        return
+    }
     val p = LocalKruzPalette.current
     val ctx = LocalContext.current
     val budget = com.kruz.app.util.KruzMemoryBudget.current

@@ -962,7 +962,18 @@ struct SquadsView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         let commentBodyText = comment.linkPreview != nil ? kruzStripPreviewURL(from: comment.body, previewUrl: comment.linkPreview?.url) : comment.body
                         if !commentBodyText.isEmpty {
-                            Text(commentBodyText).font(.system(size: 14)).foregroundColor(palette.inkPrimary)
+                            KruzRichEmojiText(text: commentBodyText, fontSize: 14, color: palette.inkPrimary)
+                        }
+                        if let mUrl = comment.mediaUrl, !mUrl.isEmpty {
+                            #if canImport(UIKit)
+                            KruzAnimatedGifView(urlString: mUrl, contentMode: .scaleAspectFill)
+                                .frame(maxWidth: 220, maxHeight: 170)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                            #else
+                            AsyncImage(url: URL(string: mUrl)) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.06) }
+                                .frame(maxWidth: 220, maxHeight: 170)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                            #endif
                         }
                         if let clp = comment.linkPreview {
                             KruzLinkPreviewCard(palette: palette, preview: clp, compact: true)

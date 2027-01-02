@@ -554,6 +554,7 @@ fun ComposeScreen(
     var reschedulingTargetId by remember { mutableStateOf<String?>(null) }
 
     var locationTag by remember { mutableStateOf<String?>(null) }
+    var gifEmojiTab by remember { mutableStateOf<String?>(null) }
     var localDrafts by remember(savedDrafts) { mutableStateOf(savedDrafts) }
     var localScheduledPosts by remember(scheduledPosts) { mutableStateOf(scheduledPosts) }
     var showDrafts by remember(initialShowDraftsSheet) { mutableStateOf(initialShowDraftsSheet) }
@@ -1571,6 +1572,23 @@ fun ComposeScreen(
                         },
                     )
                 }
+                val composeActiveText = if (mode == "Post") activeItem.text else squadBody
+                val composeEmojiQuery = com.kruz.app.ui.components.activeEmojiShortcodeQuery(composeActiveText)
+                if (composeEmojiQuery != null && (mode == "Post" || mode == "Squad")) {
+                    com.kruz.app.ui.components.KruzEmojiShortcodeSuggestions(
+                        query = composeEmojiQuery,
+                        onSelect = { em ->
+                            val nextText = com.kruz.app.ui.components.insertCustomEmojiTokenAtTail(composeActiveText, em)
+                            if (mode == "Post") {
+                                threadItems = threadItems.mapIndexed { i, old ->
+                                    if (i == safeActiveIdx) old.copy(field = textFieldValueAtEnd(nextText)) else old
+                                }
+                            } else {
+                                squadBodyField = textFieldValueAtEnd(nextText)
+                            }
+                        },
+                    )
+                }
 
                 if (showGallery && (mode == "Post" || mode == "Squad")) {
                     val curMedia = if (mode == "Post") activeItem.mediaItems else squadMedia
@@ -1664,6 +1682,34 @@ fun ComposeScreen(
                                 }
                             },
                         )
+                        if (mode == "Post" || mode == "Squad") {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .border(1.2.dp, if (mode == "Post" && addPoll && safeActiveIdx == 0) p.inkMuted else p.inkSecondary, RoundedCornerShape(5.dp))
+                                    .clickable {
+                                        if (mode == "Post" && addPoll && safeActiveIdx == 0) {
+                                            onToast("Remove the poll to attach a GIF")
+                                        } else {
+                                            gifEmojiTab = "gif"
+                                        }
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                            ) {
+                                Text(
+                                    "GIF",
+                                    color = if (mode == "Post" && addPoll && safeActiveIdx == 0) p.inkMuted else p.inkSecondary,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
+                            Icon(
+                                KruzIcons.Smiley,
+                                contentDescription = "Emoji",
+                                tint = p.inkSecondary,
+                                modifier = Modifier.size(20.dp).clickable { gifEmojiTab = "custom" },
+                            )
+                        }
                         if (mode == "Squad") {
                             Icon(
                                 KruzIcons.CalendarBlank,
@@ -1951,6 +1997,35 @@ fun ComposeScreen(
                     onClose()
                 },
                 onDismiss = { showUnsavedDialog = false },
+            )
+        }
+        gifEmojiTab?.let { startTab ->
+            com.kruz.app.ui.components.KruzGifEmojiSheet(
+                initialTab = startTab,
+                allowGif = mode == "Post" || mode == "Squad",
+                onSelectGif = { gif ->
+                    val newMedia = PostMediaItem(url = gif.url, isVideo = false)
+                    if (mode == "Post") {
+                        val existing = threadItems[safeActiveIdx].mediaItems.filterNot { it.isVideo }
+                        val merged = (existing + newMedia).take(4)
+                        threadItems = threadItems.mapIndexed { i, old -> if (i == safeActiveIdx) old.copy(mediaItems = merged) else old }
+                        if (safeActiveIdx == 0) addPoll = false
+                    } else if (mode == "Squad") {
+                        squadMedia = (squadMedia.filterNot { it.isVideo } + newMedia).take(4)
+                    }
+                    gifEmojiTab = null
+                },
+                onSelectEmoji = { token ->
+                    if (mode == "Post") {
+                        threadItems = threadItems.mapIndexed { i, old ->
+                            if (i == safeActiveIdx) old.copy(field = old.field.insertAtCursor(token, autoLeadingSpace = false)) else old
+                        }
+                    } else if (mode == "Squad") {
+                        squadBodyField = squadBodyField.insertAtCursor(token, autoLeadingSpace = false)
+                    }
+                    gifEmojiTab = null
+                },
+                onDismiss = { gifEmojiTab = null },
             )
         }
     }

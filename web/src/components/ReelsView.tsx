@@ -24,6 +24,7 @@ import {
   Play,
   Plus,
   Repeat,
+  Smiley,
   X,
 } from '@phosphor-icons/react';
 import type { ReelItem, UserProfile } from '../types';
@@ -31,6 +32,8 @@ import { fmtCompactCount } from '../utils/formatCount';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, CommentFillGlyph, KzCoinMark, ShareFatFillGlyph, VerifiedSeal, ViewsGlyph } from './Icons';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
+import { EmojiShortcodeSuggestions, GifAndEmojiPicker } from './GifAndEmojiPicker';
+import { activeEmojiShortcodeQuery, insertEmojiToken, trackEmojiUsageInText } from '../services/customEmojiStore';
 import { useDraggableSheet } from './useDraggableSheet';
 import { getCreatorMonetizationPublic } from '../services/monetizationApi';
 import { updateWebMediaSession } from '../services/mediaSession';
@@ -53,7 +56,7 @@ interface ReelsViewProps {
   onToggleLike: (id: string) => void;
   onToggleBookmark: (id: string) => void;
   onToggleFollow: (id: string) => void;
-  onAddComment: (id: string, text: string, parentCommentId?: string, anonymousMask?: boolean) => void;
+  onAddComment: (id: string, text: string, parentCommentId?: string, anonymousMask?: boolean, mediaUrl?: string | null) => void;
   onDeleteComment?: (reelId: string, commentId: string, body?: string) => void;
   onToggleCommentLike?: (reelId: string, commentId: string) => void;
   onToggleCommentRepost?: (reelId: string, commentId: string) => void;
@@ -128,6 +131,8 @@ export function ReelsView({
   );
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [commentDraft, setCommentDraft] = useState('');
+  const [commentMediaUrl, setCommentMediaUrl] = useState<string | null>(null);
+  const [commentGifEmojiTab, setCommentGifEmojiTab] = useState<'gif' | 'custom' | 'emoji' | null>(null);
   const [commentAnon, setCommentAnon] = useState(false);
   const [replyTo, setReplyTo] = useState<{ id: string; user: string } | null>(null);
   const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
@@ -338,12 +343,14 @@ export function ReelsView({
   }, [visible[0]?.id, pausedIds.length]);
 
   const submitCommentFor = (target: ReelItem | null) => {
-    if (!target || !commentDraft.trim()) return;
-    onAddComment(target.id, commentDraft.trim(), replyTo?.id, commentAnon);
+    if (!target || (!commentDraft.trim() && !commentMediaUrl)) return;
+    if (commentDraft.trim()) trackEmojiUsageInText(commentDraft);
+    onAddComment(target.id, commentDraft.trim(), replyTo?.id, commentAnon, commentMediaUrl);
     if (replyTo) {
       setExpandedReplies((prev) => ({ ...prev, [replyTo.id]: true }));
     }
     setCommentDraft('');
+    setCommentMediaUrl(null);
     setReplyTo(null);
   };
 
@@ -411,6 +418,11 @@ export function ReelsView({
                   <div className="tt-comment-text">
                     <RichText text={c.text} onHashtagClick={(t) => onToast(`#${t}`)} />
                   </div>
+                  {c.mediaUrl && (
+                    <div style={{ marginTop: 6, marginBottom: 4, maxWidth: 220 }}>
+                      <img src={c.mediaUrl} alt="" style={{ width: '100%', maxHeight: 180, objectFit: 'cover', borderRadius: 10, display: 'block' }} loading="lazy" />
+                    </div>
+                  )}
                   <div className="tt-comment-meta" style={{ flexWrap: 'wrap', gap: 10 }}>
                     <span>{c.timeAgo}</span>
                     {(c.editedAt || (c.editCount ?? 0) > 0) && onOpenCommentEditHistory && (
@@ -551,6 +563,11 @@ export function ReelsView({
                           <div className="tt-comment-text">
                             <RichText text={r.text} onHashtagClick={(t) => onToast(`#${t}`)} />
                           </div>
+                          {r.mediaUrl && (
+                            <div style={{ marginTop: 6, marginBottom: 4, maxWidth: 200 }}>
+                              <img src={r.mediaUrl} alt="" style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 10, display: 'block' }} loading="lazy" />
+                            </div>
+                          )}
                           <div className="tt-comment-meta" style={{ gap: 10 }}>
                             <span>{r.timeAgo}</span>
                             <button
@@ -682,6 +699,19 @@ export function ReelsView({
             </button>
           </div>
         )}
+        {commentMediaUrl && (
+          <div style={{ position: 'relative', display: 'inline-flex', width: 'fit-content', marginBottom: 6 }}>
+            <img src={commentMediaUrl} alt="" style={{ height: 54, borderRadius: 10, objectFit: 'cover' }} />
+            <button
+              type="button"
+              onClick={() => setCommentMediaUrl(null)}
+              style={{ position: 'absolute', top: 3, right: 3, width: 19, height: 19, borderRadius: '50%', background: 'rgba(0,0,0,0.76)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              aria-label="Remove GIF"
+            >
+              <X size={11} weight="bold" />
+            </button>
+          </div>
+        )}
         <div className="tt-comment-input-row">
           <button
             type="button"
@@ -717,8 +747,25 @@ export function ReelsView({
               <At size={17} />
             </button>
             <button
+              type="button"
+              onClick={() => setCommentGifEmojiTab((v) => (v === 'gif' ? null : 'gif'))}
+              aria-label="Send GIF"
+              style={{ color: commentGifEmojiTab === 'gif' ? 'var(--brand)' : 'var(--ink-secondary)', display: 'inline-flex', alignItems: 'center', fontSize: 9.5, fontWeight: 800, padding: '2px 4px', borderRadius: 4, border: '1px solid currentColor', lineHeight: 1 }}
+            >
+              GIF
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 26, height: 26, color: commentGifEmojiTab === 'custom' || commentGifEmojiTab === 'emoji' ? 'var(--brand)' : 'var(--ink-secondary)' }}
+              onClick={() => setCommentGifEmojiTab((v) => (v === 'custom' ? null : 'custom'))}
+              aria-label="Custom emojis"
+            >
+              <Smiley size={16} weight={commentGifEmojiTab === 'custom' || commentGifEmojiTab === 'emoji' ? 'fill' : 'regular'} />
+            </button>
+            <button
               className="tt-send-circle"
-              disabled={!commentDraft.trim()}
+              disabled={!commentDraft.trim() && !commentMediaUrl}
               onClick={() => submitCommentFor(targetReel)}
               aria-label="Send comment"
             >
@@ -726,6 +773,30 @@ export function ReelsView({
             </button>
           </div>
         </div>
+        {(() => {
+          const scq = activeEmojiShortcodeQuery(commentDraft);
+          return scq ? (
+            <EmojiShortcodeSuggestions
+              query={scq}
+              onSelect={(em) => setCommentDraft((d) => insertEmojiToken(d, em))}
+            />
+          ) : null;
+        })()}
+        {commentGifEmojiTab && (
+          <GifAndEmojiPicker
+            initialTab={commentGifEmojiTab}
+            allowGif={true}
+            onSelectGif={(gif) => {
+              setCommentMediaUrl(gif.url);
+              setCommentGifEmojiTab(null);
+            }}
+            onSelectEmoji={(emText) => {
+              setCommentDraft((d) => d + emText);
+              setCommentGifEmojiTab(null);
+            }}
+            onClose={() => setCommentGifEmojiTab(null)}
+          />
+        )}
       </div>
     </>
   );

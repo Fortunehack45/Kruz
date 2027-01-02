@@ -301,8 +301,6 @@ fun ProfileScreen(
     var profileRepostedComments by remember(handle) { mutableStateOf<List<com.kruz.app.model.RepostedCommentItem>>(emptyList()) }
     var liveSpaceObj by remember(handle, isSelf) { mutableStateOf<org.json.JSONObject?>(null) }
     var profileHighlights by remember(handle, isSelf) { mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
-    var hasSecretCrush by remember(handle, isSelf) { mutableStateOf(false) }
-    var crushBusy by remember(handle, isSelf) { mutableStateOf(false) }
 
     val targetProfileId = remember(isSelf, remoteProf) {
         if (isSelf) KruzSupabaseClient.currentUserId
@@ -321,12 +319,6 @@ fun ProfileScreen(
                 profileHighlights = buildList {
                     for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(it) }
                 }
-            }
-        }
-        if (!isSelf) {
-            launch {
-                val res = runCatching { KruzSupabaseClient.getSecretCrushStatus(uid) }.getOrNull()
-                hasSecretCrush = res?.optBoolean("has_crush", false) == true
             }
         }
     }
@@ -1608,39 +1600,6 @@ fun ProfileScreen(
                                 }
                             } else {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    if (!targetProfileId.isNullOrBlank()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(CircleShape)
-                                                .background(if (hasSecretCrush) Color(0xFFFF4F04).copy(alpha = 0.18f) else p.bgCard)
-                                                .clickable(enabled = !crushBusy) {
-                                                    crushBusy = true
-                                                    profileScope.launch {
-                                                        val res = KruzSupabaseClient.submitSparkAction(targetProfileId, "crush")
-                                                        crushBusy = false
-                                                        if (res?.optBoolean("ok", false) == true) {
-                                                            hasSecretCrush = true
-                                                            if (res.optBoolean("matched", false)) {
-                                                                onToast("Mutual Spark! Check your DMs")
-                                                            } else {
-                                                                onToast("Secret crush saved — only revealed if mutual")
-                                                            }
-                                                        } else {
-                                                            onToast(res?.optString("error").orEmpty().ifBlank { "Turn on Campus Spark in Vibe tab first." })
-                                                        }
-                                                    }
-                                                },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                if (hasSecretCrush) KruzIcons.HeartFill else KruzIcons.Heart,
-                                                contentDescription = "Secret Crush",
-                                                tint = if (hasSecretCrush) Color(0xFFFF4F04) else p.inkPrimary,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    }
                                     val notifOn = notifMode != "off"
                                     Box(
                                         modifier = Modifier

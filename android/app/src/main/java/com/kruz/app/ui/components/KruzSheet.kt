@@ -38,7 +38,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
+import android.view.WindowManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -126,6 +132,30 @@ fun KruzDraggableSheet(
     var isDismissing by remember { mutableStateOf(false) }
     var sheetHeightPx by remember { mutableFloatStateOf(0f) }
     val dragOffsetY = remember { Animatable(0f) }
+
+    Dialog(
+        onDismissRequest = { if (!isDismissing) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        val view = LocalView.current
+        SideEffect {
+            (view.parent as? DialogWindowProvider)?.window?.let { win ->
+                win.setDimAmount(0f)
+                win.setBackgroundDrawableResource(android.R.color.transparent)
+                win.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                )
+                @Suppress("DEPRECATION")
+                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                WindowCompat.setDecorFitsSystemWindows(win, false)
+            }
+        }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -295,6 +325,7 @@ fun KruzDraggableSheet(
 
             content()
         }
+    }
     }
 }
 

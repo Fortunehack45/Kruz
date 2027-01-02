@@ -94,6 +94,22 @@ class KruzFirebaseMessagingService : FirebaseMessagingService() {
             if (kind.isNotBlank() && !cachedPrefs.allowsKind(kind)) return
         }
 
+        if (kind == "dm_typing") {
+            val convId = KruzNotificationHelper.firstNonBlank(mergedData["conversation_id"], mergedData["target_conversation_id"])
+            if (KruzNotificationHelper.isAppInForeground && convId.isNotBlank() && KruzNotificationHelper.activeForegroundConversationId == convId) {
+                return
+            }
+            serviceScope.launch {
+                KruzNotificationHelper.showRichNotification(applicationContext, mergedData)
+            }
+            return
+        }
+
+        if (kind == "message") {
+            val convId = KruzNotificationHelper.firstNonBlank(mergedData["conversation_id"], mergedData["target_conversation_id"])
+            if (convId.isNotBlank()) KruzNotificationHelper.cancelTypingNotification(applicationContext, convId)
+        }
+
         if (kind == "call") {
             val status = mergedData["status"].orEmpty().lowercase()
             val isScheduledReminder = mergedData["scheduled"].equals("true", ignoreCase = true)

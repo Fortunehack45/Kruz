@@ -311,6 +311,7 @@ export interface SquadComment {
   editedAt?: string;
   editCount?: number;
   linkPreview?: LinkPreviewData | null;
+  mediaUrl?: string;
   children?: SquadComment[];
 }
 
@@ -413,6 +414,7 @@ export interface ReelComment {
   likedByCreator?: boolean;
   editedAt?: string;
   editCount?: number;
+  mediaUrl?: string;
   anonymousMask?: boolean;
   replies?: Omit<ReelComment, 'replies'>[];
 }
@@ -606,7 +608,7 @@ export interface ChatMessage {
   isVoiceNote?: boolean;
   voiceDuration?: string;
   mediaUrl?: string;
-  mediaType?: 'image' | 'video' | 'audio';
+  mediaType?: 'image' | 'video' | 'audio' | 'gif';
   linkPreview?: LinkPreviewData | null;
   attachment?: ChatAttachment;
   reactions?: string[];

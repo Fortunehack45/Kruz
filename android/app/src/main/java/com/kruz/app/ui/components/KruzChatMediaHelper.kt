@@ -107,8 +107,11 @@ class KruzVoiceRecorder(private val context: Context) {
     }
 }
 
-/** Real remote/local voice note player backed by Android `MediaPlayer`. */
-class KruzVoicePlayer {
+/**
+ * Reliable remote/local voice note player backed by Media3 `ExoPlayer`
+ * (supports `.m4a` AAC and `.webm` Opus seamlessly across API 24+).
+ */
+class KruzVoicePlayer(private val appContext: Context? = null) {
     companion object {
         private val activePlayers = java.util.Collections.synchronizedSet(mutableSetOf<KruzVoicePlayer>())
 
@@ -118,24 +121,112 @@ class KruzVoicePlayer {
         }
     }
 
-    private var mp: MediaPlayer? = null
+    private var exo: androidx.media3.exoplayer.ExoPlayer? = null
+    private var lastUrl: String? = null
+    private var currentListener: androidx.media3.common.Player.Listener? = null
     var activeId: String? = null
+        private set
+    var isPlaying: Boolean = false
+        private set
+    var isBuffering: Boolean = false
+        private set
+    var playbackSpeed: Float = 1.0f
         private set
 
     fun play(msgId: String, url: String, onFinished: () -> Unit) {
+        val ctx = appContext
+        if (ctx != null) {
+            // If same voice note is already loaded & paused, resume from current position
+            if (activeId == msgId && exo != null && lastUrl == url) {
+                runCatching {
+                    val player = exo!!
+                    if (player.playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                        player.seekTo(0L)
+                    }
+                    player.playWhenReady = true
+                    player.play()
+                    isPlaying = true
+                    return
+                }
+            }
+            stop()
+            activeId = msgId
+            lastUrl = url
+            activePlayers.add(this)
+            runCatching {
+                val audioAttrs = androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_SPEECH)
+                    .build()
+                val player = androidx.media3.exoplayer.ExoPlayer.Builder(ctx)
+                    .setAudioAttributes(audioAttrs, true)
+                    .setHandleAudioBecomingNoisy(true)
+                    .build()
+                val listener = object : androidx.media3.common.Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        isBuffering = playbackState == androidx.media3.common.Player.STATE_BUFFERING
+                        if (playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                            isPlaying = false
+                            isBuffering = false
+                            activeId = null
+                            lastUrl = null
+                            activePlayers.remove(this@KruzVoicePlayer)
+                            onFinished()
+                        }
+                    }
+
+                    override fun onIsPlayingChanged(playing: Boolean) {
+                        isPlaying = playing
+                    }
+
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        isPlaying = false
+                        isBuffering = false
+                        if (activeId == msgId) {
+                            activeId = null
+                            lastUrl = null
+                        }
+                        activePlayers.remove(this@KruzVoicePlayer)
+                        onFinished()
+                    }
+                }
+                currentListener = listener
+                player.addListener(listener)
+                player.setPlaybackSpeed(playbackSpeed)
+                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(url))
+                player.prepare()
+                player.playWhenReady = true
+                isBuffering = true
+                isPlaying = true
+                exo = player
+            }.onFailure {
+                activeId = null
+                lastUrl = null
+                isPlaying = false
+                isBuffering = false
+                activePlayers.remove(this)
+                onFinished()
+            }
+            return
+        }
+
+        // Legacy fallback when constructed without Context
         stop()
         activeId = msgId
+        lastUrl = url
         activePlayers.add(this)
         runCatching {
-            val player = MediaPlayer().apply {
+            val mpFallback = MediaPlayer().apply {
                 setDataSource(url)
-                setOnPreparedListener { it.start() }
+                setOnPreparedListener { it.start(); isPlaying = true }
                 setOnCompletionListener {
+                    isPlaying = false
                     if (activeId == msgId) activeId = null
                     activePlayers.remove(this@KruzVoicePlayer)
                     onFinished()
                 }
                 setOnErrorListener { _, _, _ ->
+                    isPlaying = false
                     if (activeId == msgId) activeId = null
                     activePlayers.remove(this@KruzVoicePlayer)
                     onFinished()
@@ -143,27 +234,92 @@ class KruzVoicePlayer {
                 }
                 prepareAsync()
             }
-            mp = player
+            legacyMp = mpFallback
         }.onFailure {
             activeId = null
+            isPlaying = false
             activePlayers.remove(this)
             onFinished()
         }
     }
 
+    private var legacyMp: MediaPlayer? = null
+
+    fun pause() {
+        runCatching {
+            exo?.pause()
+            legacyMp?.pause()
+        }
+        isPlaying = false
+    }
+
+    fun toggle(msgId: String, url: String, onFinished: () -> Unit): Boolean {
+        return if (activeId == msgId && isPlaying) {
+            pause()
+            false
+        } else {
+            play(msgId, url, onFinished)
+            true
+        }
+    }
+
+    fun seekToFraction(fraction: Float) {
+        val f = fraction.coerceIn(0f, 1f)
+        runCatching {
+            val e = exo
+            if (e != null && e.duration > 0L) {
+                e.seekTo((e.duration * f).toLong())
+                return
+            }
+            val lm = legacyMp
+            if (lm != null && lm.duration > 0) {
+                lm.seekTo((lm.duration * f).toInt())
+            }
+        }
+    }
+
+    fun cycleSpeed(): Float {
+        playbackSpeed = when {
+            playbackSpeed < 1.25f -> 1.5f
+            playbackSpeed < 1.75f -> 2.0f
+            else -> 1.0f
+        }
+        runCatching { exo?.setPlaybackSpeed(playbackSpeed) }
+        return playbackSpeed
+    }
+
+    fun currentPositionMs(): Long = runCatching {
+        exo?.currentPosition?.coerceAtLeast(0L) ?: legacyMp?.currentPosition?.toLong()?.coerceAtLeast(0L) ?: 0L
+    }.getOrDefault(0L)
+
+    fun durationMs(): Long = runCatching {
+        val d = exo?.duration ?: legacyMp?.duration?.toLong() ?: 0L
+        if (d > 0L) d else 0L
+    }.getOrDefault(0L)
+
     fun progress(): Float {
-        val p = mp ?: return 0f
-        return runCatching {
-            if (p.duration <= 0) 0f else (p.currentPosition.toFloat() / p.duration.toFloat()).coerceIn(0f, 1f)
-        }.getOrDefault(0f)
+        val d = durationMs()
+        if (d <= 0L) return 0f
+        return (currentPositionMs().toFloat() / d.toFloat()).coerceIn(0f, 1f)
     }
 
     fun stop() {
         activePlayers.remove(this)
-        runCatching { mp?.stop() }
-        runCatching { mp?.release() }
-        mp = null
+        runCatching {
+            val e = exo
+            currentListener?.let { e?.removeListener(it) }
+            e?.stop()
+            e?.release()
+        }
+        currentListener = null
+        exo = null
+        runCatching { legacyMp?.stop() }
+        runCatching { legacyMp?.release() }
+        legacyMp = null
         activeId = null
+        lastUrl = null
+        isPlaying = false
+        isBuffering = false
     }
 }
 

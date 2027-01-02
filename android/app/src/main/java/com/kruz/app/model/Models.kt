@@ -301,6 +301,7 @@ data class SquadCommentItem(
     val campus: String,
     val timeAgo: String,
     val body: String,
+    val mediaUrl: String? = null,
     val linkPreview: com.kruz.app.ui.components.KruzLinkPreview? = null,
     val score: Int,
     val userVote: Int = 0,
@@ -410,6 +411,7 @@ data class ReelCommentItem(
     @DrawableRes val avatarRes: Int? = null,
     val avatarUrl: String? = null,
     val text: String,
+    val mediaUrl: String? = null,
     val timeAgo: String,
     val likes: Int,
     val liked: Boolean = false,
@@ -1186,7 +1188,7 @@ data class NotificationPrefs(
         "like", "repost", "quote", "story_like", "comment_like" -> likesReposts
         "follow" -> newFollowers
         "contact_joined" -> contactJoined
-        "message", "message_reaction", "pinned_message", "group_join" -> directMessages
+        "message", "message_reaction", "pinned_message", "group_join", "dm_typing" -> directMessages
         "vibe", "call", "missed_call" -> vibeCalls
         "live", "space" -> liveSpaces
         "post", "scheduled_published" -> posts
@@ -1747,3 +1749,37 @@ data class KruzOrgAffiliateItem(
     val verified: Boolean = false,
     val isGov: Boolean = false,
 )
+
+@Immutable
+data class CustomEmojiItem(
+    val id: String,
+    val shortcode: String,
+    val imageUrl: String,
+    val isAnimated: Boolean = false,
+    val isPublic: Boolean = true,
+    val creatorId: String? = null,
+    val creatorHandle: String? = null,
+    val usageCount: Int = 0,
+    val saved: Boolean = false,
+)
+
+@Immutable
+data class KruzGifItem(
+    val id: String,
+    val title: String,
+    val url: String,
+    val previewUrl: String = url,
+    val width: Int = 320,
+    val height: Int = 240,
+    val provider: String = "kruz",
+)
+
+@Immutable
+data class TypingUserInfo(
+    val userId: String,
+    val name: String,
+    val handle: String = "",
+    val avatarUrl: String? = null,
+    val expiresAtMs: Long = System.currentTimeMillis() + 5500L,
+)
+

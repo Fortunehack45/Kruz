@@ -4,6 +4,9 @@ import { LinkPreviewCard } from './LinkPreviewCard';
 import { GamesHubModal } from './GamesHubModal';
 import { GameBoardModal } from './GameBoardModal';
 import { KruzCameraModal } from './KruzCameraModal';
+import { RichText } from './RichText';
+import { EmojiShortcodeSuggestions, GifAndEmojiPicker } from './GifAndEmojiPicker';
+import { activeEmojiShortcodeQuery, insertEmojiToken, trackEmojiUsageInText } from '../services/customEmojiStore';
 import { KRUZ_GAMES, parseGameInviteMarker } from '../games/types';
 import { extractFirstUrl, fetchLinkPreviewClient, shouldAutoFetchPreview, stripPreviewUrlFromText, type LinkPreviewData } from '../utils/linkPreview';
 import {
@@ -63,6 +66,7 @@ import {
   setGroupMemberRole,
   squareDeleteMessage,
   squarePinMessage,
+  triggerDmTypingPush,
   uploadKruzMedia,
   type MessageRequestItem,
 } from '../services/kruzApi';
@@ -250,7 +254,7 @@ interface ChatHubViewProps {
     opts: {
       text: string;
       mediaUrl?: string;
-      mediaType?: 'image' | 'video' | 'audio';
+      mediaType?: 'image' | 'video' | 'audio' | 'gif';
       isVoiceNote?: boolean;
       voiceDuration?: string;
       attachment?: ChatAttachment;
@@ -417,6 +421,11 @@ export function ChatHubView({
   const [inboxActionThread, setInboxActionThread] = useState<ChatThread | null>(null);
   const msgRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
+  const [voicePausedId, setVoicePausedId] = useState<string | null>(null);
+  const [voiceProgress, setVoiceProgress] = useState(0);
+  const [voiceElapsedSec, setVoiceElapsedSec] = useState(0);
+  const [voiceSpeed, setVoiceSpeed] = useState<1 | 1.5 | 2>(1);
+  const [gifEmojiTab, setGifEmojiTab] = useState<'gif' | 'custom' | 'emoji' | null>(null);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recSecs, setRecSecs] = useState(0);
   const [uploadingMedia, setUploadingMedia] = useState(false);
@@ -685,6 +694,163 @@ export function ChatHubView({
     onMarkRead(openThreadId);
   }, [openThreadId, activeMessages.length]);
 
+  // ─── WHATSAPP-STYLE TYPING INDICATOR + SNAPCHAT DM-ONLY TYPING PUSH ─────────
+  type TypingPeer = { userId: string; name: string; handle: string; avatarUrl?: string; expiresAt: number };
+  const [typingPeers, setTypingPeers] = useState<TypingPeer[]>([]);
+  const typingChannelRef = useRef<any>(null);
+  const lastTypingEmitRef = useRef<number>(0);
+  const typingIdleTimerRef = useRef<number | null>(null);
+  const isLocallyTypingRef = useRef<boolean>(false);
+  const lastDmPushAtRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    setTypingPeers([]);
+    isLocallyTypingRef.current = false;
+    lastTypingEmitRef.current = 0;
+    if (typingIdleTimerRef.current !== null) {
+      window.clearTimeout(typingIdleTimerRef.current);
+      typingIdleTimerRef.current = null;
+    }
+    if (!openThreadId || !authUserId) {
+      typingChannelRef.current = null;
+      return;
+    }
+    const ch = supabase
+      .channel(`kruz-typing-${openThreadId}`, {
+        config: { broadcast: { self: false } },
+      })
+      .on('broadcast', { event: 'typing' }, ({ payload }: { payload: any }) => {
+        const uid = String(payload?.user_id || '').trim();
+        if (!uid || uid === authUserId) return;
+        const isTyping = Boolean(payload?.is_typing);
+        setTypingPeers((prev) => {
+          const rest = prev.filter((p) => p.userId !== uid);
+          if (!isTyping) return rest;
+          return [
+            ...rest,
+            {
+              userId: uid,
+              name: String(payload?.name || payload?.handle || 'Someone').trim(),
+              handle: String(payload?.handle || '').replace(/^@+/, ''),
+              avatarUrl: payload?.avatar_url ? String(payload.avatar_url) : undefined,
+              expiresAt: Date.now() + 5500,
+            },
+          ];
+        });
+      })
+      .subscribe();
+    typingChannelRef.current = ch;
+
+    const sweep = window.setInterval(() => {
+      const now = Date.now();
+      setTypingPeers((prev) => {
+        const next = prev.filter((p) => p.expiresAt > now);
+        return next.length === prev.length ? prev : next;
+      });
+    }, 1000);
+
+    return () => {
+      window.clearInterval(sweep);
+      if (typingIdleTimerRef.current !== null) {
+        window.clearTimeout(typingIdleTimerRef.current);
+        typingIdleTimerRef.current = null;
+      }
+      if (isLocallyTypingRef.current) {
+        try {
+          ch.send({
+            type: 'broadcast',
+            event: 'typing',
+            payload: { conversation_id: openThreadId, user_id: authUserId, is_typing: false, ts: Date.now() },
+          });
+        } catch { /* ignore */ }
+      }
+      try { void supabase.removeChannel(ch); } catch { /* ignore */ }
+      if (typingChannelRef.current === ch) typingChannelRef.current = null;
+    };
+  }, [openThreadId, authUserId]);
+
+  // Clear typing indicator immediately when a new incoming message arrives
+  useEffect(() => {
+    if (!openThread || openThread.messages.length === 0) return;
+    const last = openThread.messages[openThread.messages.length - 1];
+    if (last.sender === 'them') {
+      const senderKey = String(last.senderName || '').trim().toLowerCase();
+      setTypingPeers((prev) => (senderKey ? prev.filter((p) => p.name.toLowerCase() !== senderKey && p.handle.toLowerCase() !== senderKey) : []));
+      const el = scrollRef.current;
+      if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
+  }, [openThread?.messages.length]);
+
+  useEffect(() => {
+    if (typingPeers.length === 0) return;
+    const el = scrollRef.current;
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 180) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
+  }, [typingPeers.length]);
+
+  const sendTypingStop = () => {
+    if (typingIdleTimerRef.current !== null) {
+      window.clearTimeout(typingIdleTimerRef.current);
+      typingIdleTimerRef.current = null;
+    }
+    if (!isLocallyTypingRef.current) return;
+    isLocallyTypingRef.current = false;
+    lastTypingEmitRef.current = 0;
+    const ch = typingChannelRef.current;
+    if (ch && openThreadId && authUserId) {
+      try {
+        void ch.send({
+          type: 'broadcast',
+          event: 'typing',
+          payload: { conversation_id: openThreadId, user_id: authUserId, is_typing: false, ts: Date.now() },
+        });
+      } catch { /* ignore */ }
+    }
+  };
+
+  const notifyTypingActivity = (nextText: string) => {
+    if (!openThread || !authUserId) return;
+    if (!nextText.trim()) {
+      sendTypingStop();
+      return;
+    }
+    const now = Date.now();
+    const wasIdle = !isLocallyTypingRef.current;
+    isLocallyTypingRef.current = true;
+    const ch = typingChannelRef.current;
+    if (ch && (wasIdle || now - lastTypingEmitRef.current >= 2800)) {
+      lastTypingEmitRef.current = now;
+      try {
+        void ch.send({
+          type: 'broadcast',
+          event: 'typing',
+          payload: {
+            conversation_id: openThread.id,
+            user_id: authUserId,
+            name: currentUserHandle || 'You',
+            handle: currentUserHandle || '',
+            avatar_url: '',
+            is_typing: true,
+            ts: now,
+          },
+        });
+      } catch { /* ignore */ }
+    }
+    // Snapchat-style push-only typing notification: STRICTLY 1:1 DMs only (never groups/global square)
+    if (wasIdle && openThread.type !== 'group' && !openThread.isGlobalSquare) {
+      const lastPush = lastDmPushAtRef.current[openThread.id] || 0;
+      if (now - lastPush >= 30_000) {
+        lastDmPushAtRef.current[openThread.id] = now;
+        void triggerDmTypingPush(openThread.id);
+      }
+    }
+    if (typingIdleTimerRef.current !== null) window.clearTimeout(typingIdleTimerRef.current);
+    typingIdleTimerRef.current = window.setTimeout(() => {
+      sendTypingStop();
+    }, 3500);
+  };
+
   useEffect(() => {
     if (!highlightedMsgId) return;
     const t = window.setTimeout(() => setHighlightedMsgId(null), 1450);
@@ -804,6 +970,7 @@ export function ChatHubView({
     } else if (activeServer && openChannel) {
       onSendServerMessage(activeServer.id, openChannel.id, txt, replyTarget || undefined);
     }
+    sendTypingStop();
     setDraft('');
     setDraftLinkPreview(null);
     setDraftDismissedUrls(new Set());
@@ -1223,8 +1390,16 @@ export function ChatHubView({
   if (openThread || (activeServer && openChannel)) {
     const isDmRoom = Boolean(openThread);
     const roomTitle = openThread ? openThread.name : `#${openChannel!.name}`;
+    const isPeerTyping = Boolean(openThread && typingPeers.length > 0);
+    const typingLabel = typingPeers.length === 1
+      ? `${openThread?.type === 'group' ? `${typingPeers[0].name.split(' ')[0]} is ` : ''}typing...`
+      : typingPeers.length > 1
+        ? `${typingPeers.slice(0, 2).map((p) => p.name.split(' ')[0]).join(', ')} typing...`
+        : '';
     const roomSub = openThread
-      ? (openThread.isGlobalSquare
+      ? (isPeerTyping
+          ? typingLabel
+          : openThread.isGlobalSquare
           ? `${openThread.memberCount || 0} members${openThread.isReadOnly ? ' · Read-only' : (openThread.slowModeSeconds || 0) > 0 ? ` · Slow mode ${formatSlowMode(openThread.slowModeSeconds)}` : ' · Global public chat'}`
           : openThread.type === 'group'
             ? `${openThread.memberCount || 0} members${(openThread.slowModeSeconds || 0) > 0 ? ` · Slow mode ${formatSlowMode(openThread.slowModeSeconds)}` : ''}`
@@ -1272,7 +1447,7 @@ export function ChatHubView({
                   {openThread?.verified && <VerifiedSeal size={13} variant={openThread.avatarShape === 'square' ? 'org' : 'premium'} />}
                   {openThread?.affiliatedOrg && <AffiliateBadge orgName={openThread.affiliatedOrg} avatarUrl={openThread.affiliatedOrgAvatarUrl} size={13.5} />}
                 </div>
-                <div className="kchat-room-sub">{roomSub}</div>
+                <div className={`kchat-room-sub ${isPeerTyping ? 'kruz-typing-sub' : ''}`}>{roomSub}</div>
               </div>
             </button>
           </div>
@@ -1771,34 +1946,120 @@ export function ChatHubView({
                                       className="kchat-voice"
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        if (isPlaying) {
-                                          audioPlayerRef.current?.pause();
-                                          setPlayingVoiceId(null);
-                                        } else if (m.mediaUrl) {
-                                          if (!audioPlayerRef.current) audioPlayerRef.current = new Audio();
-                                          const audio = audioPlayerRef.current;
-                                          audio.src = m.mediaUrl;
-                                          audio.onended = () => setPlayingVoiceId(null);
-                                          audio.play().catch(() => { setPlayingVoiceId(null); onToast?.('Could not play audio'); });
-                                          setPlayingVoiceId(m.id);
-                                        } else {
+                                        if (!m.mediaUrl) {
                                           onToast?.('Audio unavailable');
+                                          return;
                                         }
+                                        if (!audioPlayerRef.current) audioPlayerRef.current = new Audio();
+                                        const audio = audioPlayerRef.current;
+                                        if (playingVoiceId === m.id && !audio.paused) {
+                                          audio.pause();
+                                          setVoicePausedId(m.id);
+                                          return;
+                                        }
+                                        if (voicePausedId === m.id && audio.src === m.mediaUrl) {
+                                          audio.playbackRate = voiceSpeed;
+                                          audio.play().catch(() => { setPlayingVoiceId(null); setVoicePausedId(null); onToast?.('Could not play audio'); });
+                                          setVoicePausedId(null);
+                                          return;
+                                        }
+                                        audio.pause();
+                                        audio.src = m.mediaUrl;
+                                        audio.playbackRate = voiceSpeed;
+                                        audio.ontimeupdate = () => {
+                                          if (audio.duration > 0 && Number.isFinite(audio.duration)) {
+                                            setVoiceProgress(Math.max(0, Math.min(1, audio.currentTime / audio.duration)));
+                                            setVoiceElapsedSec(Math.floor(audio.currentTime));
+                                          }
+                                        };
+                                        audio.onended = () => {
+                                          setPlayingVoiceId(null);
+                                          setVoicePausedId(null);
+                                          setVoiceProgress(0);
+                                          setVoiceElapsedSec(0);
+                                        };
+                                        audio.onerror = () => {
+                                          setPlayingVoiceId(null);
+                                          setVoicePausedId(null);
+                                          onToast?.('Could not play audio');
+                                        };
+                                        setVoiceProgress(0);
+                                        setVoiceElapsedSec(0);
+                                        setVoicePausedId(null);
+                                        setPlayingVoiceId(m.id);
+                                        audio.play().catch(() => {
+                                          setPlayingVoiceId(null);
+                                          setVoicePausedId(null);
+                                          onToast?.('Could not play audio');
+                                        });
                                       }}
                                     >
                                       <span className={`kchat-voice-btn ${isMine ? 'mine' : ''}`}>
-                                        {isPlaying ? <Pause size={12} weight="fill" /> : <Play size={12} weight="fill" />}
+                                        {isPlaying && voicePausedId !== m.id ? <Pause size={12} weight="fill" /> : <Play size={12} weight="fill" />}
                                       </span>
                                       <div className="kchat-voice-bars">
-                                        {VOICE_BARS.map((h, bi) => (
-                                          <span
-                                            key={bi}
-                                            className={`kchat-voice-bar ${bi < (isPlaying ? 8 : 4) ? 'active' : ''} ${isMine ? 'mine' : ''}`}
-                                            style={{ height: `${Math.round(h * 0.22)}px` }}
-                                          />
-                                        ))}
+                                        {VOICE_BARS.map((h, bi) => {
+                                          const activeBars = isPlaying ? Math.max(1, Math.round(VOICE_BARS.length * voiceProgress)) : 0;
+                                          return (
+                                            <span
+                                              key={bi}
+                                              onClick={(e) => {
+                                                if (playingVoiceId !== m.id || !audioPlayerRef.current?.duration) return;
+                                                e.stopPropagation();
+                                                const frac = (bi + 0.5) / VOICE_BARS.length;
+                                                audioPlayerRef.current.currentTime = frac * audioPlayerRef.current.duration;
+                                                setVoiceProgress(frac);
+                                              }}
+                                              className={`kchat-voice-bar ${bi < activeBars ? 'active' : ''} ${isMine ? 'mine' : ''}`}
+                                              style={{ height: `${Math.round(h * 0.22)}px`, cursor: isPlaying ? 'pointer' : 'default' }}
+                                            />
+                                          );
+                                        })}
                                       </div>
-                                      <span className="kchat-voice-dur">{m.voiceDuration || '0:05'}</span>
+                                      <span className="kchat-voice-dur">
+                                        {isPlaying
+                                          ? `${Math.floor(voiceElapsedSec / 60)}:${String(voiceElapsedSec % 60).padStart(2, '0')}`
+                                          : (m.voiceDuration || '0:05')}
+                                      </span>
+                                      {isPlaying && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            const next = voiceSpeed === 1 ? 1.5 : voiceSpeed === 1.5 ? 2 : 1;
+                                            setVoiceSpeed(next);
+                                            if (audioPlayerRef.current) audioPlayerRef.current.playbackRate = next;
+                                          }}
+                                          style={{
+                                            fontSize: 10,
+                                            fontWeight: 800,
+                                            padding: '2px 5px',
+                                            borderRadius: 99,
+                                            background: isMine ? 'rgba(255,255,255,0.22)' : 'var(--bg-card)',
+                                            color: isMine ? '#FFFFFF' : 'var(--ink-primary)',
+                                          }}
+                                        >
+                                          {voiceSpeed}x
+                                        </button>
+                                      )}
+                                    </div>
+                                  ) : (m.mediaType === 'gif' || (m.mediaType === 'image' && Boolean(m.mediaUrl && /\.gif(\?|$)/i.test(m.mediaUrl)))) && m.mediaUrl ? (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                      <div style={{ position: 'relative', borderRadius: 12, overflow: 'hidden', maxWidth: 230, background: 'rgba(0,0,0,0.2)' }}>
+                                        <img
+                                          src={m.mediaUrl}
+                                          alt="GIF"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            onOpenMedia?.([{ url: m.mediaUrl!, type: 'image' }], 0, { authorName, authorHandle: '', caption: displayText });
+                                          }}
+                                          style={{ maxWidth: 230, maxHeight: 240, width: '100%', height: 'auto', objectFit: 'contain', display: 'block', cursor: 'pointer' }}
+                                        />
+                                        <span style={{ position: 'absolute', left: 6, bottom: 6, background: 'rgba(10,11,14,0.72)', color: '#FFFFFF', fontSize: 9.5, fontWeight: 800, padding: '2px 5px', borderRadius: 5 }}>
+                                          GIF
+                                        </span>
+                                      </div>
+                                      {displayText && <RichText text={displayText} jumboIfEmojiOnly />}
                                     </div>
                                   ) : m.mediaType === 'image' && m.mediaUrl ? (
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1811,7 +2072,7 @@ export function ChatHubView({
                                         }}
                                         style={{ width: 220, maxHeight: 260, objectFit: 'cover', borderRadius: 12, cursor: 'pointer' }}
                                       />
-                                      {displayText && <span>{displayText}</span>}
+                                      {displayText && <RichText text={displayText} jumboIfEmojiOnly />}
                                     </div>
                                   ) : m.mediaType === 'video' && m.mediaUrl ? (
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1942,7 +2203,7 @@ export function ChatHubView({
                                     const msgBody = m.linkPreview ? stripPreviewUrlFromText(rawMsgText, m.linkPreview) : rawMsgText;
                                     return (
                                       <span style={{ display: 'flex', flexDirection: 'column', gap: msgBody ? 4 : 0 }}>
-                                        {msgBody ? <span>{msgBody}</span> : null}
+                                        {msgBody ? <RichText text={msgBody} jumboIfEmojiOnly /> : null}
                                         {m.linkPreview && (
                                           <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 260, textAlign: 'left' }}>
                                             <LinkPreviewCard preview={m.linkPreview} onOpen={onOpenUrl} compact />
@@ -1975,7 +2236,7 @@ export function ChatHubView({
                                       }
                                     }}
                                   >
-                                    <span>{rx.emoji}</span>
+                                    <span><RichText text={rx.emoji} /></span>
                                     <strong>{count}</strong>
                                   </button>
                                 );
@@ -2066,6 +2327,37 @@ export function ChatHubView({
                 </div>
               );
             })}
+            {openThread && typingPeers.length > 0 && (
+              <div className="kruz-typing-row" role="status" aria-live="polite" aria-label={typingLabel}>
+                <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                  {typingPeers.slice(0, 3).map((tp, idx) => (
+                    <span key={tp.userId} style={{ marginLeft: idx === 0 ? 0 : -8, display: 'inline-flex', borderRadius: '50%', border: '1.5px solid var(--bg-canvas)' }}>
+                      <Avatar
+                        initials={(tp.name || tp.handle || 'K').slice(0, 2).toUpperCase()}
+                        color="#2E323B"
+                        src={tp.avatarUrl || (openThread.type !== 'group' ? openThread.avatarUrl : undefined)}
+                        shape="circle"
+                        size={24}
+                      />
+                    </span>
+                  ))}
+                </div>
+                <div className="kruz-typing-stack">
+                  {openThread.type === 'group' && (
+                    <span className="kruz-typing-label">
+                      {typingPeers.length === 1
+                        ? typingPeers[0].name.split(' ')[0]
+                        : `${typingPeers.slice(0, 2).map((p) => p.name.split(' ')[0]).join(', ')}`}
+                    </span>
+                  )}
+                  <div className="kruz-typing-bubble">
+                    <span className="kruz-typing-dot" />
+                    <span className="kruz-typing-dot" />
+                    <span className="kruz-typing-dot" />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
           <div className="kchat-top-fade" aria-hidden="true" />
           {showScrollDown && (
@@ -2574,7 +2866,11 @@ export function ChatHubView({
                       : `Message #${openChannel!.name}`
               }
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setDraft(next);
+                notifyTypingActivity(next);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   if (slowModeActiveForMe) {
@@ -2591,11 +2887,59 @@ export function ChatHubView({
                 {slowModeLeft}s
               </span>
             )}
+            {(() => {
+              const scq = activeEmojiShortcodeQuery(draft);
+              return scq ? (
+                <EmojiShortcodeSuggestions
+                  query={scq}
+                  onSelect={(em) => setDraft((d) => insertEmojiToken(d, em))}
+                />
+              ) : null;
+            })()}
+            {gifEmojiTab && openThread && (
+              <GifAndEmojiPicker
+                initialTab={gifEmojiTab}
+                allowGif={true}
+                onSelectGif={(gif) => {
+                  onSendRichMessage?.(openThread.id, {
+                    text: draft.trim(),
+                    mediaUrl: gif.url,
+                    mediaType: 'gif',
+                  });
+                  if (draft.trim()) trackEmojiUsageInText(draft);
+                  setDraft('');
+                  setGifEmojiTab(null);
+                }}
+                onSelectEmoji={(emText) => {
+                  setDraft((d) => d + emText);
+                  setGifEmojiTab(null);
+                }}
+                onClose={() => setGifEmojiTab(null)}
+                onToast={onToast}
+              />
+            )}
             <button
               type="button"
-              onClick={() => { setShowEmoji((v) => !v); setShowAttach(false); }}
+              onClick={() => { setGifEmojiTab('gif'); setShowAttach(false); setShowEmoji(false); }}
+              aria-label="Send GIF"
+              style={{
+                fontSize: 10.5,
+                fontWeight: 800,
+                padding: '3px 6px',
+                borderRadius: 6,
+                background: 'var(--bg-card)',
+                color: 'var(--ink-secondary)',
+                marginRight: 4,
+                letterSpacing: '0.03em',
+              }}
+            >
+              GIF
+            </button>
+            <button
+              type="button"
+              onClick={() => { setGifEmojiTab('custom'); setShowAttach(false); setShowEmoji(false); }}
               aria-label="Emoji"
-              style={{ color: showEmoji ? 'var(--brand)' : 'var(--ink-secondary)', display: 'inline-flex' }}
+              style={{ color: gifEmojiTab ? 'var(--brand)' : 'var(--ink-secondary)', display: 'inline-flex' }}
             >
               <Smiley size={20} />
             </button>
@@ -2619,7 +2963,7 @@ export function ChatHubView({
         )}
 
         {showPinnedSheet && openThread && (
-          <div className="sheet-backdrop" style={{ zIndex: 130 }} onClick={() => setShowPinnedSheet(false)}>
+          <div className="sheet-backdrop" style={{ zIndex: 260 }} onClick={() => setShowPinnedSheet(false)}>
             <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 16px calc(18px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '72vh' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 16.5 }}>
@@ -2656,7 +3000,7 @@ export function ChatHubView({
         )}
 
         {seenByMsg && (
-          <div className="sheet-backdrop" style={{ zIndex: 130 }} onClick={() => setSeenByMsg(null)}>
+          <div className="sheet-backdrop" style={{ zIndex: 260 }} onClick={() => setSeenByMsg(null)}>
             <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 16px calc(18px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', gap: 12, maxHeight: '72vh' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <strong style={{ fontSize: 17 }}>Message info</strong>
@@ -2801,7 +3145,7 @@ export function ChatHubView({
       </div>
 
       {showNewSheet && (
-        <div className="sheet-backdrop" style={{ zIndex: 110 }} onClick={() => setShowNewSheet(false)}>
+        <div className="sheet-backdrop" style={{ zIndex: 260 }} onClick={() => setShowNewSheet(false)}>
           <div className="sheet-panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }} onClick={(e) => e.stopPropagation()}>
             <strong style={{ fontSize: 18 }}>New message</strong>
             <button
@@ -2835,7 +3179,7 @@ export function ChatHubView({
       )}
 
       {showJoinSheet && (
-        <div className="sheet-backdrop" style={{ zIndex: 110 }} onClick={() => setShowJoinSheet(false)}>
+        <div className="sheet-backdrop" style={{ zIndex: 260 }} onClick={() => setShowJoinSheet(false)}>
           <div className="sheet-panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }} onClick={(e) => e.stopPropagation()}>
             <strong style={{ fontSize: 18 }}>Join a group chat</strong>
             <div style={{ display: 'flex', gap: 8 }}>
@@ -3231,7 +3575,7 @@ export function ChatHubView({
       ) : null}
 
       {inboxActionThread && (
-        <div className="sheet-backdrop" style={{ zIndex: 130 }} onClick={() => setInboxActionThread(null)}>
+        <div className="sheet-backdrop" style={{ zIndex: 260 }} onClick={() => setInboxActionThread(null)}>
           <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 16px calc(20px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
               <Avatar initials={inboxActionThread.initials} color={inboxActionThread.accentColor} src={inboxActionThread.avatarUrl} shape={inboxActionThread.avatarShape} size={38} />

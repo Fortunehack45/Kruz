@@ -30,6 +30,7 @@ import {
   Plus,
   Repeat,
   ShareFat,
+  Smiley,
   Sparkle,
   Tag,
   Trash,
@@ -41,6 +42,8 @@ import { listCommunityFlairs, listCommunityMembers, nextSquadVote, setCommunityM
 import { Avatar } from './Avatar';
 import { FlairPill, ManageCommunityFlairsModal } from './CommunityFlairModals';
 import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
+import { EmojiShortcodeSuggestions, GifAndEmojiPicker } from './GifAndEmojiPicker';
+import { activeEmojiShortcodeQuery, insertEmojiToken, trackEmojiUsageInText } from '../services/customEmojiStore';
 import { communityShareUrl, nativeShareUrl } from '../services/shareLinks';
 import { AffiliateBadge, KzCoinMark, VerifiedSeal, ViewsGlyph, VoteDownGlyph, VoteUpGlyph } from './Icons';
 import { fmtCompactCount } from '../utils/formatCount';
@@ -96,7 +99,7 @@ interface SquadsViewProps {
   onComposeInCommunity?: (slug: string) => void;
   onVote: (postId: string, direction: 1 | -1) => void;
   onToggleJoin: (postId: string) => void;
-  onAddComment: (postId: string, body: string, anonymousMask: boolean, parentCommentId?: string, linkPreview?: LinkPreviewData | null) => void;
+  onAddComment: (postId: string, body: string, anonymousMask: boolean, parentCommentId?: string, linkPreview?: LinkPreviewData | null, mediaUrl?: string | null) => void;
   onDeleteComment?: (postId: string, commentId: string, body: string) => void;
   onToggleCommentLike?: (postId: string, commentId: string) => void;
   onToggleCommentRepost?: (postId: string, commentId: string) => void;
@@ -325,6 +328,11 @@ function CommentNode({
             {comment.linkPreview && (
               <div style={{ marginTop: 4, marginBottom: 4 }} onClick={(e) => e.stopPropagation()}>
                 <LinkPreviewCard preview={comment.linkPreview} onOpen={onOpenUrl} compact />
+              </div>
+            )}
+            {comment.mediaUrl && (
+              <div className="x-media-frame" style={{ marginTop: 6, marginBottom: 6, maxWidth: 260 }} onClick={(e) => e.stopPropagation()}>
+                <img src={comment.mediaUrl} alt="" style={{ width: '100%', maxHeight: 220, objectFit: 'cover', borderRadius: 12, display: 'block' }} loading="lazy" />
               </div>
             )}
             <div className="k-comment-actions-left" style={{ flexWrap: 'wrap', gap: 12 }}>
@@ -654,6 +662,8 @@ export function SquadsView({
   const [showFeedSortMenu, setShowFeedSortMenu] = useState(false);
   const [query, setQuery] = useState('');
   const [commentText, setCommentText] = useState('');
+  const [commentMediaUrl, setCommentMediaUrl] = useState<string | null>(null);
+  const [commentGifEmojiTab, setCommentGifEmojiTab] = useState<'gif' | 'custom' | 'emoji' | null>(null);
   const [commentLinkPreview, setCommentLinkPreview] = useState<LinkPreviewData | null>(null);
   const [commentFetchingPreview, setCommentFetchingPreview] = useState(false);
   const [commentDismissedUrls, setCommentDismissedUrls] = useState<Set<string>>(() => new Set());
@@ -916,9 +926,11 @@ export function SquadsView({
   const activePost = posts.find((p) => p.id === openPostId) || null;
 
   const submitComment = () => {
-    if (!activePost || !commentText.trim()) return;
-    onAddComment(activePost.id, commentText.trim(), useMask, replyTarget?.id, commentLinkPreview);
+    if (!activePost || (!commentText.trim() && !commentMediaUrl)) return;
+    if (commentText.trim()) trackEmojiUsageInText(commentText);
+    onAddComment(activePost.id, commentText.trim(), useMask, replyTarget?.id, commentLinkPreview, commentMediaUrl);
     setCommentText('');
+    setCommentMediaUrl(null);
     setCommentLinkPreview(null);
     setCommentDismissedUrls(new Set());
     setReplyTarget(null);
@@ -1387,6 +1399,19 @@ export function SquadsView({
               </button>
             </div>
           )}
+          {commentMediaUrl && (
+            <div style={{ position: 'relative', display: 'inline-flex', width: 'fit-content', marginBottom: 4 }}>
+              <img src={commentMediaUrl} alt="" style={{ height: 58, borderRadius: 10, objectFit: 'cover' }} />
+              <button
+                type="button"
+                onClick={() => setCommentMediaUrl(null)}
+                style={{ position: 'absolute', top: 4, right: 4, width: 20, height: 20, borderRadius: '50%', background: 'rgba(0,0,0,0.76)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                aria-label="Remove GIF"
+              >
+                <X size={12} weight="bold" />
+              </button>
+            </div>
+          )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
               className="icon-btn"
@@ -1420,17 +1445,57 @@ export function SquadsView({
               >
                 <At size={17} />
               </button>
+              <button
+                type="button"
+                onClick={() => setCommentGifEmojiTab((v) => (v === 'gif' ? null : 'gif'))}
+                aria-label="Send GIF"
+                style={{ color: commentGifEmojiTab === 'gif' ? 'var(--brand)' : 'var(--ink-secondary)', display: 'inline-flex', alignItems: 'center', fontSize: 10, fontWeight: 800, padding: '2px 4px', borderRadius: 4, border: '1px solid currentColor', lineHeight: 1 }}
+              >
+                GIF
+              </button>
+              <button
+                type="button"
+                onClick={() => setCommentGifEmojiTab((v) => (v === 'custom' ? null : 'custom'))}
+                aria-label="Custom emojis"
+                style={{ color: commentGifEmojiTab === 'custom' || commentGifEmojiTab === 'emoji' ? 'var(--brand)' : 'var(--ink-secondary)', display: 'inline-flex' }}
+              >
+                <Smiley size={17} weight={commentGifEmojiTab === 'custom' || commentGifEmojiTab === 'emoji' ? 'fill' : 'regular'} />
+              </button>
             </div>
             <button
               type="button"
-              disabled={!commentText.trim()}
+              disabled={!commentText.trim() && !commentMediaUrl}
               onClick={submitComment}
-              className={`k-send-circle ${commentText.trim() ? 'active' : ''}`}
+              className={`k-send-circle ${commentText.trim() || commentMediaUrl ? 'active' : ''}`}
               aria-label="Post comment"
             >
               <ArrowUp size={16} weight="bold" />
             </button>
           </div>
+          {(() => {
+            const scq = activeEmojiShortcodeQuery(commentText);
+            return scq ? (
+              <EmojiShortcodeSuggestions
+                query={scq}
+                onSelect={(em) => setCommentText((t) => insertEmojiToken(t, em))}
+              />
+            ) : null;
+          })()}
+          {commentGifEmojiTab && (
+            <GifAndEmojiPicker
+              initialTab={commentGifEmojiTab}
+              allowGif={true}
+              onSelectGif={(gif) => {
+                setCommentMediaUrl(gif.url);
+                setCommentGifEmojiTab(null);
+              }}
+              onSelectEmoji={(emText) => {
+                setCommentText((t) => t + emText);
+                setCommentGifEmojiTab(null);
+              }}
+              onClose={() => setCommentGifEmojiTab(null)}
+            />
+          )}
         </div>
 
         {showSortSheet && (

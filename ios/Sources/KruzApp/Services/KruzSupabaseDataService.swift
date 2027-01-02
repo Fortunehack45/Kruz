@@ -740,6 +740,7 @@ public enum KruzSupabaseDataService {
                 campus: postCampus,
                 timeAgo: relativeTime(from: optStr(c, "created_at")),
                 body: optStr(c, "body") ?? "",
+                mediaUrl: optStr(c, "media_url"),
                 linkPreview: KruzLinkPreviewData.fromJSON(c["link_preview_json"] as? [String: Any]),
                 score: optInt(c, "likes_count"),
                 reposts: optInt(c, "reposts_count"),
@@ -804,6 +805,7 @@ public enum KruzSupabaseDataService {
                 isSquareAvatar: !cAnon && cTier.isOrg && (optStr(ca, "avatar_shape") ?? "square").lowercased() == "square",
                 accentHex: cAnon ? 0x2C2C32 : 0x2E323B,
                 text: optStr(c, "body") ?? "",
+                mediaUrl: optStr(c, "media_url"),
                 timeAgo: relativeTime(from: optStr(c, "created_at")),
                 likes: optInt(c, "likes_count"),
                 reposts: optInt(c, "reposts_count"),
@@ -1327,7 +1329,7 @@ public enum KruzSupabaseDataService {
         let inList = convIds.joined(separator: ",")
         async let convsReq = client.fetchTable("conversations", query: "select=id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,is_global_square,slow_mode_seconds,is_read_only,members_count,created_by&id=in.(\(inList))")
         async let membersReq = client.fetchTable("conversation_members", query: "select=conversation_id,user_id,role&conversation_id=in.(\(inList))")
-        async let msgsReq = client.fetchTable("messages", query: "select=id,conversation_id,sender_id,body,media_url,media_type,is_voice_note,voice_duration,attachment,story_reply,reply_to_id,edited_at,unsent_at,status,created_at&conversation_id=in.(\(inList))&order=created_at.asc")
+        async let msgsReq = client.fetchTable("messages", query: "select=id,conversation_id,sender_id,body,media_url,media_type,is_voice_note,voice_duration,attachment,story_reply,reply_to_id,edited_at,unsent_at,status,created_at&conversation_id=in.(\(inList))&order=created_at.desc&limit=500")
         async let pinsReq = client.fetchTable("pinned_messages", query: "select=conversation_id,message_id&conversation_id=in.(\(inList))&order=pinned_at.desc")
 
         let (convs, allMembers, msgs, pins) = await (convsReq, membersReq, msgsReq, pinsReq)
@@ -1354,7 +1356,7 @@ public enum KruzSupabaseDataService {
         }
 
         let memByConv = Dictionary(grouping: memberships, by: { optStr($0, "conversation_id") ?? "" }).compactMapValues { $0.first }
-        let msgsByConv = Dictionary(grouping: msgs, by: { optStr($0, "conversation_id") ?? "" })
+        let msgsByConv = Dictionary(grouping: msgs, by: { optStr($0, "conversation_id") ?? "" }).mapValues { Array($0.reversed()) }
         var pinsByConv: [String: [String]] = [:]
         for p in pins {
             if let cid = optStr(p, "conversation_id"), let mid = optStr(p, "message_id") {

@@ -76,6 +76,7 @@ import {
   findThreadRootForPost,
   mapSpaceRow,
   markConversationRead,
+  fetchConversationMessages,
   markConversationUnread,
   markNotificationsReadWeb,
   publishScheduledPostNow,
@@ -1422,24 +1423,73 @@ export function App() {
           const msgId = String(row.id || `rt-${Date.now()}`);
           const textBody = String(row.body || '');
           const mediaUrl = row.media_url ? String(row.media_url) : undefined;
-          const rawMediaType = row.media_type ? String(row.media_type) : undefined;
-          const mediaType = rawMediaType === 'image' || rawMediaType === 'video' ? rawMediaType : undefined;
-          const isVoiceNote = rawMediaType === 'voice';
-          const att = row.attachment_json && typeof row.attachment_json === 'object' ? row.attachment_json : undefined;
+          const rawMediaType = row.media_type ? String(row.media_type).toLowerCase() : undefined;
+          const isVoiceNote = Boolean(row.is_voice_note) || rawMediaType === 'audio' || rawMediaType === 'voice';
+          const mediaType =
+            rawMediaType === 'image' || rawMediaType === 'video' || rawMediaType === 'audio' || rawMediaType === 'gif'
+              ? (rawMediaType as 'image' | 'video' | 'audio' | 'gif')
+              : undefined;
+          const att =
+            row.attachment && typeof row.attachment === 'object'
+              ? row.attachment
+              : row.attachment_json && typeof row.attachment_json === 'object'
+                ? row.attachment_json
+                : undefined;
+          const srRaw = row.story_reply && typeof row.story_reply === 'object' ? row.story_reply : null;
+          const storyReply = srRaw
+            ? {
+                storyId: String(srRaw.story_id || srRaw.storyId || ''),
+                authorName: String(srRaw.author_name || srRaw.authorName || ''),
+                authorHandle: String(srRaw.author_handle || srRaw.authorHandle || ''),
+                slideType: (srRaw.slide_type || srRaw.slideType || 'photo') as 'photo' | 'video' | 'text',
+                mediaUrl: srRaw.media_url || srRaw.mediaUrl || undefined,
+                caption: srRaw.caption || '',
+                textOverlay: srRaw.text_overlay || srRaw.textOverlay || '',
+                bgHexStart: srRaw.bg_hex_start || srRaw.bgHexStart || '#141720',
+                bgHexEnd: srRaw.bg_hex_end || srRaw.bgHexEnd || '#281816',
+              }
+            : undefined;
           const preview = isVoiceNote
             ? 'Voice note'
-            : mediaType === 'image'
-              ? 'Photo'
-              : mediaType === 'video'
-                ? 'Video'
-                : textBody || 'New message';
+            : mediaType === 'gif'
+              ? 'GIF'
+              : mediaType === 'image'
+                ? 'Photo'
+                : mediaType === 'video'
+                  ? 'Video'
+                  : textBody || 'New message';
+          const dbStatus = (row.status === 'seen' || row.status === 'delivered' || row.status === 'sent' ? row.status : 'sent') as 'sent' | 'delivered' | 'seen';
+          const rowCreatedIso = row.created_at ? String(row.created_at) : new Date().toISOString();
+          const rowTime = row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'now';
           setThreads((prev) =>
             prev.map((t) => {
               if (t.id !== convId) return t;
               if (t.messages.some((m) => m.id === msgId)) return t;
-              if (isMe && t.messages.some((m) => m.sender === 'me' && m.id.startsWith('m-') && m.text === textBody)) {
-                return t;
+              if (isMe) {
+                const optIdx = t.messages.findIndex(
+                  (m) => m.sender === 'me' && m.id.startsWith('m-') && m.text === textBody && Boolean(m.isVoiceNote) === isVoiceNote,
+                );
+                if (optIdx >= 0) {
+                  const patched = t.messages.slice();
+                  patched[optIdx] = {
+                    ...patched[optIdx],
+                    id: msgId,
+                    createdAtIso: rowCreatedIso,
+                    mediaUrl: mediaUrl || patched[optIdx].mediaUrl,
+                    status: dbStatus,
+                  };
+                  return { ...t, messages: patched };
+                }
               }
+              const replyToId = row.reply_to_id ? String(row.reply_to_id) : '';
+              const rTarget = replyToId ? t.messages.find((m) => m.id === replyToId) : undefined;
+              const replyTo = rTarget
+                ? {
+                    author: rTarget.sender === 'me' ? 'You' : rTarget.senderName || t.name,
+                    text: rTarget.text || (rTarget.isVoiceNote ? 'Voice note' : rTarget.mediaType === 'gif' ? 'GIF' : 'Message'),
+                    messageId: rTarget.id,
+                  }
+                : undefined;
               return {
                 ...t,
                 subtitle: preview,
@@ -1450,18 +1500,53 @@ export function App() {
                   {
                     id: msgId,
                     sender: isMe ? 'me' : 'them',
+                    senderId,
                     senderName: isMe ? user.name : t.name,
                     text: textBody,
-                    time: row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'now',
+                    time: rowTime,
+                    createdAtIso: rowCreatedIso,
                     mediaUrl,
                     mediaType,
                     linkPreview: normalizeLinkPreview(row.link_preview_json),
                     isVoiceNote,
                     voiceDuration: row.voice_duration ? String(row.voice_duration) : undefined,
                     attachment: att,
-                    status: isMe ? ('sent' as const) : ('seen' as const),
+                    storyReply,
+                    replyTo,
+                    status: dbStatus,
                   },
                 ],
+              };
+            }),
+          );
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'messages' },
+        (payload) => {
+          const row = payload.new as Record<string, any> | undefined;
+          if (!row?.id || !row?.conversation_id) return;
+          const convId = String(row.conversation_id);
+          const msgId = String(row.id);
+          const unsent = Boolean(row.unsent_at);
+          const nextStatus = (row.status === 'seen' || row.status === 'delivered' || row.status === 'sent' ? row.status : undefined) as 'sent' | 'delivered' | 'seen' | undefined;
+          setThreads((prev) =>
+            prev.map((t) => {
+              if (t.id !== convId) return t;
+              if (!t.messages.some((m) => m.id === msgId)) return t;
+              return {
+                ...t,
+                messages: t.messages.map((m) => {
+                  if (m.id !== msgId) return m;
+                  return {
+                    ...m,
+                    text: unsent ? '' : (row.body !== undefined ? String(row.body || '') : m.text),
+                    edited: Boolean(row.edited_at) || m.edited,
+                    unsent: unsent || m.unsent,
+                    status: nextStatus || m.status,
+                  };
+                }),
               };
             }),
           );
@@ -4217,7 +4302,7 @@ export function App() {
                     const target = squadPosts.find((p) => p.id === id);
                     if (target) void toggleJoinCommunityBySlug(target.community);
                   }}
-                  onAddComment={(id, body, mask, parentCommentId, linkPreview) => {
+                  onAddComment={(id, body, mask, parentCommentId, linkPreview, mediaUrl) => {
                     const tempId = `sc-${Date.now()}`;
                     const isOrg = Boolean(user.subscriptionTier?.startsWith('org_') || user.avatarShape === 'square');
                     const newComment: SquadComment = {
@@ -4234,6 +4319,7 @@ export function App() {
                       campus,
                       timeAgo: 'now',
                       body,
+                      mediaUrl: mediaUrl || undefined,
                       linkPreview: linkPreview ?? null,
                       score: 1,
                       anonymousMask: mask,
@@ -4270,7 +4356,7 @@ export function App() {
                     if (authUserId && isUuid(id)) {
                       const mappedParent = parentCommentId ? (tempToRealCommentIdRef.current.get(parentCommentId) || parentCommentId) : null;
                       const resolvedParent = mappedParent && isUuid(mappedParent) ? mappedParent : null;
-                      void insertComment(id, authUserId, body, resolvedParent, mask, null, linkPreview).then((res) => {
+                      void insertComment(id, authUserId, body, resolvedParent, mask, mediaUrl || null, linkPreview).then((res) => {
                         if (res?.id) {
                           tempToRealCommentIdRef.current.set(tempId, res.id);
                           setSquadPosts((prev) =>
@@ -4601,7 +4687,7 @@ export function App() {
                       }
                     }
                   }}
-                  onAddComment={(id, text, parentCommentId, anonymousMask) => {
+                  onAddComment={(id, text, parentCommentId, anonymousMask, mediaUrl) => {
                     const useAnon = Boolean(anonymousMask);
                     const tempId = `rc-${Date.now()}`;
                     const targetReel = reels.find((r) => r.id === id);
@@ -4625,6 +4711,7 @@ export function App() {
                           affiliatedOrg: useAnon ? undefined : user.affiliatedOrg,
                           affiliatedOrgAvatarUrl: useAnon ? undefined : user.affiliatedOrgAvatarUrl,
                           text,
+                          mediaUrl: mediaUrl || undefined,
                           timeAgo: 'now',
                           likes: 0,
                           isCreator: !useAnon && r.creator.handle === user.handle,
@@ -4642,7 +4729,7 @@ export function App() {
                     if (authUserId && isUuid(id)) {
                       const mappedParent = normalizedParentId ? (tempToRealCommentIdRef.current.get(normalizedParentId) || normalizedParentId) : null;
                       const resolvedParent = mappedParent && isUuid(mappedParent) ? mappedParent : null;
-                      void insertComment(id, authUserId, text, resolvedParent, useAnon).then((res) => {
+                      void insertComment(id, authUserId, text, resolvedParent, useAnon, mediaUrl || null).then((res) => {
                         if (res?.id) {
                           tempToRealCommentIdRef.current.set(tempId, res.id);
                           setReels((prev) =>
@@ -5174,7 +5261,7 @@ export function App() {
                           : t,
                       ),
                     );
-                    if (targetThread?.online) {
+                    if (!authUserId && targetThread?.online) {
                       const t1 = window.setTimeout(() => {
                         setThreads((prev) =>
                           prev.map((t) =>
@@ -5297,7 +5384,68 @@ export function App() {
                   }
                   onMarkRead={(threadId) => {
                     setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, unread: 0 } : t)));
-                    if (authUserId && isUuid(threadId)) void markConversationRead(threadId, authUserId);
+                    if (authUserId && isUuid(threadId)) {
+                      void markConversationRead(threadId, authUserId);
+                      void fetchConversationMessages(threadId, 60).then((rows) => {
+                        if (!rows.length) return;
+                        setThreads((prev) =>
+                          prev.map((t) => {
+                            if (t.id !== threadId) return t;
+                            const existingById = new Map(t.messages.map((m) => [m.id, m]));
+                            let changed = false;
+                            const nextMsgs = t.messages.slice();
+                            for (const r of rows) {
+                              const rid = String(r.id || '');
+                              if (!rid) continue;
+                              const unsent = Boolean(r.unsent_at);
+                              const status = (r.status === 'seen' || r.status === 'delivered' || r.status === 'sent' ? r.status : 'sent') as 'sent' | 'delivered' | 'seen';
+                              const prevM = existingById.get(rid);
+                              if (prevM) {
+                                if (prevM.status !== status || prevM.unsent !== unsent || (r.edited_at && !prevM.edited)) {
+                                  const idx = nextMsgs.findIndex((x) => x.id === rid);
+                                  if (idx >= 0) {
+                                    nextMsgs[idx] = {
+                                      ...nextMsgs[idx],
+                                      text: unsent ? '' : String(r.body ?? nextMsgs[idx].text),
+                                      edited: Boolean(r.edited_at) || nextMsgs[idx].edited,
+                                      unsent,
+                                      status,
+                                    };
+                                    changed = true;
+                                  }
+                                }
+                              } else {
+                                const isMe = String(r.sender_id || '') === authUserId;
+                                const rawMt = r.media_type ? String(r.media_type).toLowerCase() : undefined;
+                                const isVn = Boolean(r.is_voice_note) || rawMt === 'audio' || rawMt === 'voice';
+                                const mt = rawMt === 'image' || rawMt === 'video' || rawMt === 'audio' || rawMt === 'gif' ? (rawMt as 'image' | 'video' | 'audio' | 'gif') : undefined;
+                                nextMsgs.push({
+                                  id: rid,
+                                  sender: isMe ? 'me' : 'them',
+                                  senderId: String(r.sender_id || ''),
+                                  senderName: isMe ? user.name : t.name,
+                                  text: unsent ? '' : String(r.body || ''),
+                                  time: r.created_at ? new Date(r.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'now',
+                                  createdAtIso: r.created_at ? String(r.created_at) : undefined,
+                                  mediaUrl: r.media_url ? String(r.media_url) : undefined,
+                                  mediaType: mt,
+                                  isVoiceNote: isVn,
+                                  voiceDuration: r.voice_duration ? String(r.voice_duration) : undefined,
+                                  attachment: r.attachment && typeof r.attachment === 'object' ? r.attachment : undefined,
+                                  edited: Boolean(r.edited_at),
+                                  unsent,
+                                  status,
+                                });
+                                changed = true;
+                              }
+                            }
+                            if (!changed) return t;
+                            nextMsgs.sort((a, b) => (a.createdAtIso || '').localeCompare(b.createdAtIso || ''));
+                            return { ...t, messages: nextMsgs };
+                          }),
+                        );
+                      });
+                    }
                   }}
                   onMarkUnread={(threadId) => {
                     setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, unread: Math.max(t.unread, 1) } : t)));

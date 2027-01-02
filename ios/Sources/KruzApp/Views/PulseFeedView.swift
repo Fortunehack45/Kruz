@@ -1070,7 +1070,26 @@ struct PulseFeedView: View {
                 }
                 let replyBodyText = reply.linkPreview != nil ? kruzStripPreviewURL(from: reply.body, previewUrl: reply.linkPreview?.url) : reply.body
                 if !replyBodyText.isEmpty {
-                    Text(replyBodyText).font(.system(size: 14.5)).foregroundColor(palette.inkPrimary)
+                    KruzRichEmojiText(text: replyBodyText, fontSize: 14.5, color: palette.inkPrimary)
+                }
+                if !reply.mediaItems.isEmpty {
+                    VStack(spacing: 6) {
+                        ForEach(reply.mediaItems) { mi in
+                            if let u = mi.url, !u.isEmpty {
+                                if u.lowercased().contains(".gif") || u.lowercased().contains("giphy") || u.lowercased().contains("klipy") {
+                                    #if canImport(UIKit)
+                                    KruzAnimatedGifView(urlString: u, contentMode: .scaleAspectFill)
+                                        .frame(maxWidth: .infinity, maxHeight: 220)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                                    #else
+                                    KruzMediaFrame(urlString: u, isVideo: false)
+                                    #endif
+                                } else {
+                                    KruzMediaFrame(urlString: u, isVideo: mi.isVideo)
+                                }
+                            }
+                        }
+                    }
                 }
                 if let rlp = reply.linkPreview {
                     KruzLinkPreviewCard(palette: palette, preview: rlp, compact: true)

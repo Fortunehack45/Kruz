@@ -123,9 +123,22 @@ object KruzNotificationHelper {
             .build()
     }
 
+    @Volatile var isAppInForeground: Boolean = false
+    @Volatile var activeForegroundConversationId: String? = null
+
+    fun cancelTypingNotification(context: Context, conversationId: String) {
+        val clean = conversationId.trim()
+        if (clean.isEmpty()) return
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val id = ("typing:$clean").hashCode().let { if (it == 0) 2 else it }
+            nm.cancel(id)
+        }
+    }
+
     fun channelForKind(kind: String): String = when (kind.lowercase()) {
         "call" -> CHANNEL_CALLS
-        "message", "message_reaction", "pinned_message", "group_join" -> CHANNEL_MESSAGES
+        "message", "message_reaction", "pinned_message", "group_join", "dm_typing" -> CHANNEL_MESSAGES
         "verification", "affiliate", "account", "login_alert", "tip", "transfer", "subscribe", "withdrawal", "kz_reward", "market_trade" -> CHANNEL_ACCOUNT
         else -> CHANNEL_SOCIAL
     }
@@ -168,6 +181,11 @@ object KruzNotificationHelper {
     fun notifIdFor(kind: String, data: Map<String, String>): Int {
         val lower = kind.lowercase()
         val recipientUid = firstNonBlank(data["recipient_user_id"], data["user_id"])
+        if (lower == "dm_typing") {
+            val convId = firstNonBlank(data["target_conversation_id"], data["conversation_id"])
+            val h = ("typing:$convId").hashCode()
+            return if (h == 0) 2 else h
+        }
         val baseKey = when {
             lower in setOf("message", "message_reaction", "pinned_message", "group_join") ->
                 firstNonBlank(data["target_conversation_id"], data["conversation_id"])
@@ -675,6 +693,14 @@ object KruzNotificationHelper {
         }
 
         when (kind) {
+            "dm_typing" -> {
+                builder.setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                builder.setTimeoutAfter(12_000L)
+                builder.setOnlyAlertOnce(true)
+                builder.setAutoCancel(true)
+                builder.setContentTitle(rawTitle.ifBlank { "Kruz" })
+                builder.setContentText("is typing...")
+            }
             "message", "message_reaction", "pinned_message", "group_join" -> {
                 val chatTitle = if (isGroupChat) firstNonBlank(data["group_title"], rawTitle) else firstNonBlank(data["sender_name"], rawTitle)
                 val mePerson = Person.Builder().setName("You").setKey("me").build()

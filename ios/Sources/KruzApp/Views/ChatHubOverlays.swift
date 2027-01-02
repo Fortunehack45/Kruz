@@ -202,21 +202,42 @@ struct ChatRichBubbleContent: View {
             }
 
             if message.isVoiceNote {
-                HStack(spacing: 8) {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 16, weight: .bold))
-                    Text("Voice note · \(message.voiceDuration ?? "0:08")")
-                        .font(.system(size: 13.5, weight: .semibold))
-                }
-                .foregroundColor(isMine ? .white : palette.inkPrimary)
+                KruzVoiceNotePlayerView(
+                    mediaUrl: message.mediaUrl,
+                    durationLabel: message.voiceDuration ?? "0:08",
+                    isMine: isMine,
+                    palette: palette
+                )
             }
 
             if let mUrl = message.mediaUrl, !mUrl.isEmpty, !message.isVoiceNote {
-                Button { onOpenMedia(mUrl) } label: {
-                    KruzMediaFrame(urlString: mUrl, isVideo: message.mediaType == "video")
-                        .frame(maxWidth: 220)
+                if message.mediaType == "gif" || mUrl.lowercased().contains(".gif") || mUrl.lowercased().contains("giphy") || mUrl.lowercased().contains("klipy") {
+                    ZStack(alignment: .bottomLeading) {
+                        #if canImport(UIKit)
+                        KruzAnimatedGifView(urlString: mUrl, contentMode: .scaleAspectFill)
+                            .frame(maxWidth: 220, maxHeight: 190)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        #else
+                        KruzMediaFrame(urlString: mUrl, isVideo: false)
+                            .frame(maxWidth: 220)
+                        #endif
+                        Text("GIF")
+                            .font(.system(size: 9, weight: .black))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.black.opacity(0.6))
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .padding(6)
+                    }
+                    .onTapGesture { onOpenMedia(mUrl) }
+                } else {
+                    Button { onOpenMedia(mUrl) } label: {
+                        KruzMediaFrame(urlString: mUrl, isVideo: message.mediaType == "video")
+                            .frame(maxWidth: 220)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
 
             if let att = message.attachment {
@@ -272,15 +293,142 @@ struct ChatRichBubbleContent: View {
                 ? kruzStripPreviewURL(from: message.text, previewUrl: message.linkPreview?.url)
                 : message.text
             if !cleanText.isEmpty {
-                Text(cleanText)
-                    .font(.system(size: 14.5))
-                    .foregroundColor(isMine ? .white : palette.inkPrimary)
+                KruzRichEmojiText(
+                    text: cleanText,
+                    fontSize: 14.5,
+                    color: isMine ? .white : palette.inkPrimary,
+                    jumboIfEmojiOnly: true
+                )
             }
             if let lp = message.linkPreview {
                 KruzLinkPreviewCard(palette: palette, preview: lp, compact: true)
                     .frame(maxWidth: 250)
             }
         }
+    }
+}
+
+private struct KruzVoiceNotePlayerView: View {
+    let mediaUrl: String?
+    let durationLabel: String
+    let isMine: Bool
+    let palette: KruzPalette
+
+    @State private var player: AVPlayer? = nil
+    @State private var isPlaying = false
+    @State private var progress: Double = 0
+    @State private var elapsedSec: Double = 0
+    @State private var speed: Float = 1.0
+    @State private var timeObserver: Any? = nil
+
+    private let bars: [CGFloat] = [0.35, 0.72, 0.48, 0.95, 0.62, 0.85, 0.42, 0.78, 0.56, 0.92, 0.44, 0.68, 0.84, 0.38, 0.74, 0.52]
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button { togglePlayback() } label: {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(isMine ? palette.brand : .white)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(isMine ? Color.white : palette.brand))
+            }
+            .buttonStyle(.plain)
+
+            VStack(alignment: .leading, spacing: 4) {
+                GeometryReader { geo in
+                    HStack(spacing: 2.5) {
+                        ForEach(Array(bars.enumerated()), id: \.offset) { idx, h in
+                            let frac = Double(idx) / Double(max(1, bars.count - 1))
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill((frac <= progress ? (isMine ? Color.white : palette.brand) : (isMine ? Color.white.opacity(0.35) : palette.inkMuted.opacity(0.35))))
+                                .frame(width: 3, height: max(6, 20 * h))
+                        }
+                    }
+                    .frame(maxHeight: .infinity, alignment: .center)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onEnded { val in
+                                let frac = max(0, min(1, Double(val.location.x / max(1, geo.size.width))))
+                                seek(to: frac)
+                            }
+                    )
+                }
+                .frame(width: 112, height: 22)
+
+                HStack {
+                    Text(isPlaying || elapsedSec > 0 ? formatSec(elapsedSec) : durationLabel)
+                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                        .foregroundColor(isMine ? .white.opacity(0.85) : palette.inkMuted)
+                    Spacer()
+                    Button {
+                        speed = speed == 1.0 ? 1.5 : (speed == 1.5 ? 2.0 : 1.0)
+                        if isPlaying { player?.rate = speed }
+                    } label: {
+                        Text(speed == 1.0 ? "1x" : (speed == 1.5 ? "1.5x" : "2x"))
+                            .font(.system(size: 9.5, weight: .heavy))
+                            .foregroundColor(isMine ? .white : palette.inkPrimary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.black.opacity(0.2)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(width: 112)
+            }
+        }
+        .onDisappear { cleanup() }
+    }
+
+    private func togglePlayback() {
+        guard let mediaUrl, let url = URL(string: mediaUrl) else { return }
+        if player == nil {
+            let item = AVPlayerItem(url: url)
+            let p = AVPlayer(playerItem: item)
+            player = p
+            NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { _ in
+                isPlaying = false
+                progress = 0
+                elapsedSec = 0
+                p.seek(to: .zero)
+            }
+            let interval = CMTime(seconds: 0.15, preferredTimescale: 600)
+            timeObserver = p.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
+                let cur = max(0, CMTimeGetSeconds(time))
+                let dur = CMTimeGetSeconds(item.duration)
+                elapsedSec = cur
+                if dur.isFinite && dur > 0 { progress = min(1, cur / dur) }
+            }
+        }
+        if isPlaying {
+            player?.pause()
+            isPlaying = false
+        } else {
+            player?.playImmediately(atRate: speed)
+            isPlaying = true
+        }
+    }
+
+    private func seek(to frac: Double) {
+        guard let p = player, let dur = p.currentItem?.duration, dur.isNumeric else { return }
+        let secs = CMTimeGetSeconds(dur) * frac
+        if secs.isFinite && secs >= 0 {
+            p.seek(to: CMTime(seconds: secs, preferredTimescale: 600))
+            progress = frac
+            elapsedSec = secs
+        }
+    }
+
+    private func cleanup() {
+        player?.pause()
+        if let obs = timeObserver { player?.removeTimeObserver(obs); timeObserver = nil }
+        player = nil
+        isPlaying = false
+    }
+
+    private func formatSec(_ s: Double) -> String {
+        let total = max(0, Int(s.rounded()))
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 

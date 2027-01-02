@@ -652,6 +652,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               timeAgo: relativeTime(c.created_at),
               createdAt: c.created_at || undefined,
               body: String(c.body || ''),
+              mediaUrl: c.media_url ? String(c.media_url) : undefined,
               linkPreview: normalizeLinkPreview(c.link_preview_json),
               score: Number(c.likes_count || 0),
               liked: likedComments.has(cid),
@@ -732,6 +733,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               initials: isAnonC ? '?' : (ca?.initials || 'K'),
               color: isAnonC ? '#2C2C32' : (ca?.accentColor || '#2E323B'),
               text: String(c.body || ''),
+              mediaUrl: c.media_url ? String(c.media_url) : undefined,
               timeAgo: relativeTime(c.created_at),
               likes: Number(c.likes_count || 0),
               liked: likedComments.has(cid),
@@ -872,8 +874,9 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     const mThumb = firstM?.thumbnail_url || firstM?.poster_url || firstM?.cover_url || undefined;
     const mTier = String(m.author_tier || 'free');
     const isVid = firstM?.type === 'video' || Boolean(mUrl && /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(mUrl));
+    const resolvedPostId = String(m.post_id || m.id || '');
     return {
-      id: m.id,
+      id: resolvedPostId.startsWith('pm-') ? resolvedPostId : `pm-${resolvedPostId}`,
       ticker: m.ticker || 'POST',
       postSnippet: m.post_snippet || '',
       authorName: m.author_name || m.author_handle || 'Creator',
@@ -2057,7 +2060,7 @@ export async function sendMessageDetailed(
   opts?: {
     replyToId?: string | null;
     mediaUrl?: string;
-    mediaType?: 'image' | 'video' | 'audio' | 'post';
+    mediaType?: 'image' | 'video' | 'audio' | 'gif' | 'post';
     isVoiceNote?: boolean;
     voiceDuration?: string;
     attachment?: Record<string, any> | null;
@@ -2096,7 +2099,7 @@ export async function sendMessage(
   opts?: {
     replyToId?: string | null;
     mediaUrl?: string;
-    mediaType?: 'image' | 'video' | 'audio' | 'post';
+    mediaType?: 'image' | 'video' | 'audio' | 'gif' | 'post';
     isVoiceNote?: boolean;
     voiceDuration?: string;
     attachment?: Record<string, any> | null;
@@ -2105,6 +2108,37 @@ export async function sendMessage(
 ): Promise<{ id: string } | null> {
   const res = await sendMessageDetailed(conversationId, senderId, body, storyReply, opts);
   return res.ok ? { id: res.id } : null;
+}
+
+export async function fetchConversationMessages(conversationId: string, limit = 60): Promise<any[]> {
+  const { data } = await supabase
+    .from('messages')
+    .select('*')
+    .eq('conversation_id', conversationId)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  return Array.isArray(data) ? data.slice().reverse() : [];
+}
+
+/** Ephemeral Snapchat-style DM-only typing push alert (no DB notification row). */
+export async function triggerDmTypingPush(conversationId: string): Promise<void> {
+  if (!conversationId) return;
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data?.session?.access_token;
+    if (!token) return;
+    const base = String(((import.meta as any)?.env?.VITE_KRUZ_API_URL) || KRUZ_API_BASE).replace(/\/+$/, '');
+    await fetch(`${base}/v1/chat/typing-push`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ conversationId }),
+    });
+  } catch {
+    // non-fatal best-effort ephemeral push
+  }
 }
 
 export async function getTheSquareOverview(args?: { msgLimit?: number; memberQuery?: string; memberLimit?: number }) {
@@ -2911,6 +2945,7 @@ export async function getPostMarketActivity(postId: string): Promise<{
   hasMarket: boolean;
   ticker?: string;
   sharesSupply: number;
+  spotKz: number;
   volumeKz: number;
   creatorRoyaltiesKz: number;
   protocolFeesKz: number;
@@ -2918,6 +2953,8 @@ export async function getPostMarketActivity(postId: string): Promise<{
   heatScore: number;
   priceFloorKz: number;
   topHoldersPct: number;
+  ownedShares: number;
+  avgEntryKz: number;
   holders: Array<{
     userId: string;
     name: string;
@@ -2954,6 +2991,7 @@ export async function getPostMarketActivity(postId: string): Promise<{
     hasMarket: Boolean(r.has_market),
     ticker: r.ticker ? String(r.ticker) : undefined,
     sharesSupply: Number(r.shares_supply || 0),
+    spotKz: Number(r.spot_kz ?? (1 + 0.04 * Math.max(0, Number(r.shares_supply || 0)))),
     volumeKz: Number(r.volume_kz || 0),
     creatorRoyaltiesKz: Number(r.creator_royalties_kz || 0),
     protocolFeesKz: Number(r.protocol_fees_kz || 0),
@@ -2961,6 +2999,8 @@ export async function getPostMarketActivity(postId: string): Promise<{
     heatScore: Number(r.heat_score || 0),
     priceFloorKz: Number(r.price_floor_kz || 0.1),
     topHoldersPct: Number(r.top_holders_pct || 0),
+    ownedShares: Number(r.owned_shares || 0),
+    avgEntryKz: Number(r.avg_entry_kz || 0),
     holders: Array.isArray(r.holders)
       ? r.holders.map((h: any) => ({
           userId: String(h.user_id || ''),
@@ -2996,6 +3036,61 @@ export async function getPostMarketActivity(postId: string): Promise<{
       ? r.price_history.map((pt: any) => ({ t: String(pt.t || ''), p: Number(pt.p || 0) }))
       : [],
   };
+}
+
+export async function fetchPostMarketsHub(limit = 40): Promise<{ kzBalance: number; assets: PostMarketAsset[] } | null> {
+  const { data, error } = await supabase.rpc('list_post_markets_hub', { p_limit: limit });
+  if (error || !data || typeof data !== 'object') return null;
+  const obj = data as Record<string, any>;
+  const rows = Array.isArray(obj.markets) ? obj.markets : [];
+  const assets: PostMarketAsset[] = rows.map((m: any) => {
+    const firstM = Array.isArray(m.media_json) ? m.media_json[0] : null;
+    const mUrl = firstM?.url || undefined;
+    const mThumb = firstM?.thumbnail_url || firstM?.poster_url || firstM?.cover_url || undefined;
+    const mTier = String(m.author_tier || 'free');
+    const isVid = firstM?.type === 'video' || Boolean(mUrl && /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(mUrl));
+    const postId = String(m.post_id || m.market_id || '');
+    const supply = Number(m.shares_supply || 0);
+    return {
+      id: `pm-${postId}`,
+      ticker: m.ticker || 'POST',
+      postSnippet: String(m.post_snippet || ''),
+      authorName: m.author_name || m.author_handle || 'Creator',
+      authorHandle: m.author_handle || 'user',
+      authorInitials: String(m.author_name || m.author_handle || 'K').slice(0, 2).toUpperCase(),
+      authorAvatarUrl: m.author_avatar_url || undefined,
+      authorIsSquare: resolveAvatarShape(mTier, m.author_avatar_shape) === 'square',
+      authorColor: '#2E323B',
+      authorTier: mTier as any,
+      affiliatedOrg: m.affiliated_org && String(m.affiliated_org).trim().toLowerCase() !== 'null' ? String(m.affiliated_org) : undefined,
+      affiliatedOrgAvatarUrl: m.affiliated_org_avatar_url && String(m.affiliated_org_avatar_url).trim().toLowerCase() !== 'null' ? String(m.affiliated_org_avatar_url) : undefined,
+      campus: m.campus || 'ALL',
+      sharesSupply: supply,
+      heatScore: Number(m.heat_score || 0),
+      ageHours: Math.max(0.2, (Date.now() - Date.parse(m.created_at || '')) / 3_600_000 || 1),
+      spotKz: m.spot_kz != null ? Number(m.spot_kz) : 1 + 0.04 * supply,
+      priceFloorKz: Number(m.price_floor_kz || 0.1),
+      change24hPct: Number(m.change_24h_pct || 0),
+      volumeKz: Number(m.volume_kz || 0),
+      volume24hKz: Number(m.volume_24h_kz || 0),
+      trades24h: Number(m.trades_24h || 0),
+      marketCapKz: Number(m.market_cap_kz || 0),
+      holders: Number(m.holders_count || 0),
+      ownedShares: Number(m.owned_shares || 0),
+      avgEntryKz: Number(m.avg_entry_kz || 0),
+      sparkline: Array.isArray(m.sparkline_json)
+        ? m.sparkline_json.map(Number).filter((n: number) => Number.isFinite(n))
+        : [],
+      views: Number(m.views_count || 0),
+      category: 'campus',
+      mediaUrl: mUrl,
+      thumbnailUrl: mThumb,
+      mediaCount: Array.isArray(m.media_json) ? m.media_json.length : 0,
+      isVideo: isVid,
+      traderChat: [],
+    };
+  });
+  return { kzBalance: Number(obj.kz_balance ?? 0), assets };
 }
 
 export interface SpaceRoomParticipant {

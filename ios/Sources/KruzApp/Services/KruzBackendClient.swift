@@ -1344,7 +1344,7 @@ public final class KruzBackendClient {
         await callRPC("set_squad_vote", body: ["p_post_id": postId, "p_direction": max(-1, min(1, direction))])
     }
 
-    public func insertComment(postId: String, body: String, parentId: String? = nil, anonymousMask: Bool = false, linkPreview: [String: Any]? = nil) async -> [String: Any]? {
+    public func insertComment(postId: String, body: String, parentId: String? = nil, anonymousMask: Bool = false, mediaUrl: String? = nil, linkPreview: [String: Any]? = nil) async -> [String: Any]? {
         guard let uid = currentUserId, !uid.isEmpty else { return nil }
         var payload: [String: Any] = [
             "post_id": postId,
@@ -1353,6 +1353,7 @@ public final class KruzBackendClient {
             "anonymous_mask": anonymousMask,
         ]
         if let parentId, !parentId.isEmpty { payload["parent_comment_id"] = parentId }
+        if let mediaUrl, !mediaUrl.isEmpty { payload["media_url"] = mediaUrl }
         if let linkPreview { payload["link_preview_json"] = linkPreview }
         return await insertRow("post_comments", payload: payload)
     }
@@ -2795,5 +2796,102 @@ public extension KruzBackendClient {
 
     func toggleCloseFriend(friendId: String) async -> [String: Any]? {
         return await callRPC("toggle_close_friend", body: ["p_friend_id": friendId])
+    }
+
+    // MARK: - v109: DM Typing Push, Post Markets Hub, GIFs & Custom Emojis
+
+    func triggerDmTypingPush(conversationId: String) async {
+        guard !conversationId.isEmpty,
+              let req = buildRequest(
+                method: "POST",
+                urlString: "\(railwayBaseURL)/v1/chat/typing-push",
+                body: ["conversationId": conversationId]
+              ) else { return }
+        _ = try? await performWithRefresh(req)
+    }
+
+    func fetchPostMarketsHub(limit: Int = 40) async -> [[String: Any]] {
+        return await callRPCArray("list_post_markets_hub", body: ["p_limit": limit])
+    }
+
+    func fetchConversationMessages(conversationId: String, limit: Int = 120) async -> [[String: Any]] {
+        guard !conversationId.isEmpty else { return [] }
+        let rows = await fetchTable(
+            "messages",
+            query: "select=id,conversation_id,sender_id,body,media_url,media_type,is_voice_note,voice_duration,attachment,story_reply,reply_to_id,edited_at,unsent_at,status,created_at&conversation_id=eq.\(conversationId)&order=created_at.desc&limit=\(limit)"
+        )
+        return rows.reversed()
+    }
+
+    func fetchGifs(query: String = "", category: String = "trending") async -> [KruzGifItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path: String
+        if !q.isEmpty {
+            let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+            path = "/v1/gifs/search?q=\(enc)&limit=32"
+        } else {
+            let enc = category.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "trending"
+            path = "/v1/gifs/trending?category=\(enc)&limit=32"
+        }
+        guard let url = URL(string: "\(railwayBaseURL)\(path)") else { return [] }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        if let tok = accessToken, !tok.isEmpty {
+            req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+        }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = json["gifs"] as? [[String: Any]] else { return [] }
+        return arr.compactMap { row in
+            guard let id = row["id"] as? String, let u = row["url"] as? String, !u.isEmpty else { return nil }
+            return KruzGifItem(
+                id: id,
+                title: (row["title"] as? String) ?? "GIF",
+                url: u,
+                previewUrl: (row["previewUrl"] as? String) ?? (row["preview_url"] as? String) ?? u,
+                width: (row["width"] as? Int) ?? 240,
+                height: (row["height"] as? Int) ?? 180,
+                category: (row["category"] as? String) ?? category
+            )
+        }
+    }
+
+    private func parseCustomEmoji(_ row: [String: Any]) -> CustomEmojiItem? {
+        guard let id = row["id"] as? String,
+              let sc = row["shortcode"] as? String,
+              let url = row["image_url"] as? String, !url.isEmpty else { return nil }
+        return CustomEmojiItem(
+            id: id,
+            shortcode: sc,
+            imageUrl: url,
+            isAnimated: (row["is_animated"] as? Bool) ?? false,
+            creatorId: row["creator_id"] as? String,
+            isGlobal: (row["is_global"] as? Bool) ?? false,
+            usageCount: (row["usage_count"] as? Int) ?? 0
+        )
+    }
+
+    func listCustomEmojis() async -> (mine: [CustomEmojiItem], saved: [CustomEmojiItem], community: [CustomEmojiItem]) {
+        guard let res = await callRPC("list_custom_emojis", body: [:]) else { return ([], [], []) }
+        let mine = ((res["mine"] as? [[String: Any]]) ?? []).compactMap(parseCustomEmoji)
+        let saved = ((res["saved"] as? [[String: Any]]) ?? []).compactMap(parseCustomEmoji)
+        let community = ((res["community"] as? [[String: Any]]) ?? []).compactMap(parseCustomEmoji)
+        return (mine, saved, community)
+    }
+
+    func toggleSaveCustomEmoji(emojiId: String) async -> Bool {
+        guard let res = await callRPC("toggle_save_custom_emoji", body: ["p_emoji_id": emojiId]) else { return false }
+        return (res["saved"] as? Bool) ?? false
+    }
+
+    func incrementCustomEmojiUsage(emojiId: String) async -> Bool {
+        return await callRPC("increment_custom_emoji_usage", body: ["p_emoji_id": emojiId]) != nil
+    }
+
+    func getCustomEmojisByIds(_ ids: [String]) async -> [CustomEmojiItem] {
+        guard !ids.isEmpty else { return [] }
+        let rows = await callRPCArray("get_custom_emojis_by_ids", body: ["p_ids": ids])
+        return rows.compactMap(parseCustomEmoji)
     }
 }

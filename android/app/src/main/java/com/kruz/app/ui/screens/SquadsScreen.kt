@@ -149,7 +149,7 @@ fun SquadsScreen(
     onComposeInCommunity: (String) -> Unit = {},
     onVote: (String, Int) -> Unit,
     onToggleJoin: (String) -> Unit,
-    onAddComment: (String, String, Boolean, String?, com.kruz.app.ui.components.KruzLinkPreview?) -> Unit,
+    onAddComment: (String, String, Boolean, String?, com.kruz.app.ui.components.KruzLinkPreview?, String?) -> Unit,
     onDeleteComment: (String, String, String) -> Unit = { _, _, _ -> },
     onToggleCommentLike: (String, String) -> Unit = { _, _ -> },
     onToggleCommentRepost: (String, String) -> Unit = { _, _ -> },
@@ -233,6 +233,8 @@ fun SquadsScreen(
         if (fetched != null) commentLinkPreview = fetched
     }
     var useMask by remember { mutableStateOf(false) }
+    var commentMediaUrl by remember(openPostId) { mutableStateOf<String?>(null) }
+    var commentGifEmojiTab by remember { mutableStateOf<String?>(null) }
     var replyTarget by remember(openPostId) { mutableStateOf<Pair<String, String>?>(null) }
     var hiddenIds by remember { mutableStateOf(setOf<String>()) }
     var mutedCommunities by remember { mutableStateOf(setOf<String>()) }
@@ -843,7 +845,50 @@ fun SquadsScreen(
                         },
                     )
                 }
-                val canSendComment = commentDraft.isNotBlank()
+                val sqEmojiQuery = com.kruz.app.ui.components.activeEmojiShortcodeQuery(commentDraft)
+                if (sqEmojiQuery != null) {
+                    com.kruz.app.ui.components.KruzEmojiShortcodeSuggestions(
+                        query = sqEmojiQuery,
+                        onSelect = { em ->
+                            commentDraftField = com.kruz.app.ui.components.textFieldValueAtEnd(
+                                com.kruz.app.ui.components.insertCustomEmojiTokenAtTail(commentDraft, em),
+                            )
+                        },
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                }
+                val attachedGif = commentMediaUrl
+                if (!attachedGif.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 6.dp)
+                            .width(120.dp)
+                            .height(84.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(p.bgCard),
+                    ) {
+                        KruzMediaImage(
+                            resId = null,
+                            url = attachedGif,
+                            contentDescription = "GIF attachment",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .clickable { commentMediaUrl = null },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(KruzIcons.XBold, contentDescription = "Remove GIF", tint = Color.White, modifier = Modifier.size(12.dp))
+                        }
+                    }
+                }
+                val canSendComment = commentDraft.isNotBlank() || !commentMediaUrl.isNullOrBlank()
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -893,6 +938,21 @@ fun SquadsScreen(
                                 inner()
                             },
                         )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .border(1.dp, p.inkSecondary, RoundedCornerShape(5.dp))
+                                .clickable { commentGifEmojiTab = "gif" }
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        ) {
+                            Text("GIF", color = p.inkSecondary, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Icon(
+                            KruzIcons.Smiley,
+                            contentDescription = "Emoji",
+                            tint = p.inkSecondary,
+                            modifier = Modifier.size(17.dp).clickable { commentGifEmojiTab = "custom" },
+                        )
                         Icon(
                             KruzIcons.At,
                             contentDescription = "Mention",
@@ -918,8 +978,9 @@ fun SquadsScreen(
                             .background(if (canSendComment) p.brand else p.bgCard)
                             .border(if (canSendComment) 0.dp else 1.dp, if (canSendComment) Color.Transparent else p.borderHairline, CircleShape)
                             .clickable(enabled = canSendComment) {
-                                onAddComment(activePost.id, commentDraft.trim(), useMask, replyTarget?.first, commentLinkPreview)
+                                onAddComment(activePost.id, commentDraft.trim(), useMask, replyTarget?.first, commentLinkPreview, commentMediaUrl)
                                 commentDraftField = androidx.compose.ui.text.input.TextFieldValue("")
+                                commentMediaUrl = null
                                 commentLinkPreview = null
                                 commentDismissedUrls = emptySet()
                                 replyTarget = null
@@ -936,6 +997,21 @@ fun SquadsScreen(
                 }
             }
         }
+        }
+        commentGifEmojiTab?.let { startTab ->
+            com.kruz.app.ui.components.KruzGifEmojiSheet(
+                initialTab = startTab,
+                allowGif = true,
+                onSelectGif = { gif ->
+                    commentMediaUrl = gif.url
+                    commentGifEmojiTab = null
+                },
+                onSelectEmoji = { token ->
+                    commentDraftField = commentDraftField.insertAtCursor(token, autoLeadingSpace = false)
+                    commentGifEmojiTab = null
+                },
+                onDismiss = { commentGifEmojiTab = null },
+            )
         }
         repostSheetComment?.let { targetComment ->
             RepostActionSheet(
@@ -1491,22 +1567,14 @@ fun SquadsScreen(
                 Triple("member", "Member", "Standard community member"),
                 Triple("remove", "Remove from community", "Remove this user from $normSlug"),
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x99000000))
-                    .clickable { rolePickerMember = null },
-                contentAlignment = Alignment.BottomCenter,
+            com.kruz.app.ui.components.KruzDraggableSheet(
+                allowExpand = false,
+                onDismiss = { rolePickerMember = null },
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                        .background(p.sheetBg)
-                        .border(1.dp, p.borderHairline, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                        .navigationBarsPadding()
-                        .clickable(enabled = false) {}
-                        .padding(horizontal = 18.dp, vertical = 18.dp),
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
@@ -2212,6 +2280,19 @@ private fun CommentBranch(
                             onCommunityClick = onCommunityClick,
                         )
                     }
+                    if (!comment.mediaUrl.isNullOrBlank()) {
+                        KruzMediaImage(
+                            resId = null,
+                            url = comment.mediaUrl,
+                            contentDescription = "Comment media",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .widthIn(max = 220.dp)
+                                .heightIn(min = 110.dp, max = 180.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                        )
+                    }
                     if (comment.linkPreview != null) {
                         com.kruz.app.ui.components.KruzLinkPreviewCard(
                             preview = comment.linkPreview,
@@ -2263,6 +2344,19 @@ private fun CommentBranch(
                         onMentionClick = onMentionClick,
                         onHashtagClick = onHashtagClick,
                         onCommunityClick = onCommunityClick,
+                    )
+                }
+                if (!comment.mediaUrl.isNullOrBlank()) {
+                    KruzMediaImage(
+                        resId = null,
+                        url = comment.mediaUrl,
+                        contentDescription = "Comment media",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .widthIn(max = 220.dp)
+                            .heightIn(min = 110.dp, max = 180.dp)
+                            .clip(RoundedCornerShape(12.dp)),
                     )
                 }
                 if (comment.linkPreview != null) {

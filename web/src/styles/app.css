@@ -2802,7 +2802,7 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
   from { transform: translateY(100%); }
   to { transform: translateY(0); }
 }
-.sheet-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); z-index: 80; display: flex; flex-direction: column; justify-content: flex-end; }
+.sheet-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); z-index: 260; display: flex; flex-direction: column; justify-content: flex-end; }
 .sheet-panel { width: 100%; max-height: 88%; background: var(--bg-canvas); border-top: 1px solid var(--border-strong); border-radius: 20px 20px 0 0; display: flex; flex-direction: column; overflow: hidden; padding-bottom: var(--safe-bottom); animation: kruzSheetSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
 .sheet-handle { width: 34px; height: 4px; border-radius: 99px; background: var(--border-strong); margin: 10px auto 4px; flex-shrink: 0; }
 .sheet-header { display: flex; align-items: center; justify-content: space-between; padding: 8px 18px 12px; border-bottom: 1px solid var(--border-hairline); flex-shrink: 0; }
@@ -5510,3 +5510,92 @@ video:not([controls])::-webkit-media-controls-start-playback-button {
     padding: 6px 8px;
   }
 }
+
+/* WhatsApp-style 3-dot wave typing indicator bubble */
+.kruz-typing-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 4px 12px 6px;
+  animation: kruzTypingIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kruz-typing-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.kruz-typing-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  padding-left: 4px;
+  line-height: 1.1;
+}
+
+.kruz-typing-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 11px 14px;
+  border-radius: 18px 18px 18px 5px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+}
+
+.kruz-typing-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: var(--ink-secondary);
+  opacity: 0.45;
+  transform: translateY(0) scale(0.9);
+  animation: kruzTypingWave 1.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.kruz-typing-dot:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.kruz-typing-dot:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+.kruz-typing-sub {
+  color: var(--brand) !important;
+  font-weight: 600;
+}
+
+@keyframes kruzTypingWave {
+  0%, 60%, 100% {
+    transform: translateY(0) scale(0.88);
+    opacity: 0.42;
+  }
+  30% {
+    transform: translateY(-5px) scale(1.14);
+    opacity: 1;
+  }
+}
+
+@keyframes kruzTypingIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kruz-typing-dot {
+    animation: none;
+    opacity: 0.72;
+  }
+}
+

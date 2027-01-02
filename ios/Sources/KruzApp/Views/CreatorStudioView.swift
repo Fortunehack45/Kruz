@@ -620,17 +620,26 @@ struct CreatorStudioView: View {
                         HStack(spacing: 12) {
                             KruzAvatar(initials: asset.authorInitials, colorHex: asset.authorColorHex, avatarUrl: asset.authorAvatarUrl, size: 40, isSquare: asset.authorIsSquare)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(asset.authorName.isEmpty ? asset.authorHandle : asset.authorName) · @\(asset.authorHandle)")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundColor(palette.inkPrimary)
-                                Text(asset.postSnippet)
+                                HStack(spacing: 4) {
+                                    Text(asset.authorName.isEmpty ? asset.authorHandle : asset.authorName)
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundColor(palette.inkPrimary)
+                                    if asset.authorTier.isVerified {
+                                        KruzVerifiedBadge(size: 12, isOrg: asset.authorTier.isOrg, isGov: asset.authorTier.isGov, palette: palette)
+                                    }
+                                    Text("@\(asset.authorHandle)")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(palette.inkMuted)
+                                        .lineLimit(1)
+                                }
+                                Text(asset.postSnippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Media post" : asset.postSnippet)
                                     .font(.system(size: 12.5))
                                     .foregroundColor(palette.inkSecondary)
                                     .lineLimit(1)
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
-                                Text(String(format: "%.2f KZ", asset.spotPriceKz))
+                                Text(String(format: "%.2f KZ", 1.0 + 0.04 * max(0, asset.sharesSupply)))
                                     .font(.system(size: 13.5, weight: .heavy))
                                     .foregroundColor(palette.inkPrimary)
                                 Text("\(asset.holders) holders")

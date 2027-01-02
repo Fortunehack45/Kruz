@@ -16,6 +16,7 @@ import {
   MusicNotes,
   SealCheck,
   SlidersHorizontal,
+  Smiley,
   Timer,
   Users,
   VideoCamera,
@@ -30,6 +31,8 @@ import { MediaGrid } from './MediaGrid';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { extractFirstUrl, fetchLinkPreviewClient, shouldAutoFetchPreview, type LinkPreviewData } from '../utils/linkPreview';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions } from './RichText';
+import { EmojiShortcodeSuggestions, GifAndEmojiPicker } from './GifAndEmojiPicker';
+import { activeEmojiShortcodeQuery, insertEmojiToken, trackEmojiUsageInText } from '../services/customEmojiStore';
 import { useDraggableSheet } from './useDraggableSheet';
 import { KruzCameraModal } from './KruzCameraModal';
 
@@ -168,6 +171,7 @@ export function ComposeModal({
   const [activeThreadIdx, setActiveThreadIdx] = useState(0);
   const [showGallery, setShowGallery] = useState(false);
   const [showArCamera, setShowArCamera] = useState(false);
+  const [gifEmojiTab, setGifEmojiTab] = useState<'gif' | 'custom' | 'emoji' | null>(null);
   const [mediaTrayTab, setMediaTrayTab] = useState<'photos' | 'videos'>('photos');
   const [addPoll, setAddPoll] = useState(Boolean(initialDraft?.poll_json?.options?.length || editingScheduled?.poll_json?.options?.length));
   const [pollOpts, setPollOpts] = useState<string[]>(() => {
@@ -1895,6 +1899,70 @@ export function ComposeModal({
               >
                 <VideoCamera size={21} weight={showGallery && mediaTrayTab === 'videos' ? 'fill' : 'regular'} color={showGallery && mediaTrayTab === 'videos' ? 'var(--brand)' : (addPoll && safeActiveIdx === 0) ? 'var(--ink-muted)' : 'var(--ink-secondary)'} />
               </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => {
+                  if (mode === 'post' && addPoll && safeActiveIdx === 0) {
+                    onToast('Remove the poll to attach a GIF');
+                  } else {
+                    setGifEmojiTab((v) => (v === 'gif' ? null : 'gif'));
+                  }
+                }}
+                aria-label="Attach GIF"
+                style={{ fontSize: 10.5, fontWeight: 800, color: gifEmojiTab === 'gif' ? 'var(--brand)' : 'var(--ink-secondary)' }}
+              >
+                <span style={{ border: '1.2px solid currentColor', borderRadius: 4, padding: '1px 4px', lineHeight: 1.15 }}>GIF</span>
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setGifEmojiTab((v) => (v === 'custom' ? null : 'custom'))}
+                aria-label="Insert emoji"
+              >
+                <Smiley size={20} weight={gifEmojiTab === 'custom' || gifEmojiTab === 'emoji' ? 'fill' : 'regular'} color={gifEmojiTab === 'custom' || gifEmojiTab === 'emoji' ? 'var(--brand)' : 'var(--ink-secondary)'} />
+              </button>
+              {(() => {
+                const draftText = mode === 'post' ? currentText : squadBody;
+                const scq = activeEmojiShortcodeQuery(draftText);
+                return scq ? (
+                  <EmojiShortcodeSuggestions
+                    query={scq}
+                    onSelect={(em) => {
+                      if (mode === 'post') {
+                        setThreadItems((prev) => prev.map((x, i) => (i === safeActiveIdx ? { ...x, text: insertEmojiToken(x.text, em) } : x)));
+                      } else {
+                        setSquadBody((b) => insertEmojiToken(b, em));
+                      }
+                    }}
+                  />
+                ) : null;
+              })()}
+              {gifEmojiTab && (
+                <GifAndEmojiPicker
+                  initialTab={gifEmojiTab}
+                  allowGif={true}
+                  onSelectGif={(gif) => {
+                    const item: PostMediaItem = { url: gif.url, type: 'image' };
+                    if (mode === 'post') {
+                      setThreadItems((prev) => prev.map((x, i) => (i === safeActiveIdx ? { ...x, mediaItems: [...x.mediaItems.slice(0, 3), item] } : x)));
+                    } else {
+                      setSquadMedia((prev) => [...prev.slice(0, 3), item]);
+                    }
+                    setGifEmojiTab(null);
+                  }}
+                  onSelectEmoji={(emText) => {
+                    trackEmojiUsageInText(emText);
+                    if (mode === 'post') {
+                      setThreadItems((prev) => prev.map((x, i) => (i === safeActiveIdx ? { ...x, text: x.text + emText } : x)));
+                    } else {
+                      setSquadBody((b) => b + emText);
+                    }
+                    setGifEmojiTab(null);
+                  }}
+                  onClose={() => setGifEmojiTab(null)}
+                />
+              )}
               {mode === 'post' && (
                 <>
                   <button

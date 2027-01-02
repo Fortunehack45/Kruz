@@ -29,11 +29,12 @@ import {
   PushPin,
   PencilSimpleLine,
   Repeat,
+  Smiley,
   SpeakerSimpleHigh,
   User,
   X,
 } from '@phosphor-icons/react';
-import type { AudioSpace, PostMarketAsset, PostReply, PulsePost, StoryGroup, UserProfile } from '../types';
+import type { AudioSpace, PostMarketAsset, PostMediaItem, PostReply, PulsePost, StoryGroup, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
@@ -42,6 +43,8 @@ import { extractFirstUrl, fetchLinkPreviewClient, shouldAutoFetchPreview, stripP
 import { EmbeddedQuoteCard, PulsePostCard, RepostedCommentCard } from './PulsePostCard';
 import { PulsePostSkeleton } from './KruzSkeleton';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
+import { EmojiShortcodeSuggestions, GifAndEmojiPicker } from './GifAndEmojiPicker';
+import { activeEmojiShortcodeQuery, insertEmojiToken, trackEmojiUsageInText } from '../services/customEmojiStore';
 import { StoriesRail } from './StoriesRail';
 import { VerifiedAccountSheet } from './VerifiedAccountSheet';
 import {
@@ -221,6 +224,7 @@ export function PulseFeedView({
   const [quickDraft, setQuickDraft] = useState('');
   const [replyText, setReplyText] = useState('');
   const [replyImage, setReplyImage] = useState<string | null>(null);
+  const [replyGifEmojiTab, setReplyGifEmojiTab] = useState<'gif' | 'custom' | 'emoji' | null>(null);
   const [replyAnon, setReplyAnon] = useState(false);
   const [replyLinkPreview, setReplyLinkPreview] = useState<LinkPreviewData | null>(null);
   const [replyFetchingPreview, setReplyFetchingPreview] = useState(false);
@@ -730,7 +734,19 @@ export function PulseFeedView({
       onLike: () => void,
       onRepost: () => void,
       onReplyClick: () => void,
-    ) => (
+      extras?: {
+        mediaItems?: PostMediaItem[];
+        linkPreview?: LinkPreviewData | null;
+        poll?: PulsePost['poll'];
+        space?: AudioSpace | null;
+        quotedPost?: PulsePost['quotedPost'];
+      },
+    ) => {
+      const displayBody = extras?.linkPreview && !extras?.quotedPost
+        ? stripPreviewUrlFromText(body, extras.linkPreview)
+        : body;
+      const hasMedia = Boolean(extras?.mediaItems?.length || imageUrl);
+      return (
       <div key={key} className="x-ancestor-row" onClick={onClickPost}>
         <div className="t-avatar-col" style={{ width: 40 }}>
           <Avatar initials={author.initials} color={author.accentColor} src={author.avatarUrl} shape={author.avatarShape} size={38} />
@@ -745,12 +761,84 @@ export function PulseFeedView({
               <span className="t-time">· {timeAgo}</span>
             </span>
           </div>
-          <p className="t-body" style={{ marginBottom: imageUrl ? 8 : 6 }}>
-            <RichText text={body} onHashtagClick={(t) => onToast(`#${t}`)} />
-          </p>
-          {imageUrl && (
+          {displayBody ? (
+            <p className="t-body" style={{ marginBottom: hasMedia || extras?.linkPreview || extras?.poll || extras?.space || extras?.quotedPost ? 8 : 6 }}>
+              <RichText text={displayBody} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} />
+            </p>
+          ) : null}
+          {extras?.linkPreview && !extras?.quotedPost && (
+            <div style={{ marginBottom: 8 }} onClick={(e) => e.stopPropagation()}>
+              <LinkPreviewCard preview={extras.linkPreview} onOpen={onOpenUrl} compact />
+            </div>
+          )}
+          {extras?.mediaItems?.length ? (
+            <div style={{ marginTop: 4, marginBottom: 8 }} onClick={(e) => e.stopPropagation()}>
+              <MediaGrid
+                media={extras.mediaItems}
+                maxHeight={220}
+                onOpenMedia={(items, idx) =>
+                  onOpenMedia?.(items, idx, {
+                    postId: key,
+                    authorName: author.name,
+                    authorHandle: author.handle,
+                    authorAvatarUrl: author.avatarUrl,
+                    authorAvatarShape: author.avatarShape,
+                    authorVerified: author.verified,
+                    caption: body,
+                    likes,
+                    reposts,
+                    replies: replyCount,
+                    liked,
+                    reposted,
+                    bookmarked: false,
+                  })
+                }
+              />
+            </div>
+          ) : imageUrl ? (
             <div className="x-media-frame" style={{ marginTop: 4, marginBottom: 8 }}>
               <img src={imageUrl} alt="" />
+            </div>
+          ) : null}
+          {!hasMedia && extras?.poll && (
+            <div className="x-poll" style={{ marginTop: 2, marginBottom: 8 }} onClick={(e) => e.stopPropagation()}>
+              {extras.poll.options.map((opt) => {
+                const voted = Boolean(extras.poll!.userVotedId);
+                const isChoice = extras.poll!.userVotedId === opt.id;
+                const pct = extras.poll!.totalVotes ? Math.round((opt.votes / extras.poll!.totalVotes) * 100) : 0;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`x-poll-opt ${voted ? 'voted' : ''} ${isChoice ? 'choice' : ''}`}
+                    onClick={() => onVotePoll(key, opt.id)}
+                  >
+                    {voted && <span className="x-poll-fill" style={{ width: `${pct}%` }} />}
+                    <span className="x-poll-label">{opt.label}</span>
+                    {voted && <span className="x-poll-pct">{pct}%</span>}
+                  </button>
+                );
+              })}
+              <span className="x-poll-meta">{fmt(extras.poll.totalVotes)} votes</span>
+            </div>
+          )}
+          {extras?.space && (
+            <div style={{ marginTop: 2, marginBottom: 8 }} onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="k-space-embed"
+                onClick={() => onJoinSpace?.(extras.space!)}
+              >
+                <SpeakerSimpleHigh size={15} weight="fill" color="var(--brand)" />
+                <span style={{ fontWeight: 700, color: 'var(--ink-primary)', fontSize: 13.5 }}>{extras.space.title}</span>
+              </button>
+            </div>
+          )}
+          {extras?.quotedPost && (
+            <div style={{ marginTop: 2, marginBottom: 8 }} onClick={(e) => e.stopPropagation()}>
+              <div onClick={() => onOpenQuotedPost?.(extras.quotedPost!)} style={{ cursor: 'pointer' }}>
+                <EmbeddedQuoteCard quoted={extras.quotedPost} />
+              </div>
             </div>
           )}
           <div className="k-footer-left" style={{ marginTop: 4 }} onClick={(e) => e.stopPropagation()}>
@@ -769,7 +857,8 @@ export function PulseFeedView({
           </div>
         </div>
       </div>
-    );
+      );
+    };
 
     const toggleExpandReply = (id: string) => {
       setExpandedReplyIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -1116,6 +1205,13 @@ export function PulseFeedView({
                 () => onToggleLike(activePost.id),
                 () => onToggleRepost(activePost.id),
                 () => setReplyTarget(null),
+                {
+                  mediaItems: activePost.mediaItems,
+                  linkPreview: activePost.linkPreview,
+                  poll: activePost.poll,
+                  space: activePost.space,
+                  quotedPost: activePost.quotedPost,
+                },
               )}
               {(() => {
                 const shouldCollapse = ancestorReplies.length >= 2 && expandedAncestorsForId !== focalReply.id;
@@ -1191,6 +1287,10 @@ export function PulseFeedView({
                         () => onToggleReplyLike(activePost.id, immediateParent.id),
                         () => onToggleReplyRepost(activePost.id, immediateParent.id),
                         () => setReplyTarget({ id: immediateParent.id, handle: immediateParent.author.handle }),
+                        {
+                          mediaItems: immediateParent.imageUrl ? [{ url: immediateParent.imageUrl, type: 'image' }] : undefined,
+                          linkPreview: immediateParent.linkPreview,
+                        },
                       )}
                     </>
                   );
@@ -1231,6 +1331,10 @@ export function PulseFeedView({
                         () => onToggleReplyLike(activePost.id, anc.id),
                         () => onToggleReplyRepost(activePost.id, anc.id),
                         () => setReplyTarget({ id: anc.id, handle: anc.author.handle }),
+                        {
+                          mediaItems: anc.imageUrl ? [{ url: anc.imageUrl, type: 'image' }] : undefined,
+                          linkPreview: anc.linkPreview,
+                        },
                       ),
                     )}
                   </>
@@ -1850,6 +1954,22 @@ export function PulseFeedView({
               </button>
               <button
                 type="button"
+                style={{ color: replyGifEmojiTab === 'gif' ? 'var(--brand)' : 'var(--ink-secondary)', display: 'inline-flex', alignItems: 'center', fontSize: 10.5, fontWeight: 800, padding: '2px 4px', borderRadius: 5, border: '1px solid currentColor', lineHeight: 1 }}
+                onClick={() => setReplyGifEmojiTab((v) => (v === 'gif' ? null : 'gif'))}
+                aria-label="Send GIF"
+              >
+                GIF
+              </button>
+              <button
+                type="button"
+                style={{ color: replyGifEmojiTab === 'custom' || replyGifEmojiTab === 'emoji' ? 'var(--brand)' : 'var(--ink-secondary)', display: 'inline-flex', padding: 2 }}
+                onClick={() => setReplyGifEmojiTab((v) => (v === 'custom' ? null : 'custom'))}
+                aria-label="Custom emojis"
+              >
+                <Smiley size={18} weight={replyGifEmojiTab === 'custom' || replyGifEmojiTab === 'emoji' ? 'fill' : 'regular'} />
+              </button>
+              <button
+                type="button"
                 style={{ color: replyImage ? 'var(--brand)' : 'var(--ink-secondary)', display: 'inline-flex', padding: 2 }}
                 onClick={() => {
                   if (replyImage) {
@@ -1878,13 +1998,40 @@ export function PulseFeedView({
             <button
               type="button"
               disabled={!replyText.trim() && !replyImage}
-              onClick={submitReply}
+              onClick={() => {
+                if (replyText.trim()) trackEmojiUsageInText(replyText);
+                submitReply();
+              }}
               aria-label="Send reply"
               className={`k-send-circle ${replyText.trim() || replyImage ? 'active' : ''}`}
             >
               <ArrowUp size={16} weight="bold" />
             </button>
           </div>
+          {(() => {
+            const scq = activeEmojiShortcodeQuery(replyText);
+            return scq ? (
+              <EmojiShortcodeSuggestions
+                query={scq}
+                onSelect={(em) => setReplyText((t) => insertEmojiToken(t, em))}
+              />
+            ) : null;
+          })()}
+          {replyGifEmojiTab && (
+            <GifAndEmojiPicker
+              initialTab={replyGifEmojiTab}
+              allowGif={true}
+              onSelectGif={(gif) => {
+                setReplyImage(gif.url);
+                setReplyGifEmojiTab(null);
+              }}
+              onSelectEmoji={(emText) => {
+                setReplyText((t) => t + emText);
+                setReplyGifEmojiTab(null);
+              }}
+              onClose={() => setReplyGifEmojiTab(null)}
+            />
+          )}
         </div>
         {showVerifiedSheet && (
           <VerifiedAccountSheet
@@ -1900,7 +2047,7 @@ export function PulseFeedView({
         {repostReplyTarget && (
           <div
             className="sheet-backdrop"
-            style={{ zIndex: 130 }}
+            style={{ zIndex: 260 }}
             onClick={() => setRepostReplyTarget(null)}
           >
             <div

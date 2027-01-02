@@ -7,10 +7,12 @@ public final class KruzRealtimeService: NSObject {
     private let accessToken: String
     private let onNotificationInsert: ([String: Any]) -> Void
     private let onMessageInsert: ([String: Any]) -> Void
+    private let onMessageUpdate: ([String: Any]) -> Void
     private let onCallChange: ([String: Any]) -> Void
     private let onProfileChange: ([String: Any]) -> Void
     private let onVibeSessionChange: ([String: Any]) -> Void
     private let onVibeMessageInsert: ([String: Any]) -> Void
+    private let onTypingEvent: (_ conversationId: String, _ senderId: String, _ senderName: String, _ isTyping: Bool) -> Void
 
     private var session: URLSession?
     private var wsTask: URLSessionWebSocketTask?
@@ -22,6 +24,7 @@ public final class KruzRealtimeService: NSObject {
     private let stateLock = NSLock()
     private var allowedConversationIds: Set<String> = []
     private var activeVibeSessionId: String? = nil
+    private var activeTypingConversationId: String? = nil
     private var backoffSec: TimeInterval = 1.5
 
     public init(
@@ -29,19 +32,23 @@ public final class KruzRealtimeService: NSObject {
         accessToken: String,
         onNotificationInsert: @escaping ([String: Any]) -> Void = { _ in },
         onMessageInsert: @escaping ([String: Any]) -> Void = { _ in },
+        onMessageUpdate: @escaping ([String: Any]) -> Void = { _ in },
         onCallChange: @escaping ([String: Any]) -> Void = { _ in },
         onProfileChange: @escaping ([String: Any]) -> Void = { _ in },
         onVibeSessionChange: @escaping ([String: Any]) -> Void = { _ in },
-        onVibeMessageInsert: @escaping ([String: Any]) -> Void = { _ in }
+        onVibeMessageInsert: @escaping ([String: Any]) -> Void = { _ in },
+        onTypingEvent: @escaping (_ conversationId: String, _ senderId: String, _ senderName: String, _ isTyping: Bool) -> Void = { _, _, _, _ in }
     ) {
         self.userId = userId
         self.accessToken = accessToken
         self.onNotificationInsert = onNotificationInsert
         self.onMessageInsert = onMessageInsert
+        self.onMessageUpdate = onMessageUpdate
         self.onCallChange = onCallChange
         self.onProfileChange = onProfileChange
         self.onVibeSessionChange = onVibeSessionChange
         self.onVibeMessageInsert = onVibeMessageInsert
+        self.onTypingEvent = onTypingEvent
         super.init()
     }
 
@@ -50,6 +57,70 @@ public final class KruzRealtimeService: NSObject {
         allowedConversationIds = conversationIds
         activeVibeSessionId = vibeSessionId
         stateLock.unlock()
+    }
+
+    public func joinTypingChannel(conversationId: String) {
+        guard !conversationId.isEmpty else { return }
+        stateLock.lock()
+        let prev = activeTypingConversationId
+        activeTypingConversationId = conversationId
+        stateLock.unlock()
+        if let prev, prev != conversationId {
+            sendJSON([
+                "topic": "realtime:kruz-typing-\(prev)",
+                "event": "phx_leave",
+                "payload": [:],
+                "ref": "\(nextRef())",
+            ])
+        }
+        sendJSON([
+            "topic": "realtime:kruz-typing-\(conversationId)",
+            "event": "phx_join",
+            "payload": [
+                "config": [
+                    "broadcast": ["self": false, "ack": false],
+                    "presence": ["key": ""],
+                ],
+                "access_token": accessToken,
+            ],
+            "ref": "\(nextRef())",
+        ])
+    }
+
+    public func leaveTypingChannel(conversationId: String? = nil) {
+        stateLock.lock()
+        let target = conversationId ?? activeTypingConversationId
+        if conversationId == nil || activeTypingConversationId == conversationId {
+            activeTypingConversationId = nil
+        }
+        stateLock.unlock()
+        guard let target, !target.isEmpty else { return }
+        sendJSON([
+            "topic": "realtime:kruz-typing-\(target)",
+            "event": "phx_leave",
+            "payload": [:],
+            "ref": "\(nextRef())",
+        ])
+    }
+
+    public func sendTypingBroadcast(conversationId: String, senderName: String, isTyping: Bool) {
+        guard !conversationId.isEmpty else { return }
+        sendJSON([
+            "topic": "realtime:kruz-typing-\(conversationId)",
+            "event": "broadcast",
+            "payload": [
+                "type": "broadcast",
+                "event": "typing",
+                "payload": [
+                    "sender_id": userId,
+                    "sender_name": senderName,
+                    "conversation_id": conversationId,
+                    "is_typing": isTyping,
+                    "ts": Int(Date().timeIntervalSince1970 * 1000),
+                ],
+            ],
+            "ref": "\(nextRef())",
+        ])
     }
 
     public func start() {
@@ -84,6 +155,12 @@ public final class KruzRealtimeService: NSObject {
         wsTask = task
         task.resume()
         joinChannel()
+        stateLock.lock()
+        let resumeTyping = activeTypingConversationId
+        stateLock.unlock()
+        if let resumeTyping, !resumeTyping.isEmpty {
+            joinTypingChannel(conversationId: resumeTyping)
+        }
         receiveLoop(task)
         startHeartbeat()
     }
@@ -91,7 +168,7 @@ public final class KruzRealtimeService: NSObject {
     private func joinChannel() {
         let pgChanges: [[String: Any]] = [
             ["event": "INSERT", "schema": "public", "table": "notifications", "filter": "user_id=eq.\(userId)"],
-            ["event": "INSERT", "schema": "public", "table": "messages"],
+            ["event": "*", "schema": "public", "table": "messages"],
             ["event": "*", "schema": "public", "table": "call_participants", "filter": "user_id=eq.\(userId)"],
             ["event": "UPDATE", "schema": "public", "table": "profiles", "filter": "id=eq.\(userId)"],
             ["event": "*", "schema": "public", "table": "vibe_sessions"],
@@ -148,14 +225,31 @@ public final class KruzRealtimeService: NSObject {
     private func handleIncoming(_ text: String) {
         guard let data = text.data(using: .utf8),
               let msg = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              (msg["event"] as? String) == "postgres_changes",
+              let eventName = msg["event"] as? String else { return }
+
+        if eventName == "broadcast",
+           let payload = msg["payload"] as? [String: Any],
+           (payload["event"] as? String) == "typing",
+           let inner = payload["payload"] as? [String: Any] {
+            let senderId = (inner["sender_id"] as? String) ?? ""
+            let convId = (inner["conversation_id"] as? String) ?? ""
+            guard !senderId.isEmpty, senderId != userId, !convId.isEmpty else { return }
+            let senderName = (inner["sender_name"] as? String) ?? "Someone"
+            let isTyping = (inner["is_typing"] as? Bool) ?? true
+            DispatchQueue.main.async { [weak self] in
+                self?.onTypingEvent(convId, senderId, senderName, isTyping)
+            }
+            return
+        }
+
+        guard eventName == "postgres_changes",
               let payload = msg["payload"] as? [String: Any],
               let changeData = payload["data"] as? [String: Any],
               let table = changeData["table"] as? String,
               let record = changeData["record"] as? [String: Any] else { return }
+        let changeType = ((changeData["type"] as? String) ?? "INSERT").uppercased()
 
         stateLock.lock()
-        let convFilter = allowedConversationIds
         let vibeSessFilter = activeVibeSessionId
         stateLock.unlock()
 
@@ -163,10 +257,9 @@ public final class KruzRealtimeService: NSObject {
         case "notifications":
             if let targetUid = record["user_id"] as? String, !targetUid.isEmpty, targetUid != userId { return }
         case "messages":
-            let senderId = (record["sender_id"] as? String) ?? ""
-            if senderId == userId { return }
-            if !convFilter.isEmpty, let cid = record["conversation_id"] as? String, !convFilter.contains(cid) {
-                return
+            if changeType == "INSERT" {
+                let senderId = (record["sender_id"] as? String) ?? ""
+                if senderId == userId { return }
             }
         case "call_participants":
             if let targetUid = record["user_id"] as? String, !targetUid.isEmpty, targetUid != userId { return }
@@ -193,7 +286,11 @@ public final class KruzRealtimeService: NSObject {
             case "notifications":
                 self.onNotificationInsert(record)
             case "messages":
-                self.onMessageInsert(record)
+                if changeType == "UPDATE" {
+                    self.onMessageUpdate(record)
+                } else {
+                    self.onMessageInsert(record)
+                }
             case "call_participants":
                 self.onCallChange(record)
             case "profiles":

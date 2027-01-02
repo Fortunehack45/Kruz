@@ -101,7 +101,7 @@ fun ReelsScreen(
     repostedReelNotes: Map<String, String> = emptyMap(),
     rankingSignals: com.kruz.app.core.KruzRankingSignals = com.kruz.app.core.KruzRankingSignals(),
     rankingEpoch: Int = 0,
-    onAddComment: (String, String, String?, Boolean) -> Unit = { _, _, _, _ -> },
+    onAddComment: (String, String, String?, Boolean, String?) -> Unit = { _, _, _, _, _ -> },
     onEditComment: (String, String, String) -> Unit = { _, _, _ -> },
     onDeleteComment: (String, String, String) -> Unit = { _, _, _ -> },
     onToggleCommentLike: (String, String) -> Unit = { _, _ -> },
@@ -139,6 +139,8 @@ fun ReelsScreen(
     var commentDraftField by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
     val commentDraft = commentDraftField.text
     var commentAnon by remember { mutableStateOf(false) }
+    var commentMediaUrl by remember(commentReelIdx) { mutableStateOf<String?>(null) }
+    var commentGifEmojiTab by remember { mutableStateOf<String?>(null) }
     var editingCommentId by remember { mutableStateOf<String?>(null) }
     var editedCommentBodies by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val commentScope = rememberCoroutineScope()
@@ -1265,6 +1267,18 @@ fun ReelsScreen(
                             },
                         )
                     }
+                    val rEmojiQuery = com.kruz.app.ui.components.activeEmojiShortcodeQuery(commentDraft)
+                    if (rEmojiQuery != null) {
+                        com.kruz.app.ui.components.KruzEmojiShortcodeSuggestions(
+                            query = rEmojiQuery,
+                            onSelect = { em ->
+                                commentDraftField = com.kruz.app.ui.components.textFieldValueAtEnd(
+                                    com.kruz.app.ui.components.insertCustomEmojiTokenAtTail(commentDraft, em),
+                                )
+                            },
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                        )
+                    }
                     HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
                     Column(modifier = Modifier.fillMaxWidth().background(p.sheetBg).navigationBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (editingCommentId != null) {
@@ -1285,6 +1299,36 @@ fun ReelsScreen(
                             ) {
                                 Text("Replying to @$user", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 Icon(KruzIcons.XBold, contentDescription = "Cancel reply", tint = p.inkMuted, modifier = Modifier.size(13.dp).clickable { replyTarget = null })
+                            }
+                        }
+                        val attachedReelGif = commentMediaUrl
+                        if (!attachedReelGif.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .width(116.dp)
+                                    .height(80.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(p.bgCard),
+                            ) {
+                                com.kruz.app.ui.components.KruzMediaImage(
+                                    resId = null,
+                                    url = attachedReelGif,
+                                    contentDescription = "GIF attachment",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.65f))
+                                        .clickable { commentMediaUrl = null },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(KruzIcons.XBold, contentDescription = "Remove GIF", tint = Color.White, modifier = Modifier.size(11.dp))
+                                }
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1315,6 +1359,7 @@ fun ReelsScreen(
                                 Text("Turn off", color = p.inkMuted, fontSize = 12.sp, modifier = Modifier.clickable { commentAnon = false })
                             }
                         }
+                        val canSendReelComment = commentDraft.isNotBlank() || !commentMediaUrl.isNullOrBlank()
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(
                                 modifier = Modifier
@@ -1335,6 +1380,7 @@ fun ReelsScreen(
                             Row(
                                 modifier = Modifier.weight(1f).height(38.dp).clip(CircleShape).background(p.bgCard).padding(start = 14.dp, end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 BasicTextField(
                                     value = commentDraftField,
@@ -1346,10 +1392,25 @@ fun ReelsScreen(
                                 )
                                 Box(
                                     modifier = Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .border(1.dp, p.inkSecondary, RoundedCornerShape(5.dp))
+                                        .clickable { commentGifEmojiTab = "gif" }
+                                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                                ) {
+                                    Text("GIF", color = p.inkSecondary, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold)
+                                }
+                                Icon(
+                                    KruzIcons.Smiley,
+                                    contentDescription = "Emoji",
+                                    tint = p.inkSecondary,
+                                    modifier = Modifier.size(17.dp).clickable { commentGifEmojiTab = "custom" },
+                                )
+                                Box(
+                                    modifier = Modifier
                                         .size(30.dp)
                                         .clip(CircleShape)
-                                        .background(if (commentDraft.isBlank()) p.borderStrong else p.brand)
-                                        .clickable(enabled = commentDraft.isNotBlank()) {
+                                        .background(if (canSendReelComment) p.brand else p.borderStrong)
+                                        .clickable(enabled = canSendReelComment) {
                                             val editId = editingCommentId
                                             val text = commentDraft.trim()
                                             if (editId != null) {
@@ -1358,9 +1419,10 @@ fun ReelsScreen(
                                                 commentDraftField = androidx.compose.ui.text.input.TextFieldValue("")
                                                 onEditComment(reel.id, editId, text)
                                             } else {
-                                                onAddComment(reel.id, text, replyTarget?.first, commentAnon)
+                                                onAddComment(reel.id, text, replyTarget?.first, commentAnon, commentMediaUrl)
                                                 replyTarget?.first?.let { pid -> expandedReplies = expandedReplies + pid }
                                                 commentDraftField = androidx.compose.ui.text.input.TextFieldValue("")
+                                                commentMediaUrl = null
                                                 replyTarget = null
                                             }
                                         },
@@ -1369,7 +1431,7 @@ fun ReelsScreen(
                                     Icon(
                                         KruzIcons.ArrowUpBold,
                                         contentDescription = "Send",
-                                        tint = if (commentDraft.isBlank()) p.inkMuted else Color.White,
+                                        tint = if (canSendReelComment) Color.White else p.inkMuted,
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
@@ -1378,6 +1440,25 @@ fun ReelsScreen(
                     }
                 }
             }
+        }
+        commentGifEmojiTab?.let { startTab ->
+            com.kruz.app.ui.components.KruzGifEmojiSheet(
+                initialTab = startTab,
+                allowGif = true,
+                onSelectGif = { gif ->
+                    commentMediaUrl = gif.url
+                    commentGifEmojiTab = null
+                },
+                onSelectEmoji = { token ->
+                    val cur = commentDraftField
+                    val start = cur.selection.min.coerceIn(0, cur.text.length)
+                    val end = cur.selection.max.coerceIn(0, cur.text.length)
+                    val next = cur.text.substring(0, start) + token + cur.text.substring(end)
+                    commentDraftField = androidx.compose.ui.text.input.TextFieldValue(next, androidx.compose.ui.text.TextRange(start + token.length))
+                    commentGifEmojiTab = null
+                },
+                onDismiss = { commentGifEmojiTab = null },
+            )
         }
 
         repostSheetReelComment?.let { (targetReel, targetComment) ->
@@ -1661,7 +1742,28 @@ private fun ReelCommentRow(
                 }
                 if (!isAnonC && c.isCreator) Text("· Creator", color = p.brand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
-            Text(c.text, color = p.inkPrimary, fontSize = 14.sp)
+            if (c.text.isNotBlank()) {
+                com.kruz.app.ui.components.KruzRichText(
+                    text = c.text,
+                    color = p.inkPrimary,
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp,
+                    onMentionClick = onOpenProfile,
+                )
+            }
+            if (!c.mediaUrl.isNullOrBlank()) {
+                com.kruz.app.ui.components.KruzMediaImage(
+                    resId = null,
+                    url = c.mediaUrl,
+                    contentDescription = "Comment media",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .widthIn(max = 210.dp)
+                        .heightIn(min = 100.dp, max = 160.dp)
+                        .clip(RoundedCornerShape(12.dp)),
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(c.timeAgo, color = p.inkMuted, fontSize = 12.sp)
                 Text("Reply", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onReply(c) })

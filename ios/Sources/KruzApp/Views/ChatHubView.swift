@@ -12,6 +12,10 @@ struct ChatHubView: View {
     var onOpenPost: ((String, String) -> Void)? = nil
     var onStartCallInConversation: ((_ thread: ChatThreadItem, _ callType: String) -> Void)? = nil
     var onThreadOpenChange: ((Bool) -> Void)? = nil
+    var typingUsers: [TypingUserInfo] = []
+    var onTypingSignal: ((_ conversationId: String, _ isTyping: Bool) -> Void)? = nil
+    var onEnterRoom: ((String) -> Void)? = nil
+    var onLeaveRoom: ((String) -> Void)? = nil
     var onRefreshChats: (() -> Void)? = nil
     var onToast: ((String) -> Void)? = nil
 
@@ -44,10 +48,20 @@ struct ChatHubView: View {
     @State private var recordingVoice = false
     @State private var voiceSeconds = 0
     @State private var voiceTimer: Timer? = nil
+    @State private var showGifEmojiPicker = false
+    @State private var gifEmojiStartTab = "gif"
+    @State private var lastTypingEmitAt: TimeInterval = 0
+    @State private var typingIdleTask: Task<Void, Never>? = nil
 
     private let quickReactions = ["❤️", "😂", "🔥", "😮", "😢", "👍"]
 
     private func setRoom(_ id: String?) {
+        let prev = openThreadId
+        if let prev, prev != id {
+            onLeaveRoom?(prev)
+            typingIdleTask?.cancel()
+            onTypingSignal?(prev, false)
+        }
         openThreadId = id
         showRoomInfo = false
         replyTarget = nil
@@ -58,7 +72,49 @@ struct ChatHubView: View {
         slowModeTimer = nil
         onThreadOpenChange?(id != nil)
         if let id {
-            Task { _ = await KruzBackendClient.shared.markConversationRead(conversationId: id) }
+            onEnterRoom?(id)
+            Task {
+                _ = await KruzBackendClient.shared.markConversationRead(conversationId: id)
+                let rows = await KruzBackendClient.shared.fetchConversationMessages(conversationId: id, limit: 120)
+                if !rows.isEmpty {
+                    let myUid = KruzBackendClient.shared.currentUserId ?? ""
+                    await MainActor.run {
+                        if let ti = threads.firstIndex(where: { $0.id == id }) {
+                            var existing = threads[ti].messages
+                            var changed = false
+                            for r in rows {
+                                guard let mid = r["id"] as? String else { continue }
+                                if let ei = existing.firstIndex(where: { $0.id == mid }) {
+                                    if let st = r["status"] as? String, !st.isEmpty, existing[ei].status != st {
+                                        existing[ei].status = st
+                                        changed = true
+                                    }
+                                } else {
+                                    let sid = (r["sender_id"] as? String) ?? ""
+                                    let isMe = !myUid.isEmpty && sid == myUid
+                                    let isVn = (r["is_voice_note"] as? Bool) ?? false
+                                    existing.append(ChatMessageItem(
+                                        id: mid,
+                                        sender: isMe ? "me" : "them",
+                                        senderId: sid,
+                                        text: (r["body"] as? String) ?? "",
+                                        time: KruzSupabaseDataService.relativeTime(from: r["created_at"] as? String),
+                                        isMe: isMe,
+                                        mediaUrl: r["media_url"] as? String,
+                                        mediaType: r["media_type"] as? String,
+                                        isVoiceNote: isVn,
+                                        voiceDuration: r["voice_duration"] as? String,
+                                        status: (r["status"] as? String) ?? "sent",
+                                        createdAtIso: (r["created_at"] as? String) ?? ""
+                                    ))
+                                    changed = true
+                                }
+                            }
+                            if changed { threads[ti].messages = existing }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -820,13 +876,16 @@ struct ChatHubView: View {
                                 Text(t.name).font(.system(size: 15, weight: .bold)).foregroundColor(palette.inkPrimary).lineLimit(1)
                                 if t.verified { KruzVerifiedBadge(size: 12, isOrg: t.isOrg, isGov: t.isGov, palette: palette) }
                             }
+                            let isPeerTyping = !typingUsers.isEmpty
                             Text(
-                                t.isGlobalSquare
-                                    ? "\(t.memberCount) members\(t.isReadOnly ? " · Read-only" : (t.slowModeSeconds > 0 ? " · Slow mode \(formatSlowModeLabel(t.slowModeSeconds))" : " · Global public chat"))"
-                                    : (t.type == "group" ? "\(t.memberCount) members\(t.slowModeSeconds > 0 ? " · Slow mode \(formatSlowModeLabel(t.slowModeSeconds))" : "")" : (t.online ? "Active now · Encrypted" : "Encrypted · Kruz"))
+                                isPeerTyping
+                                    ? (typingUsers.count == 1 ? "\(typingUsers[0].displayName) is typing..." : "Multiple people typing...")
+                                    : (t.isGlobalSquare
+                                        ? "\(t.memberCount) members\(t.isReadOnly ? " · Read-only" : (t.slowModeSeconds > 0 ? " · Slow mode \(formatSlowModeLabel(t.slowModeSeconds))" : " · Global public chat"))"
+                                        : (t.type == "group" ? "\(t.memberCount) members\(t.slowModeSeconds > 0 ? " · Slow mode \(formatSlowModeLabel(t.slowModeSeconds))" : "")" : (t.online ? "Active now · Encrypted" : "Encrypted · Kruz")))
                             )
-                                .font(.system(size: 11.5))
-                                .foregroundColor(t.online ? palette.emerald : palette.inkMuted)
+                                .font(.system(size: 11.5, weight: isPeerTyping ? .semibold : .regular))
+                                .foregroundColor((isPeerTyping || t.online) ? palette.emerald : palette.inkMuted)
                         }
                     }
                 }
@@ -1039,7 +1098,9 @@ struct ChatHubView: View {
                                         }
                                         HStack(spacing: 5) {
                                             ForEach(m.reactions, id: \.self) { em in
-                                                Text(em).font(.system(size: 11)).padding(.horizontal, 6).padding(.vertical, 2)
+                                                KruzRichEmojiText(text: em, fontSize: 12, color: palette.inkPrimary)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
                                                     .background(Capsule().fill(palette.bgSubtle))
                                             }
                                             if m.edited { Text("Edited").font(.system(size: 10)).foregroundColor(palette.inkMuted) }
@@ -1069,6 +1130,9 @@ struct ChatHubView: View {
                                     )
                                 }
                             }
+                        }
+                        if !typingUsers.isEmpty {
+                            KruzTypingIndicatorBubble(senderName: t.type == "group" ? typingUsers.first?.displayName : nil)
                         }
                         Color.clear.frame(height: 1).id("chat-bottom")
                     }
@@ -1171,6 +1235,30 @@ struct ChatHubView: View {
                         .background(Circle().fill(palette.bgCard))
                 }
 
+                Button {
+                    gifEmojiStartTab = "gif"
+                    showGifEmojiPicker = true
+                } label: {
+                    Text("GIF")
+                        .font(.system(size: 10, weight: .black))
+                        .foregroundColor(palette.inkSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 7).stroke(palette.inkSecondary.opacity(0.6), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    gifEmojiStartTab = "custom"
+                    showGifEmojiPicker = true
+                } label: {
+                    Image(systemName: "face.smiling")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(palette.inkSecondary)
+                        .frame(width: 30, height: 34)
+                }
+                .buttonStyle(.plain)
+
                 let slowExempt = isSlowModeExempt(isGroupAdmin: t.isAdmin, isGlobalSquare: t.isGlobalSquare, myRole: t.myRole)
                 let slowThrottled = t.type == "group" && !slowExempt && slowModeLeft > 0
                 TextField(
@@ -1187,6 +1275,22 @@ struct ChatHubView: View {
                     .frame(height: 40)
                     .background(Capsule().fill(palette.bgCard))
                     .onChange(of: draft) { newVal in
+                        let trimmedNow = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
+                        typingIdleTask?.cancel()
+                        if !trimmedNow.isEmpty {
+                            let now = Date().timeIntervalSince1970
+                            if now - lastTypingEmitAt >= 2.8 {
+                                lastTypingEmitAt = now
+                                onTypingSignal?(t.id, true)
+                            }
+                            typingIdleTask = Task {
+                                try? await Task.sleep(nanoseconds: 3_500_000_000)
+                                guard !Task.isCancelled else { return }
+                                await MainActor.run { onTypingSignal?(t.id, false) }
+                            }
+                        } else {
+                            onTypingSignal?(t.id, false)
+                        }
                         draftPreviewTask?.cancel()
                         guard let detected = kruzExtractFirstURL(from: newVal), !draftDismissedPreviewURLs.contains(detected) else {
                             if kruzExtractFirstURL(from: newVal) == nil { draftLinkPreview = nil }
@@ -1252,6 +1356,39 @@ struct ChatHubView: View {
             }
         }
         .background(palette.bgCanvas)
+        .sheet(isPresented: $showGifEmojiPicker) {
+            KruzGifAndEmojiPickerSheet(
+                initialTab: gifEmojiStartTab,
+                allowGif: true,
+                onSelectGif: { gif in
+                    let localId = UUID().uuidString
+                    thread.wrappedValue.messages.append(
+                        ChatMessageItem(
+                            id: localId,
+                            sender: "me",
+                            text: "",
+                            time: "now",
+                            isMe: true,
+                            mediaUrl: gif.url,
+                            mediaType: "gif",
+                            status: "sent"
+                        )
+                    )
+                    thread.wrappedValue.subtitle = "GIF"
+                    Task {
+                        _ = await KruzBackendClient.shared.sendMessageDetailed(
+                            conversationId: t.id,
+                            body: "",
+                            mediaUrl: gif.url,
+                            mediaType: "gif"
+                        )
+                    }
+                },
+                onSelectEmoji: { token in
+                    draft += token
+                }
+            )
+        }
     }
 
     private func bannerBar(icon: String, title: String, preview: String, onClear: @escaping () -> Void) -> some View {

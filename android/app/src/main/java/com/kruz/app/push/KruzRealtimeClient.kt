@@ -28,6 +28,8 @@ class KruzRealtimeClient(
     private val onProfileChange: (JSONObject) -> Unit,
     private val onVibeSessionChange: (JSONObject) -> Unit = {},
     private val onVibeMessageInsert: (JSONObject) -> Unit = {},
+    private val onMessageUpdate: (JSONObject) -> Unit = {},
+    private val onTypingEvent: (JSONObject) -> Unit = {},
 ) {
     private val client = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -62,6 +64,7 @@ class KruzRealtimeClient(
     @Volatile private var allowedConversationIds: Set<String> = emptySet()
     @Volatile private var conversationFilterActive: Boolean = false
     @Volatile private var activeVibeSessionId: String? = null
+    @Volatile private var activeTypingConversationId: String? = null
 
     fun updateActiveFilters(conversationIds: Set<String>, vibeSessionId: String? = activeVibeSessionId) {
         allowedConversationIds = conversationIds.toSet()
@@ -74,6 +77,75 @@ class KruzRealtimeClient(
         if (cid.isEmpty()) return
         allowedConversationIds = allowedConversationIds + cid
         conversationFilterActive = true
+    }
+
+    fun joinTypingChannel(conversationId: String) {
+        val cid = conversationId.trim()
+        if (cid.isEmpty()) return
+        val prev = activeTypingConversationId
+        if (prev == cid) return
+        if (!prev.isNullOrBlank()) leaveTypingChannel(prev)
+        activeTypingConversationId = cid
+        sendJoinTypingTopic(cid)
+    }
+
+    fun leaveTypingChannel(conversationId: String) {
+        val cid = conversationId.trim()
+        if (cid.isEmpty()) return
+        if (activeTypingConversationId == cid) activeTypingConversationId = null
+        sendJson(
+            JSONObject()
+                .put("topic", "realtime:kruz-typing-$cid")
+                .put("event", "phx_leave")
+                .put("payload", JSONObject())
+                .put("ref", refSeq.getAndIncrement().toString()),
+        )
+    }
+
+    fun sendTypingBroadcast(
+        conversationId: String,
+        name: String,
+        handle: String,
+        avatarUrl: String?,
+        isTyping: Boolean,
+    ) {
+        val cid = conversationId.trim()
+        if (cid.isEmpty()) return
+        val inner = JSONObject()
+            .put("conversation_id", cid)
+            .put("user_id", userId)
+            .put("name", name)
+            .put("handle", handle)
+            .put("avatar_url", avatarUrl.orEmpty())
+            .put("is_typing", isTyping)
+            .put("ts", System.currentTimeMillis())
+        val payload = JSONObject()
+            .put("type", "broadcast")
+            .put("event", "typing")
+            .put("payload", inner)
+        sendJson(
+            JSONObject()
+                .put("topic", "realtime:kruz-typing-$cid")
+                .put("event", "broadcast")
+                .put("payload", payload)
+                .put("ref", refSeq.getAndIncrement().toString()),
+        )
+    }
+
+    private fun sendJoinTypingTopic(conversationId: String) {
+        val config = JSONObject()
+            .put("broadcast", JSONObject().put("self", false))
+            .put("presence", JSONObject().put("key", ""))
+        val joinPayload = JSONObject()
+            .put("config", config)
+            .put("access_token", accessToken)
+        sendJson(
+            JSONObject()
+                .put("topic", "realtime:kruz-typing-$conversationId")
+                .put("event", "phx_join")
+                .put("payload", joinPayload)
+                .put("ref", refSeq.getAndIncrement().toString()),
+        )
     }
 
     fun start() {
@@ -111,7 +183,7 @@ class KruzRealtimeClient(
                         )
                         .put(
                             JSONObject()
-                                .put("event", "INSERT")
+                                .put("event", "*")
                                 .put("schema", "public")
                                 .put("table", "messages"),
                         )
@@ -155,6 +227,9 @@ class KruzRealtimeClient(
                             .put("payload", joinPayload)
                             .put("ref", refSeq.getAndIncrement().toString()),
                     )
+                    activeTypingConversationId?.takeIf { it.isNotBlank() }?.let { cid ->
+                        sendJoinTypingTopic(cid)
+                    }
                     handler.removeCallbacks(heartbeatRunnable)
                     handler.postDelayed(heartbeatRunnable, 25_000L)
                 }
@@ -162,18 +237,33 @@ class KruzRealtimeClient(
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     runCatching {
                         val msg = JSONObject(text)
-                        if (msg.optString("event") != "postgres_changes") return
+                        val evt = msg.optString("event")
+                        if (evt == "broadcast") {
+                            val bPayload = msg.optJSONObject("payload") ?: return
+                            if (bPayload.optString("event") == "typing") {
+                                val inner = bPayload.optJSONObject("payload") ?: return
+                                handler.post { onTypingEvent(inner) }
+                            }
+                            return
+                        }
+                        if (evt != "postgres_changes") return
                         val data = msg.optJSONObject("payload")?.optJSONObject("data") ?: return
                         val table = data.optString("table")
+                        val changeType = data.optString("type").uppercase()
                         val record = data.optJSONObject("record") ?: return
                         when (table) {
                             "notifications" -> handler.post { onNotificationInsert(record) }
                             "messages" -> {
                                 val cid = record.optString("conversation_id")
-                                val allowed = allowedConversationIds
-                                val relevant = cid.isNotBlank() &&
-                                    (!conversationFilterActive || cid in allowed)
-                                if (relevant) handler.post { onMessageInsert(record) }
+                                if (cid.isNotBlank()) {
+                                    // RLS on public.messages already scopes Realtime delivery to authorized members.
+                                    // Do NOT drop unknown conversation_ids locally — new DMs & voice notes must arrive.
+                                    if (changeType == "UPDATE") {
+                                        handler.post { onMessageUpdate(record) }
+                                    } else {
+                                        handler.post { onMessageInsert(record) }
+                                    }
+                                }
                             }
                             "call_participants" -> handler.post { onCallChange(record) }
                             "profiles" -> handler.post { onProfileChange(record) }

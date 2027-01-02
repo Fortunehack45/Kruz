@@ -76,7 +76,7 @@ private fun curveSellGross(supply: Double, shares: Double): Double {
     return if (d > 0.0) d * (MARKET_BUY_BASE_KZ + MARKET_CURVE_SLOPE * nextS) + 0.02 * d * d else 0.0
 }
 
-private val MARKET_BUY_PRESETS = listOf(10.0, 25.0, 50.0, 100.0)
+private val MARKET_BUY_PRESETS = listOf(1.0, 5.0, 10.0, 25.0)
 private val MARKET_SELL_PCT_PRESETS = listOf(25, 50, 75, 100)
 private val MARKET_TIMEFRAMES = listOf("1H", "24H", "7D", "ALL")
 
@@ -1017,7 +1017,8 @@ fun PostMarketSheet(
                                             )
                                         }
                                     }
-                                    val isMax = kzBalance > 0.0 && kotlin.math.abs(buyAmountKz - kzBalance.toInt().toDouble()) < 0.01
+                                    val maxAmt = kotlin.math.floor(kzBalance * 100.0) / 100.0
+                                    val isMax = maxAmt > 0.0 && kotlin.math.abs(buyAmountKz - maxAmt) < 0.005
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
@@ -1025,9 +1026,8 @@ fun PostMarketSheet(
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(if (isMax) p.brand.copy(alpha = 0.16f) else p.bgCard.copy(alpha = 0.65f))
                                             .clickable {
-                                                val maxAmt = kzBalance.toInt().toDouble()
                                                 buyAmountKz = maxAmt
-                                                customInput = maxAmt.toInt().toString()
+                                                customInput = String.format(Locale.US, "%.2f", maxAmt).trimEnd('0').trimEnd('.')
                                             },
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -1150,7 +1150,7 @@ fun PostMarketSheet(
                             }
                         }
 
-                        val canDo = cooldownSec == 0 && if (tradeMode == "buy") effectiveBuyKz >= 0.5 && kzBalance >= effectiveBuyKz else sellQty > 0.0
+                        val canDo = cooldownSec == 0 && if (tradeMode == "buy") effectiveBuyKz >= 0.10 && kzBalance >= effectiveBuyKz else sellQty > 0.0
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()

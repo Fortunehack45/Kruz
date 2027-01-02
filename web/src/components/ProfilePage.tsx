@@ -44,7 +44,6 @@ import {
   ShieldCheck,
   Sparkle,
   Broadcast,
-  Heart,
   SpeakerSimpleHigh,
   X,
 } from '@phosphor-icons/react';
@@ -59,14 +58,12 @@ import {
   fetchUserActiveSpace,
   formatProfileDayMonthYear,
   getProfileRelationship,
-  getSecretCrushStatus,
   listProfileConnections,
   listProfileOrgAffiliates,
   listProfileReplies,
   listProfileRepostedComments,
   recordProfileVisit,
   setPostNotificationMode,
-  submitSparkAction,
   toggleFollow,
   uploadKruzMedia,
   type ActiveSpacePresence,
@@ -569,14 +566,12 @@ export function ProfilePage({
   const effectiveShape: AvatarShape = isOrgAccount && profile.avatarShape === 'square' ? 'square' : 'circle';
 
   const [liveSpace, setLiveSpace] = useState<ActiveSpacePresence | null>(null);
-  const [crushStatus, setCrushStatus] = useState<{ canCrush: boolean; hasCrushed: boolean; isMatched: boolean }>({ canCrush: false, hasCrushed: false, isMatched: false });
   const [profileHighlights, setProfileHighlights] = useState<Record<string, any>[]>([]);
 
   useEffect(() => {
     const uid = profile.id;
     if (!uid) {
       setLiveSpace(null);
-      setCrushStatus({ canCrush: false, hasCrushed: false, isMatched: false });
       setProfileHighlights([]);
       return;
     }
@@ -587,11 +582,6 @@ export function ProfilePage({
     void fetchProfileHighlights(uid).then((rows) => {
       if (alive) setProfileHighlights(rows);
     });
-    if (!isSelf) {
-      void getSecretCrushStatus(uid).then((st) => {
-        if (alive) setCrushStatus(st);
-      });
-    }
     return () => { alive = false; };
   }, [profile.id, isSelf]);
 
@@ -1479,36 +1469,6 @@ export function ProfilePage({
             </>
           ) : (
             <>
-              {crushStatus.canCrush && (
-                <button
-                  type="button"
-                  className="top-circle-btn"
-                  aria-label={crushStatus.isMatched ? 'Mutual Crush' : crushStatus.hasCrushed ? 'Secret Crush sent' : 'Send Secret Crush'}
-                  title={crushStatus.isMatched ? 'Mutual Crush' : crushStatus.hasCrushed ? 'Secret Crush sent' : 'Send Secret Crush'}
-                  onClick={async () => {
-                    if (!profile.id || crushStatus.hasCrushed) {
-                      onToast(crushStatus.isMatched ? 'You matched on Campus Spark!' : 'Secret Crush sent — stays silent unless mutual.');
-                      return;
-                    }
-                    const res = await submitSparkAction(profile.id, 'secret_crush');
-                    if (res.ok) {
-                      setCrushStatus({ canCrush: true, hasCrushed: true, isMatched: Boolean(res.matched) });
-                      onToast(res.matched ? `Mutual Crush with ${profile.name}! Open DMs to say hi.` : 'Secret Crush sent — stays hidden unless mutual.');
-                    } else {
-                      onToast(res.error || 'Could not send Secret Crush.');
-                    }
-                  }}
-                  style={{
-                    width: 34,
-                    height: 34,
-                    flexShrink: 0,
-                    background: crushStatus.hasCrushed ? 'rgba(255,79,4,0.16)' : 'var(--bg-card)',
-                    color: crushStatus.hasCrushed ? '#FF4F04' : 'var(--ink-primary)',
-                  }}
-                >
-                  <Heart size={16} weight={crushStatus.hasCrushed ? 'fill' : 'regular'} />
-                </button>
-              )}
               <button
                 type="button"
                 className="top-circle-btn"

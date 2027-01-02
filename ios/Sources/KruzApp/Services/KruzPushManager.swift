@@ -38,8 +38,25 @@ public final class KruzPushManager: NSObject, ObservableObject, UNUserNotificati
 
     @Published public var permissionGranted: Bool = false
     @Published public var apnsTokenHex: String? = nil
+    public var activeConversationId: String? = nil
     public var onDeepLink: ((KruzDeepLinkTarget) -> Void)?
     public var onSilentCallDismiss: ((_ callId: String, _ status: String) -> Void)?
+
+    public func cancelTypingNotification(conversationId: String) {
+        guard !conversationId.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { items in
+            let ids = items.compactMap { notif -> String? in
+                let info = notif.request.content.userInfo
+                let k = ("\(info["kind"] ?? info["kruz_notif_kind"] ?? "")").lowercased()
+                let cid = "\(info["conversation_id"] ?? info["target_conversation_id"] ?? "")"
+                return (k == "dm_typing" && cid == conversationId) ? notif.request.identifier : nil
+            }
+            if !ids.isEmpty {
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
+        }
+    }
 
     private override init() {
         super.init()
@@ -110,6 +127,19 @@ public final class KruzPushManager: NSObject, ObservableObject, UNUserNotificati
             completionHandler([])
             return
         }
+        let kind = ("\(info["kind"] ?? info["kruz_notif_kind"] ?? "")").lowercased()
+        let convId = "\(info["conversation_id"] ?? info["target_conversation_id"] ?? "")"
+        if kind == "dm_typing" && !convId.isEmpty && convId == activeConversationId {
+            completionHandler([])
+            return
+        }
+        if kind == "message" && !convId.isEmpty {
+            cancelTypingNotification(conversationId: convId)
+        }
+        if kind == "dm_typing" {
+            completionHandler([.banner])
+            return
+        }
         completionHandler([.banner, .sound, .badge])
     }
 
@@ -170,7 +200,7 @@ public final class KruzPushManager: NSObject, ObservableObject, UNUserNotificati
             target.openCallsHub = true
             return target
         }
-        if !convId.isEmpty || kind == "message" || kind == "message_reaction" || kind == "pinned_message" || kind == "group_join" || targetTab == "chat" {
+        if !convId.isEmpty || kind == "dm_typing" || kind == "message" || kind == "message_reaction" || kind == "pinned_message" || kind == "group_join" || targetTab == "chat" {
             target.tab = .chat
             target.conversationId = convId.isEmpty ? nil : convId
             return target

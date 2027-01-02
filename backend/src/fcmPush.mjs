@@ -314,6 +314,8 @@ export function buildFcmMessage({
   channel = 'kruz_social_v2',
   data = {},
   platform = 'android',
+  ttlSeconds,
+  collapseKey,
 }) {
   const resolvedChannel = normalizeAndroidChannel(channel);
   const resolvedPlatform = String(platform || 'android').trim().toLowerCase();
@@ -329,6 +331,10 @@ export function buildFcmMessage({
 
   enforceDataBudget(stringData, data);
 
+  const safeTtl = Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? Math.floor(ttlSeconds) : null;
+  const safeCollapse = collapseKey ? String(collapseKey).trim().slice(0, 64) : '';
+  const threadId = String(stringData.conversation_id || stringData.target_conversation_id || '').trim();
+
   if (resolvedPlatform === 'ios') {
     const kindLower = String(stringData.kind || '').trim().toLowerCase();
     const isSilentCallDismiss =
@@ -337,6 +343,7 @@ export function buildFcmMessage({
         String(stringData.status || '').trim().toLowerCase() === 'declined' ||
         String(stringData.silent || '').trim().toLowerCase() === 'true');
     const isIncomingCall = kindLower === 'call' && !isSilentCallDismiss;
+    const isTypingPush = kindLower === 'dm_typing';
 
     if (isSilentCallDismiss) {
       return {
@@ -363,6 +370,8 @@ export function buildFcmMessage({
         headers: {
           'apns-priority': '10',
           'apns-push-type': 'alert',
+          ...(safeTtl ? { 'apns-expiration': String(Math.floor(Date.now() / 1000) + safeTtl) } : {}),
+          ...(safeCollapse ? { 'apns-collapse-id': safeCollapse } : {}),
         },
         payload: {
           aps: {
@@ -370,7 +379,8 @@ export function buildFcmMessage({
               title: stringData.title,
               body: stringData.body,
             },
-            sound: 'default',
+            ...(isTypingPush ? {} : { sound: 'default' }),
+            ...(threadId ? { 'thread-id': threadId } : {}),
             ...(isIncomingCall ? { 'interruption-level': 'time-sensitive' } : {}),
             'content-available': 1,
           },
@@ -384,12 +394,14 @@ export function buildFcmMessage({
     resolvedChannel === 'kruz_calls_v2' ||
     resolvedChannel === 'kruz_calls_v3' ||
     resolvedChannel === 'kruz_calls_v4';
+  const androidTtl = safeTtl ? `${safeTtl}s` : (isCallChannel ? '30s' : null);
   return {
     token,
     data: stringData,
     android: {
       priority: 'HIGH',
-      ...(isCallChannel ? { ttl: '30s' } : {}),
+      ...(androidTtl ? { ttl: androidTtl } : {}),
+      ...(safeCollapse ? { collapse_key: safeCollapse } : {}),
     },
   };
 }
@@ -405,12 +417,14 @@ export async function sendFcmPush({
   channel = 'kruz_social_v2',
   data = {},
   platform = 'android',
+  ttlSeconds,
+  collapseKey,
 }) {
   const sa = parseServiceAccount();
   if (!sa) return { ok: false, skipped: true, reason: 'FIREBASE_SERVICE_ACCOUNT_JSON not configured' };
 
   const accessToken = await getFcmAccessToken(sa);
-  const message = buildFcmMessage({ token, title, body, channel, data, platform });
+  const message = buildFcmMessage({ token, title, body, channel, data, platform, ttlSeconds, collapseKey });
 
   const resp = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
     method: 'POST',
@@ -721,3 +735,171 @@ export function startExpiredStoriesCleanupWorker() {
     },
   };
 }
+
+const TYPING_PUSH_COOLDOWN_MS = 45_000;
+const typingPushCooldown = new Map();
+
+function pruneTypingCooldowns(now) {
+  if (typingPushCooldown.size < 500) return;
+  for (const [k, ts] of typingPushCooldown.entries()) {
+    if (now - ts > TYPING_PUSH_COOLDOWN_MS * 2) {
+      typingPushCooldown.delete(k);
+    }
+  }
+}
+
+/**
+ * Snapchat-style push-only typing alert for 1:1 DMs ONLY (never groups/channels).
+ * Does NOT insert any row into `public.notifications` or `public.push_outbox`.
+ * Uses a 45s per-(sender, conversation) cooldown, 15s TTL, and collapse key so
+ * stale typing pushes never pile up on offline devices.
+ */
+export async function sendDmTypingPush({ senderId, conversationId }) {
+  const cleanSender = String(senderId || '').trim();
+  const cleanConv = String(conversationId || '').trim();
+  if (!cleanSender || !cleanConv) return { ok: false, skipped: 'invalid_args' };
+
+  const now = Date.now();
+  const cooldownKey = `${cleanSender}:${cleanConv}`;
+  const lastSent = typingPushCooldown.get(cooldownKey) || 0;
+  if (now - lastSent < TYPING_PUSH_COOLDOWN_MS) {
+    return { ok: true, skipped: 'cooldown' };
+  }
+  pruneTypingCooldowns(now);
+
+  const supabaseUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (!supabaseUrl || !serviceKey) return { ok: false, skipped: 'supabase_not_configured' };
+  if (!parseServiceAccount()) return { ok: false, skipped: 'fcm_not_configured' };
+
+  const headers = buildServiceHeaders(serviceKey);
+
+  try {
+    // 1. Verify strictly 1:1 DM (never groups/channels/global square)
+    const convRes = await fetch(
+      `${supabaseUrl}/rest/v1/conversations?id=eq.${encodeURIComponent(cleanConv)}&select=id,kind,is_global_square&limit=1`,
+      { headers, signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS) },
+    );
+    const convRows = convRes.ok ? await convRes.json() : [];
+    const conv = Array.isArray(convRows) ? convRows[0] : null;
+    if (!conv || String(conv.kind || '').toLowerCase() !== 'dm' || conv.is_global_square === true) {
+      return { ok: true, skipped: 'not_dm' };
+    }
+
+    // 2. Verify sender membership & single other recipient (respect mute/snooze/request status)
+    const memRes = await fetch(
+      `${supabaseUrl}/rest/v1/conversation_members?conversation_id=eq.${encodeURIComponent(cleanConv)}&select=user_id,muted,muted_until,snoozed_until,request_status`,
+      { headers, signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS) },
+    );
+    const memRows = memRes.ok ? await memRes.json() : [];
+    if (!Array.isArray(memRows) || memRows.length !== 2) {
+      return { ok: true, skipped: 'not_two_member_dm' };
+    }
+    const senderMem = memRows.find((m) => String(m.user_id) === cleanSender);
+    const recipientMem = memRows.find((m) => String(m.user_id) !== cleanSender);
+    if (!senderMem || !recipientMem || !recipientMem.user_id) {
+      return { ok: true, skipped: 'suppressed' };
+    }
+    const reqStatus = String(recipientMem.request_status || 'accepted').toLowerCase();
+    if (recipientMem.muted === true || reqStatus === 'pending' || reqStatus === 'blocked') {
+      return { ok: true, skipped: 'suppressed' };
+    }
+    const mutedUntilMs = recipientMem.muted_until ? Date.parse(recipientMem.muted_until) : 0;
+    const snoozedUntilMs = recipientMem.snoozed_until ? Date.parse(recipientMem.snoozed_until) : 0;
+    if ((mutedUntilMs && mutedUntilMs > now) || (snoozedUntilMs && snoozedUntilMs > now)) {
+      return { ok: true, skipped: 'suppressed' };
+    }
+
+    const recipientId = String(recipientMem.user_id);
+
+    // 3. Best-effort block check
+    try {
+      const blkRes = await fetch(
+        `${supabaseUrl}/rest/v1/user_blocks?blocker_id=eq.${encodeURIComponent(recipientId)}&blocked_id=eq.${encodeURIComponent(cleanSender)}&select=blocker_id&limit=1`,
+        { headers, signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS) },
+      );
+      if (blkRes.ok) {
+        const blkRows = await blkRes.json();
+        if (Array.isArray(blkRows) && blkRows.length > 0) {
+          return { ok: true, skipped: 'blocked' };
+        }
+      }
+    } catch {
+      // ignore if user_blocks query fails
+    }
+
+    // 4. Load sender display info + recipient notification preferences
+    const profRes = await fetch(
+      `${supabaseUrl}/rest/v1/profiles?id=in.(${encodeURIComponent(cleanSender)},${encodeURIComponent(recipientId)})&select=id,display_name,handle,avatar_url,notification_preferences`,
+      { headers, signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS) },
+    );
+    const profRows = profRes.ok ? await profRes.json() : [];
+    const senderProf = Array.isArray(profRows) ? profRows.find((p) => String(p.id) === cleanSender) : null;
+    const recipientProf = Array.isArray(profRows) ? profRows.find((p) => String(p.id) === recipientId) : null;
+    const np = recipientProf?.notification_preferences;
+    if (np && typeof np === 'object') {
+      if (np.push_enabled === false || np.direct_messages === false) {
+        return { ok: true, skipped: 'prefs_disabled' };
+      }
+    }
+
+    const senderHandle = String(senderProf?.handle || '').replace(/^@+/, '');
+    const senderDisplayName = String(senderProf?.display_name || '').trim() || (senderHandle ? `@${senderHandle}` : 'Someone');
+    const senderAvatarUrl = String(senderProf?.avatar_url || '').trim();
+
+    // 5. Fetch recipient device push tokens
+    const tokRes = await fetch(
+      `${supabaseUrl}/rest/v1/device_push_tokens?user_id=eq.${encodeURIComponent(recipientId)}&select=token,platform`,
+      { headers, signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS) },
+    );
+    const tokens = tokRes.ok ? await tokRes.json() : [];
+    if (!Array.isArray(tokens) || tokens.length === 0) {
+      return { ok: true, sent: 0, skipped: 'no_tokens' };
+    }
+
+    // Record cooldown immediately before fan-out to prevent duplicate bursts
+    typingPushCooldown.set(cooldownKey, now);
+
+    let sent = 0;
+    const results = await runWithConcurrency(
+      tokens.filter((t) => t?.token).map((t) => async () => {
+        const r = await sendFcmPush({
+          token: t.token,
+          title: senderDisplayName,
+          body: 'is typing...',
+          channel: 'kruz_messages_v2',
+          platform: t.platform || 'android',
+          ttlSeconds: 15,
+          collapseKey: `kruz_typing_${cleanConv}`,
+          data: {
+            kind: 'dm_typing',
+            ephemeral: 'true',
+            conversation_id: cleanConv,
+            target_conversation_id: cleanConv,
+            target_tab: 'chat',
+            actor_id: cleanSender,
+            actor_name: senderDisplayName,
+            actor_handle: senderHandle,
+            actor_avatar_url: senderAvatarUrl,
+            recipient_user_id: recipientId,
+          },
+        });
+        if (r.ok) {
+          sent += 1;
+        } else if (isStaleTokenError(r.error, r.status)) {
+          await fetch(
+            `${supabaseUrl}/rest/v1/device_push_tokens?token=eq.${encodeURIComponent(t.token)}`,
+            { method: 'DELETE', headers, signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS) },
+          ).catch(() => {});
+        }
+        return r;
+      }),
+      FCM_CONCURRENCY,
+    );
+
+    return { ok: true, sent, tokensFound: results.length };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err || 'typing_push_failed').slice(0, 120) };
+  }
+}
+

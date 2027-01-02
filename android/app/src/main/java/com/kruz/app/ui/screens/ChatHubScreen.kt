@@ -19,8 +19,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -392,6 +394,10 @@ fun ChatHubScreen(
     onEditorOpenChange: (Boolean) -> Unit = {},
     onThreadOpenChange: (Boolean) -> Unit = {},
     bottomChromeInsetDp: androidx.compose.ui.unit.Dp = 0.dp,
+    typingByConversation: Map<String, List<com.kruz.app.model.TypingUserInfo>> = emptyMap(),
+    onTypingSignal: (threadId: String, isTyping: Boolean) -> Unit = { _, _ -> },
+    onEnterChatRoom: (threadId: String) -> Unit = {},
+    onLeaveChatRoom: (threadId: String) -> Unit = {},
     onToast: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
@@ -403,10 +409,16 @@ fun ChatHubScreen(
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
     val voiceRecorder = remember { KruzVoiceRecorder(ctx) }
-    val voicePlayer = remember { KruzVoicePlayer() }
+    val voicePlayer = remember { KruzVoicePlayer(ctx.applicationContext) }
     var isRecordingVoice by remember { mutableStateOf(false) }
     var recElapsedSec by remember { mutableIntStateOf(0) }
     var voiceProgress by remember { mutableFloatStateOf(0f) }
+    var voiceElapsedMs by remember { mutableStateOf(0L) }
+    var voiceSpeedLabel by remember { mutableStateOf("1x") }
+    var gifEmojiSheetTab by remember { mutableStateOf<String?>(null) }
+    var lastTypingSentMs by remember { mutableStateOf(0L) }
+    var isLocalTyping by remember { mutableStateOf(false) }
+    val lastDmTypingPushMap = remember { mutableMapOf<String, Long>() }
     var showLocationSheet by remember { mutableStateOf(false) }
     var showPostPickerSheet by remember { mutableStateOf(false) }
     var isUploadingMedia by remember { mutableStateOf(false) }
@@ -818,11 +830,35 @@ fun ChatHubScreen(
         }
 
         DisposableEffect(roomKey) {
+            if (openThread != null) onEnterChatRoom(openThread.id)
             onDispose {
+                if (openThread != null) {
+                    if (isLocalTyping) {
+                        onTypingSignal(openThread.id, false)
+                        isLocalTyping = false
+                    }
+                    onLeaveChatRoom(openThread.id)
+                }
                 voiceRecorder.cancel()
                 voicePlayer.stop()
                 isRecordingVoice = false
                 playingVoiceId = null
+            }
+        }
+        LaunchedEffect(openThread?.id, messages.size) {
+            val tid = openThread?.id ?: return@LaunchedEffect
+            if (messages.lastOrNull()?.fromMe == false) {
+                onMarkRead(tid)
+            }
+        }
+        LaunchedEffect(draftField.text, isLocalTyping, openThread?.id) {
+            val tid = openThread?.id ?: return@LaunchedEffect
+            if (!isLocalTyping) return@LaunchedEffect
+            kotlinx.coroutines.delay(3500L)
+            if (isLocalTyping) {
+                isLocalTyping = false
+                lastTypingSentMs = 0L
+                onTypingSignal(tid, false)
             }
         }
         LaunchedEffect(isRecordingVoice) {
@@ -838,11 +874,13 @@ fun ChatHubScreen(
         LaunchedEffect(playingVoiceId) {
             if (playingVoiceId == null) {
                 voiceProgress = 0f
+                voiceElapsedMs = 0L
                 return@LaunchedEffect
             }
             while (playingVoiceId != null) {
                 voiceProgress = voicePlayer.progress()
-                kotlinx.coroutines.delay(150)
+                voiceElapsedMs = voicePlayer.currentPositionMs()
+                kotlinx.coroutines.delay(120)
             }
         }
         val totalItems = messages.size + 2
@@ -967,9 +1005,16 @@ fun ChatHubScreen(
                                             KruzAffiliateBadge(orgName = openThread!!.affiliatedOrg!!, avatarUrl = openThread.affiliatedOrgAvatarUrl, size = 13.5.dp)
                                         }
                                     }
+                                    val roomTypers = openThread?.let { typingByConversation[it.id].orEmpty() }.orEmpty()
+                                    val headerTypingLabel = when {
+                                        roomTypers.isEmpty() -> null
+                                        roomTypers.size == 1 -> if (openThread?.type == "group") "${roomTypers[0].name.substringBefore(" ")} is typing..." else "typing..."
+                                        else -> "${roomTypers.take(2).joinToString(", ") { it.name.substringBefore(" ") }} typing..."
+                                    }
                                     Text(
-                                        roomSub,
-                                        color = p.inkMuted,
+                                        headerTypingLabel ?: roomSub,
+                                        color = if (headerTypingLabel != null) p.brand else p.inkMuted,
+                                        fontWeight = if (headerTypingLabel != null) FontWeight.SemiBold else FontWeight.Normal,
                                         fontSize = 11.5.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1059,7 +1104,7 @@ fun ChatHubScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize().background(p.bgCanvas),
-                        contentPadding = PaddingValues(top = 12.dp, bottom = 22.dp, start = 14.dp, end = 14.dp),
+                        contentPadding = PaddingValues(top = 12.dp, bottom = 26.dp, start = 14.dp, end = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         // Centered Kruz Room Intro Card (tappable to open Conversation Info)
@@ -1503,8 +1548,14 @@ fun ChatHubScreen(
                                                     .background(bubbleBg)
                                                     .combinedClickable(
                                                         onClick = {
-                                                            if (m.isVoiceNote) playingVoiceId = if (isPlaying) null else m.id
-                                                            else {
+                                                            if (m.isVoiceNote) {
+                                                                if (!m.mediaUrl.isNullOrBlank()) {
+                                                                    val nowPlaying = voicePlayer.toggle(m.id, m.mediaUrl) { playingVoiceId = null }
+                                                                    playingVoiceId = if (nowPlaying) m.id else null
+                                                                } else {
+                                                                    onToast("Audio unavailable")
+                                                                }
+                                                            } else {
                                                                 editingMsg = null
                                                                 replyTarget = buildChatReplyRef(
                                                                     author = authorName,
@@ -1572,36 +1623,48 @@ fun ChatHubScreen(
                                                     }
                                                 }
                                             if (m.isVoiceNote) {
-                                                val realProgress = if (isPlaying) voiceProgress else 0f
-                                                val activeBars = if (isPlaying) (VOICE_BAR_HEIGHTS.size * realProgress).roundToInt().coerceIn(1, VOICE_BAR_HEIGHTS.size) else 0
+                                                val isActiveTrack = voicePlayer.activeId == m.id
+                                                val realProgress = if (isActiveTrack) voiceProgress else 0f
+                                                val activeBars = if (isActiveTrack) (VOICE_BAR_HEIGHTS.size * realProgress).roundToInt().coerceIn(0, VOICE_BAR_HEIGHTS.size) else 0
+                                                val elapsedSec = if (isActiveTrack) (voiceElapsedMs / 1000L).toInt() else 0
+                                                val timerText = if (isActiveTrack) {
+                                                    String.format(java.util.Locale.US, "%d:%02d", elapsedSec / 60, elapsedSec % 60)
+                                                } else {
+                                                    m.voiceDuration ?: "0:05"
+                                                }
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                    modifier = Modifier.clickable {
-                                                        if (isPlaying) {
-                                                            voicePlayer.stop()
-                                                            playingVoiceId = null
-                                                        } else if (!m.mediaUrl.isNullOrBlank()) {
-                                                            playingVoiceId = m.id
-                                                            voicePlayer.play(m.id, m.mediaUrl) { playingVoiceId = null }
-                                                        } else {
-                                                            onToast("Audio unavailable")
-                                                        }
-                                                    },
+                                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .size(30.dp)
+                                                            .size(32.dp)
                                                             .clip(CircleShape)
-                                                            .background(if (isMine) Color.White else p.btnSolidBg),
+                                                            .background(if (isMine) Color.White else p.btnSolidBg)
+                                                            .clickable {
+                                                                if (!m.mediaUrl.isNullOrBlank()) {
+                                                                    val nowPlaying = voicePlayer.toggle(m.id, m.mediaUrl) { playingVoiceId = null }
+                                                                    playingVoiceId = if (nowPlaying) m.id else null
+                                                                } else {
+                                                                    onToast("Audio unavailable")
+                                                                }
+                                                            },
                                                         contentAlignment = Alignment.Center,
                                                     ) {
-                                                        Icon(
-                                                            if (isPlaying) KruzIcons.PauseFill else KruzIcons.PlayFill,
-                                                            contentDescription = "Play voice note",
-                                                            tint = if (isMine) p.brand else p.btnSolidInk,
-                                                            modifier = Modifier.size(13.dp),
-                                                        )
+                                                        if (isActiveTrack && voicePlayer.isBuffering && isPlaying) {
+                                                            androidx.compose.material3.CircularProgressIndicator(
+                                                                color = if (isMine) p.brand else p.btnSolidInk,
+                                                                strokeWidth = 2.dp,
+                                                                modifier = Modifier.size(14.dp),
+                                                            )
+                                                        } else {
+                                                            Icon(
+                                                                if (isPlaying) KruzIcons.PauseFill else KruzIcons.PlayFill,
+                                                                contentDescription = if (isPlaying) "Pause voice note" else "Play voice note",
+                                                                tint = if (isMine) p.brand else p.btnSolidInk,
+                                                                modifier = Modifier.size(13.dp),
+                                                            )
+                                                        }
                                                     }
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
@@ -1615,14 +1678,77 @@ fun ChatHubScreen(
                                                             }
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .width(2.5.dp)
+                                                                    .width(3.dp)
                                                                     .height(bh.dp)
                                                                     .clip(CircleShape)
-                                                                    .background(barColor),
+                                                                    .background(barColor)
+                                                                    .clickable {
+                                                                        if (!m.mediaUrl.isNullOrBlank()) {
+                                                                            if (!isActiveTrack) {
+                                                                                voicePlayer.play(m.id, m.mediaUrl) { playingVoiceId = null }
+                                                                                playingVoiceId = m.id
+                                                                            }
+                                                                            voicePlayer.seekToFraction((bi + 1).toFloat() / VOICE_BAR_HEIGHTS.size.toFloat())
+                                                                        }
+                                                                    },
                                                             )
                                                         }
                                                     }
-                                                    Text(m.voiceDuration ?: "0:05", color = subtleInk, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                                    Text(timerText, color = subtleInk, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                                    if (isActiveTrack) {
+                                                        Text(
+                                                            voiceSpeedLabel,
+                                                            color = if (isMine) p.brand else Color.White,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            modifier = Modifier
+                                                                .clip(CircleShape)
+                                                                .background(if (isMine) Color.White else p.brand)
+                                                                .clickable {
+                                                                    val spd = voicePlayer.cycleSpeed()
+                                                                    voiceSpeedLabel = if (spd == 1.0f) "1x" else if (spd == 1.5f) "1.5x" else "2x"
+                                                                }
+                                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                        )
+                                                    }
+                                                }
+                                            } else if (m.mediaType == "gif" && !m.mediaUrl.isNullOrBlank()) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(220.dp)
+                                                            .heightIn(min = 120.dp, max = 240.dp)
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .background(p.bgCard),
+                                                    ) {
+                                                        com.kruz.app.ui.components.KruzAnimatedImage(
+                                                            url = m.mediaUrl,
+                                                            contentDescription = "GIF",
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                        Text(
+                                                            "GIF",
+                                                            color = Color.White,
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomStart)
+                                                                .padding(6.dp)
+                                                                .clip(RoundedCornerShape(4.dp))
+                                                                .background(Color(0x99000000))
+                                                                .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                                        )
+                                                    }
+                                                    if (displayBody.isNotBlank()) {
+                                                        KruzRichText(
+                                                            text = displayBody,
+                                                            color = textInk,
+                                                            fontSize = 14.sp,
+                                                            lineHeight = 19.sp,
+                                                            jumboIfEmojiOnly = false,
+                                                        )
+                                                    }
                                                 }
                                             } else if (m.mediaType == "image" && !m.mediaUrl.isNullOrBlank()) {
                                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1885,7 +2011,13 @@ fun ChatHubScreen(
                                                             }
                                                         }
                                                     } else {
-                                                        Text(displayBody, color = textInk, fontSize = 14.5.sp, lineHeight = 20.sp)
+                                                        KruzRichText(
+                                                            text = displayBody,
+                                                            color = textInk,
+                                                            fontSize = 14.5.sp,
+                                                            lineHeight = 20.sp,
+                                                            jumboIfEmojiOnly = true,
+                                                        )
                                                     }
                                                 }
                                             }
@@ -1918,7 +2050,12 @@ fun ChatHubScreen(
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                                                     ) {
-                                                        Text(rx.emoji, fontSize = 11.5.sp)
+                                                        KruzRichText(
+                                                            text = rx.emoji,
+                                                            fontSize = 12.sp,
+                                                            lineHeight = 16.sp,
+                                                            color = if (rx.reacted) p.brand else p.inkPrimary,
+                                                        )
                                                         Text(
                                                             "${rx.count}",
                                                             color = if (rx.reacted) p.brand else p.inkSecondary,
@@ -2077,7 +2214,12 @@ fun ChatHubScreen(
                                                             verticalAlignment = Alignment.CenterVertically,
                                                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                                                         ) {
-                                                            Text(rx.emoji, fontSize = 11.5.sp)
+                                                            KruzRichText(
+                                                                text = rx.emoji,
+                                                                fontSize = 12.sp,
+                                                                lineHeight = 16.sp,
+                                                                color = if (rx.reacted) p.brand else p.inkPrimary,
+                                                            )
                                                             Text("${rx.count}", color = if (rx.reacted) p.brand else p.inkSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                                         }
                                                     }
@@ -2087,6 +2229,18 @@ fun ChatHubScreen(
                                     }
                                 }
                             }
+                                }
+                            }
+                        }
+                        if (openThread != null) {
+                            val activeTypers = typingByConversation[openThread.id].orEmpty()
+                            if (activeTypers.isNotEmpty()) {
+                                item(key = "typing-indicator-bubble") {
+                                    KruzTypingIndicatorRow(
+                                        typers = activeTypers,
+                                        isGroup = openThread.type == "group",
+                                        fallbackAvatarUrl = if (openThread.type != "group") openThread.avatarUrl else null,
+                                    )
                                 }
                             }
                         }
@@ -2472,7 +2626,34 @@ fun ChatHubScreen(
                     ) {
                         BasicTextField(
                             value = draftField,
-                            onValueChange = { draftField = it },
+                            onValueChange = { next ->
+                                draftField = next
+                                if (openThread != null) {
+                                    val now = System.currentTimeMillis()
+                                    if (next.text.isBlank()) {
+                                        if (isLocalTyping) {
+                                            isLocalTyping = false
+                                            lastTypingSentMs = 0L
+                                            onTypingSignal(openThread.id, false)
+                                        }
+                                    } else {
+                                        val wasIdle = !isLocalTyping
+                                        isLocalTyping = true
+                                        if (wasIdle || now - lastTypingSentMs >= 2800L) {
+                                            lastTypingSentMs = now
+                                            onTypingSignal(openThread.id, true)
+                                        }
+                                        // Snapchat-style push-only typing notification: STRICTLY 1:1 DMs only
+                                        if (wasIdle && openThread.type != "group" && !openThread.isGlobalSquare) {
+                                            val lastPush = lastDmTypingPushMap[openThread.id] ?: 0L
+                                            if (now - lastPush >= 30_000L) {
+                                                lastDmTypingPushMap[openThread.id] = now
+                                                roomScope.launch { KruzSupabaseClient.triggerDmTypingPush(openThread.id) }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
                             textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.5.sp),
                             cursorBrush = SolidColor(p.brand),
                             modifier = Modifier.weight(1f),
@@ -2504,11 +2685,24 @@ fun ChatHubScreen(
                                     .padding(horizontal = 7.dp, vertical = 2.dp),
                             )
                         }
+                        if (openThread != null) {
+                            Text(
+                                "GIF",
+                                color = if (gifEmojiSheetTab == "gif") p.brand else p.inkSecondary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .border(1.dp, if (gifEmojiSheetTab == "gif") p.brand else p.inkSecondary, RoundedCornerShape(4.dp))
+                                    .clickable { gifEmojiSheetTab = "gif"; showAttachStrip = false; showEmojiStrip = false }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
                         Icon(
                             KruzIcons.Smiley,
                             contentDescription = "Emoji",
-                            tint = if (showEmojiStrip) p.brand else p.inkSecondary,
-                            modifier = Modifier.size(20.dp).clickable { showEmojiStrip = !showEmojiStrip; showAttachStrip = false },
+                            tint = if (showEmojiStrip || gifEmojiSheetTab == "custom") p.brand else p.inkSecondary,
+                            modifier = Modifier.size(20.dp).clickable { gifEmojiSheetTab = "custom"; showAttachStrip = false; showEmojiStrip = false },
                         )
                     }
                     val canSend = draft.isNotBlank() || stagedMediaUri != null
@@ -2584,6 +2778,12 @@ fun ChatHubScreen(
                                     } else {
                                         onSendServerMessage(activeServer!!.id, openChannel!!.id, txt, replyTarget)
                                     }
+                                    if (openThread != null && isLocalTyping) {
+                                        isLocalTyping = false
+                                        lastTypingSentMs = 0L
+                                        onTypingSignal(openThread.id, false)
+                                    }
+                                    com.kruz.app.ui.components.KruzCustomEmojiRegistry.trackUsageInText(txt)
                                     draftField = androidx.compose.ui.text.input.TextFieldValue("")
                                     draftLinkPreview = null
                                     draftDismissedUrls = emptySet()
@@ -2605,6 +2805,59 @@ fun ChatHubScreen(
                         )
                     }
                 }
+                val scq = com.kruz.app.ui.components.activeEmojiShortcodeQuery(draftField.text)
+                if (scq != null) {
+                    com.kruz.app.ui.components.KruzEmojiShortcodeSuggestions(
+                        query = scq,
+                        onSelect = { em ->
+                            val nextText = com.kruz.app.ui.components.insertCustomEmojiTokenAtTail(draftField.text, em)
+                            draftField = androidx.compose.ui.text.input.TextFieldValue(
+                                nextText,
+                                androidx.compose.ui.text.TextRange(nextText.length),
+                            )
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
+                }
+            }
+
+            gifEmojiSheetTab?.let { tab ->
+                if (openThread != null) {
+                    com.kruz.app.ui.components.KruzGifEmojiSheet(
+                        initialTab = tab,
+                        allowGif = true,
+                        onSelectGif = { gif ->
+                            onSendAttachment(
+                                openThread.id,
+                                draft.trim(),
+                                gif.url,
+                                "gif",
+                                false,
+                                null,
+                                null,
+                                false,
+                                null,
+                                null,
+                            )
+                            if (isLocalTyping) {
+                                isLocalTyping = false
+                                lastTypingSentMs = 0L
+                                onTypingSignal(openThread.id, false)
+                            }
+                            draftField = androidx.compose.ui.text.input.TextFieldValue("")
+                            gifEmojiSheetTab = null
+                        },
+                        onSelectEmoji = { token ->
+                            val nextText = draftField.text + token
+                            draftField = androidx.compose.ui.text.input.TextFieldValue(
+                                nextText,
+                                androidx.compose.ui.text.TextRange(nextText.length),
+                            )
+                            gifEmojiSheetTab = null
+                        },
+                        onDismiss = { gifEmojiSheetTab = null },
+                    )
                 }
             }
 
@@ -3808,3 +4061,88 @@ fun ChatHubScreen(
         }
     }
 }
+
+@Composable
+private fun KruzTypingIndicatorRow(
+    typers: List<com.kruz.app.model.TypingUserInfo>,
+    isGroup: Boolean,
+    fallbackAvatarUrl: String?,
+) {
+    val p = LocalKruzPalette.current
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "kruzTypingWave")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * kotlin.math.PI).toFloat(),
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(durationMillis = 1200, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
+        ),
+        label = "typingPhase",
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy((-8).dp), verticalAlignment = Alignment.CenterVertically) {
+            typers.take(3).forEach { tp ->
+                Box(
+                    modifier = Modifier
+                        .border(1.5.dp, p.bgCanvas, CircleShape)
+                        .clip(CircleShape),
+                ) {
+                    KruzAvatar(
+                        initials = (tp.name.ifBlank { tp.handle }.ifBlank { "K" }).take(2).uppercase(),
+                        colorHex = 0xFF2E323BL,
+                        drawableRes = null,
+                        avatarUrl = tp.avatarUrl ?: fallbackAvatarUrl,
+                        size = 24.dp,
+                        isSquare = false,
+                    )
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            if (isGroup) {
+                val label = if (typers.size == 1) {
+                    typers[0].name.substringBefore(" ")
+                } else {
+                    typers.take(2).joinToString(", ") { it.name.substringBefore(" ") }
+                }
+                Text(label, color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 5.dp))
+                    .background(p.bgCard)
+                    .border(1.dp, p.borderHairline, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 5.dp))
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (i in 0..2) {
+                    val wave = kotlin.math.sin(phase - i * 0.85f).coerceAtLeast(0f)
+                    val liftDp = -4.5f * wave
+                    val scale = 0.88f + 0.26f * wave
+                    val alpha = 0.42f + 0.58f * wave
+                    Box(
+                        modifier = Modifier
+                            .size(6.5.dp)
+                            .graphicsLayer {
+                                translationY = liftDp * density
+                                scaleX = scale
+                                scaleY = scale
+                                this.alpha = alpha
+                            }
+                            .clip(CircleShape)
+                            .background(p.inkSecondary),
+                    )
+                }
+            }
+        }
+    }
+}
+
